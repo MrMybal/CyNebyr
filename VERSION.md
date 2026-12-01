@@ -3,7 +3,7 @@
 ## 2.0.0 — CyNebyr on CySokl / CySkalyr, in Cyngine's frame and unit
 
 - **Dependencies**: CySokl 0.2 and CySkalyr 0.10 (installed packages, static or shared, the same
-  flavour); the Cyveyl extension needs Cyveyl 2.0 (Cyprisme 0.5).
+  flavour); the Cyveyl extension needs Cyveyl 2.0.1 (Cyprisme 0.5): 2.0.1 changed the layout of GpuScene / RtScene, so an extension built against 2.0.0 must be rebuilt.
 - **Types**: the public API takes CySokl's and CySkalyr's types, written out (`cysokl::u32`,
   `cyskalyr::Vec3`, `cyskalyr::Vec4`, `cyskalyr::DVec3` for large-world positions, `cyskalyr::Aabb`,
   `cyskalyr::Plane`, `cyskalyr::Frustum`). CyNebyr's own `Vec2/3/4`, `WorldPos`, `Aabb`, `Plane`,

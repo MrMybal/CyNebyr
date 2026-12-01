@@ -276,7 +276,9 @@ if(CYNEBYR_ENABLE_CYVEYL)
             list(APPEND CMAKE_PREFIX_PATH "${_cyn_cyprisme_hint}")
         endif()
     endif()
-    find_package(Cyveyl 2.0 CONFIG REQUIRED) # finds Cyprisme 0.5, CySkalyr 0.10 and CySokl 0.2 itself
+    # 2.0.1: GpuScene / RtScene changed layout (three private members); an extension built against 2.0.0
+    # does not match a 2.0.1 library. Cyveyl finds Cyprisme 0.5, CySkalyr 0.10 and CySokl 0.2 itself.
+    find_package(Cyveyl 2.0.1 CONFIG REQUIRED)
     message(STATUS "CyNebyr: building CyNebyr::CyveylExtension against Cyveyl ${Cyveyl_VERSION} (${Cyveyl_DIR})")
     add_library(CyNebyrCyveylExtension STATIC src/integration/CyveylVfxExtension.cpp)
     add_library(CyNebyr::CyveylExtension ALIAS CyNebyrCyveylExtension)

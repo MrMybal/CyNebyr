@@ -18,7 +18,7 @@ find_dependency(Threads)
 find_dependency(CySokl 0.2 CONFIG)
 find_dependency(CySkalyr 0.10 CONFIG)
 if(CyNebyr_HAS_CYVEYL_EXTENSION)
-    find_dependency(Cyveyl 2.0 CONFIG)
+    find_dependency(Cyveyl 2.0.1 CONFIG)
 endif()
 
 include("${_cyn_config_dir}/CyNebyrTargets.cmake")

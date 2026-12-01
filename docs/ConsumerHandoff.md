@@ -15,7 +15,7 @@ target_link_libraries(<target> PRIVATE CyNebyr::CyveylExtension)    # when insta
 Verified: `cmake --install <build> --prefix build/install` + a fresh `find_package(CyNebyr)` consumer
 (`scripts/validate.py`). `find_dependency(CySokl 0.2)` and `find_dependency(CySkalyr 0.10)` need their
 prefixes on `CMAKE_PREFIX_PATH`, the same flavour (static or shared). The Cyveyl-enabled install
-(`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.0)`
+(`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.0.1)`
 (Cyveyl's package finds Cyprisme 0.5 itself).
 
 Package variables: `CyNebyr_SHADERS_DIR` (`share/CyNebyr/shaders`, add as slangc / libslang `-I`),
