@@ -33,19 +33,19 @@ struct CyveylVfxExtensionConfig {
     std::filesystem::path slangc;                    // optional: precompile in parallel with slangc
     bool renderSprites = true;
     bool renderVolumes = true;
-    Vec3 volumeLightDir{0.35f, 0.85f, 0.4f};
-    Vec3 volumeLightColor{3.0f, 2.9f, 2.7f};
-    f32 volumeAmbient = 0.15f;
+    cyskalyr::Vec3 volumeLightDir{-0.4f, 0.35f, 0.85f}; // towards the light, Cyngine axes (+Z up)
+    cyskalyr::Vec3 volumeLightColor{3.0f, 2.9f, 2.7f};
+    cysokl::f32 volumeAmbient = 0.15f;
 };
 
 struct CyveylVfxExtensionStats {
-    u32 emitters = 0;
-    u32 fluids = 0;
-    u32 simulatedEmitters = 0; // last frame
-    u32 simulatedFluids = 0;   // last frame
-    u32 spriteDraws = 0;       // last frame
-    u32 volumeDraws = 0;       // last frame
-    u32 compiledShaders = 0;
+    cysokl::u32 emitters = 0;
+    cysokl::u32 fluids = 0;
+    cysokl::u32 simulatedEmitters = 0; // last frame
+    cysokl::u32 simulatedFluids = 0;   // last frame
+    cysokl::u32 spriteDraws = 0;       // last frame
+    cysokl::u32 volumeDraws = 0;       // last frame
+    cysokl::u32 compiledShaders = 0;
 };
 
 class CyveylVfxExtension final : public ::cyveyl::renderer::IRenderExtension {
@@ -64,19 +64,19 @@ public:
 
     [[nodiscard]] const CyveylVfxExtensionStats& stats() const noexcept { return stats_; }
     // Host-readable counters of a GPU emitter (after the frame's GPU work completed).
-    [[nodiscard]] Status readCounters(VfxInstanceHandle instance, u32 emitterIndex,
-                                      std::array<u32, gpu::CYN_COUNTER_COUNT>& out);
+    [[nodiscard]] Status readCounters(VfxInstanceHandle instance, cysokl::u32 emitterIndex,
+                                      std::array<cysokl::u32, gpu::CYN_COUNTER_COUNT>& out);
     // Buffers published for Cyveyl subsystems (invalid handle when absent).
-    [[nodiscard]] ::cyveyl::rhi::BufferHandle lightBuffer(VfxInstanceHandle instance, u32 emitterIndex) const;
-    [[nodiscard]] ::cyveyl::rhi::BufferHandle tlasInstanceBuffer(VfxInstanceHandle instance, u32 emitterIndex) const;
-    [[nodiscard]] ::cyveyl::rhi::BufferHandle fluidScalarsBuffer(VfxInstanceHandle instance, u32 fluidIndex) const;
+    [[nodiscard]] ::cyveyl::rhi::BufferHandle lightBuffer(VfxInstanceHandle instance, cysokl::u32 emitterIndex) const;
+    [[nodiscard]] ::cyveyl::rhi::BufferHandle tlasInstanceBuffer(VfxInstanceHandle instance, cysokl::u32 emitterIndex) const;
+    [[nodiscard]] ::cyveyl::rhi::BufferHandle fluidScalarsBuffer(VfxInstanceHandle instance, cysokl::u32 fluidIndex) const;
 
 private:
     struct EmitterState;
     struct FluidState;
     EmitterState* emitterState(const GpuEmitterFrame& frame, ::cyveyl::Status& status);
     FluidState* fluidState(const GpuFluidFrame& frame, ::cyveyl::Status& status);
-    [[nodiscard]] const EmitterState* findEmitter(VfxInstanceHandle h, u32 index) const;
+    [[nodiscard]] const EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
     ::cyveyl::Status recordSimulation(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
     ::cyveyl::Status recordTransparent(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
     // Imports a buffer once per RenderGraph frame so every pass shares the same graph node
@@ -87,12 +87,12 @@ private:
     CyveylVfxExtensionConfig config_;
     ::cyveyl::rhi::Device* device_ = nullptr;
     ::cyveyl::shader::ShaderSystem* shaders_ = nullptr;
-    u32 framesInFlight_ = 3;
+    cysokl::u32 framesInFlight_ = 3;
     std::vector<std::unique_ptr<EmitterState>> emitters_;
     std::vector<std::unique_ptr<FluidState>> fluids_;
-    std::map<u64, ::cyveyl::graph::RgBufferHandle> imported_;
+    std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;
     const void* importedGraph_ = nullptr;
-    u32 importedFrame_ = 0xFFFFFFFFu;
+    cysokl::u32 importedFrame_ = 0xFFFFFFFFu;
     CyveylVfxExtensionStats stats_{};
 };
 

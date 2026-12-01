@@ -1,4 +1,5 @@
-// Jalon 5: CyNebyr::CyveylExtension inside the real Cyveyl renderer (headless Vulkan device owned by
+// Jalon 5: CyNebyr::CyveylExtension inside the real Cyveyl renderer (Cyveyl 2.0, Cyngine's frame: +X forward,
+// +Y right, +Z up, cm) (headless Vulkan device owned by
 // Cyveyl — CyNebyr never creates a VkDevice). The same VfxWorld timeline drives a CPU reference
 // world, so the GPU particle counts read back from Cyveyl buffers must match the CPU simulation.
 
@@ -17,26 +18,21 @@ namespace cv = ::cyveyl;
 
 namespace {
 
+// Cube of half size h (cm). Each face is c +- u*h +- v*h with v = cross(n, u): the triangles (0, 1, 2) and
+// (0, 2, 3) have cross(b - a, c - a) along the outward normal n (Cyngine's clockwise front faces).
 cyprisme::RawMesh makeCube(float h) {
     cyprisme::RawMesh m;
-    struct Face {
-        cyprisme::Vec3 n;
-        cyprisme::Vec3 p[4];
-    };
-    const Face faces[6] = {
-        {{0, 0, 1}, {{-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h}}},
-        {{0, 0, -1}, {{h, -h, -h}, {-h, -h, -h}, {-h, h, -h}, {h, h, -h}}},
-        {{1, 0, 0}, {{h, -h, h}, {h, -h, -h}, {h, h, -h}, {h, h, h}}},
-        {{-1, 0, 0}, {{-h, -h, -h}, {-h, -h, h}, {-h, h, h}, {-h, h, -h}}},
-        {{0, 1, 0}, {{-h, h, h}, {h, h, h}, {h, h, -h}, {-h, h, -h}}},
-        {{0, -1, 0}, {{-h, -h, -h}, {h, -h, -h}, {h, -h, h}, {-h, -h, h}}},
-    };
-    for (const auto& f : faces) {
+    const cyskalyr::Vec3 normals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const cyskalyr::Vec3& n : normals) {
+        const cyskalyr::Vec3 u = cyskalyr::abs(n.z) > 0.5f ? cyskalyr::Vec3{1, 0, 0} : cyskalyr::Vec3{0, 0, 1};
+        const cyskalyr::Vec3 v = cyskalyr::cross(n, u);
+        const cyskalyr::Vec3 c = n * h;
+        const cyskalyr::Vec3 p[4] = {c - u * h - v * h, c + u * h - v * h, c + u * h + v * h, c - u * h + v * h};
         const cv::u32 b = static_cast<cv::u32>(m.positions.size());
-        const cyprisme::Vec2 uvs[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        const cyskalyr::Vec2 uvs[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
         for (int i = 0; i < 4; ++i) {
-            m.positions.push_back(f.p[i]);
-            m.normals.push_back(f.n);
+            m.positions.push_back(p[i]);
+            m.normals.push_back(n);
             m.uv0.push_back(uvs[i]);
         }
         for (const cv::u32 k : {0u, 1u, 2u, 0u, 2u, 3u}) {
@@ -80,6 +76,9 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
                 device->validationEnabled() ? "ON" : "OFF");
 
     cv::shader::ShaderSystem shaderSys(device.get());
+#if defined(CYNEBYR_SLANGC_PATH) // Cyveyl 2.0's package embeds no slangc path: give it CyNebyr's
+    shaderSys.setSlangCompilerPath(CYNEBYR_SLANGC_PATH);
+#endif
     const std::filesystem::path cyveylShaders(CYVEYL_SHADERS_DIR);
     shaderSys.addDefaultIncludeDir(cyveylShaders);
     shaderSys.addDefaultIncludeDir(cyveylShaders / "cyveyl/common");
@@ -101,11 +100,11 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
     sparksGpu.addEmitter(cyntest::makeSparksEmitter(20000, SimTarget::Gpu));
     VfxSystem sparksCpu("Sparks");
     sparksCpu.addEmitter(cyntest::makeSparksEmitter(20000, SimTarget::Cpu));
-    const WorldPos at{0.0, 0.0, -3.0};
+    const WorldPos at{300.0, 0.0, 0.0}; // 3 m in front of the world origin
     const VfxInstanceHandle hSparks = gpuWorld.spawn(sparksGpu, at);
     const VfxInstanceHandle hSparksCpu = cpuWorld.spawn(sparksCpu, at);
-    const VfxInstanceHandle hFirework = gpuWorld.spawn(cyntest::makeFireworkSystem(SimTarget::Gpu), {2.0, 0.0, -6.0});
-    const VfxInstanceHandle hSmoke = gpuWorld.spawn(cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 16), {-1.5, -0.5, -4.0});
+    const VfxInstanceHandle hFirework = gpuWorld.spawn(cyntest::makeFireworkSystem(SimTarget::Gpu), {600.0, 200.0, 0.0});
+    const VfxInstanceHandle hSmoke = gpuWorld.spawn(cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 16), {400.0, -150.0, -50.0});
     CHECK(hSparks.valid() && hFirework.valid() && hSmoke.valid());
 
     integration::CyveylVfxExtensionConfig cfg;
@@ -124,21 +123,26 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
     cyprisme::CookSettings cookCfg{};
     cookCfg.buildClusterDag = false;
     cookCfg.buildRtMetadata = true;
-    auto cubeAsset = cyprisme::cookMesh(makeCube(0.6f), cookCfg).takeValue().asset;
+    auto cubeAsset = cyprisme::cookMesh(makeCube(60.0f), cookCfg).takeValue().asset;
     cv::scene::GpuScene scene(*device);
     const auto mesh = scene.uploadAsset(cubeAsset, "Cube").takeValue();
     const cv::u32 mat = scene.addMaterial(cv::scene::MaterialBuilder{}.baseColor(0.3f, 0.3f, 0.35f).roughness(0.6f).build());
-    (void)scene.addInstance({mesh, {0.0, -1.2, -3.0}, {}, {3.0f, 0.2f, 3.0f}, mat});
+    cv::scene::InstanceDesc ground{};
+    ground.mesh = mesh;
+    ground.worldPos = {300.0, 0.0, -120.0}; // a slab 1.2 m below the emitters
+    ground.scale = {3.0f, 3.0f, 0.2f};
+    ground.materialIndex = mat;
+    (void)scene.addInstance(ground);
     cv::scene::LightDesc sun{};
     sun.type = cv::scene::LightType::Directional;
-    sun.direction = {0.4f, 0.75f, 0.55f};
+    sun.direction = {-0.55f, 0.4f, 0.75f};
     sun.color = {1.0f, 0.98f, 0.95f};
     sun.intensity = 3.0f;
     scene.addLight(sun);
     cv::scene::Camera cam;
-    cam.setPerspective(1.04719755f, kW, kH, 0.1f);
-    const cyprisme::WorldPos camPos{1.4, 0.9, 1.2};
-    cam.lookAt(camPos, {0.0, 0.0, -3.0});
+    cam.setPerspective(1.04719755f, kW, kH, 10.0f);
+    const cyskalyr::DVec3 camPos{-120.0, 140.0, 90.0};
+    cam.lookAt(camPos, {300.0, 0.0, 0.0});
     cv::renderer::RenderTargetDesc rt{};
     rt.colorTarget = targetTex;
     rt.extent = {kW, kH};
@@ -148,7 +152,7 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
     settings.mode = cv::renderer::RenderMode::RasterPure;
     settings.enableTaa = false;
 
-    const VfxCamera vfxCam{{camPos.x, camPos.y, camPos.z}, {}};
+    const VfxCamera vfxCam{.position = camPos};
     gpuWorld.setCamera(vfxCam);
     cpuWorld.setCamera(vfxCam);
     constexpr int kFrames = 45;

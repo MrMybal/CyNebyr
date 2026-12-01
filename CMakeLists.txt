@@ -276,7 +276,7 @@ if(CYNEBYR_ENABLE_CYVEYL)
             list(APPEND CMAKE_PREFIX_PATH "${_cyn_cyprisme_hint}")
         endif()
     endif()
-    find_package(Cyveyl CONFIG REQUIRED)
+    find_package(Cyveyl 2.0 CONFIG REQUIRED) # finds Cyprisme 0.5, CySkalyr 0.10 and CySokl 0.2 itself
     message(STATUS "CyNebyr: building CyNebyr::CyveylExtension against Cyveyl ${Cyveyl_VERSION} (${Cyveyl_DIR})")
     add_library(CyNebyrCyveylExtension STATIC src/integration/CyveylVfxExtension.cpp)
     add_library(CyNebyr::CyveylExtension ALIAS CyNebyrCyveylExtension)
@@ -329,7 +329,7 @@ if(CYNEBYR_BUILD_TESTS)
         set_tests_properties(cynebyr_gpu_parity PROPERTIES ENVIRONMENT "${_cyn_gpu_env}" TIMEOUT 1800)
     endif()
     if(CYNEBYR_ENABLE_CYVEYL)
-        find_package(Cyprisme CONFIG REQUIRED)
+        find_package(Cyprisme 0.5 CONFIG REQUIRED)
         cynebyr_add_test(cynebyr_cyveyl_integration tests/CyveylIntegration.cpp CyNebyr::CyveylExtension Cyprisme::Cook)
         target_compile_definitions(cynebyr_cyveyl_integration PRIVATE
             CYVEYL_SHADERS_DIR="${Cyveyl_SHADERS_DIR}"
@@ -369,7 +369,7 @@ if(CYNEBYR_BUILD_EXAMPLES)
     endforeach()
     if(CYNEBYR_ENABLE_CYVEYL)
         add_executable(cynebyr_cyveyl_extension_bootstrap examples/CyveylExtensionBootstrap.cpp)
-        find_package(Cyprisme CONFIG REQUIRED)
+        find_package(Cyprisme 0.5 CONFIG REQUIRED)
         target_link_libraries(cynebyr_cyveyl_extension_bootstrap PRIVATE CyNebyr::CyveylExtension)
         target_compile_definitions(cynebyr_cyveyl_extension_bootstrap PRIVATE
             CYVEYL_SHADERS_DIR="${Cyveyl_SHADERS_DIR}"

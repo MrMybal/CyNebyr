@@ -36,10 +36,8 @@ std::string readText(const std::filesystem::path& p) {
     return ss.str();
 }
 
-// Row r of a column-major cyprisme::Mat4.
-gpu::float4 row(const cyprisme::Mat4& m, u32 r) { return {m.m[r], m.m[4 + r], m.m[8 + r], m.m[12 + r]}; }
-
-WorldPos toLwc(const cyprisme::WorldPos& p) { return {p.x, p.y, p.z}; }
+// Column c of a cyskalyr::Mat4 (the shared structures hold columns, read by cynTransformColumns).
+gpu::float4 column(const cyskalyr::Mat4& m, u32 c) { return {m.at(0, c), m.at(1, c), m.at(2, c), m.at(3, c)}; }
 
 rhi::BufferUsage storageUsage(bool indirect) {
     rhi::BufferUsage u = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst | rhi::BufferUsage::TransferSrc |
@@ -589,7 +587,7 @@ const CyveylVfxExtension::EmitterState* CyveylVfxExtension::findEmitter(VfxInsta
 // ---- PreCullCompute: fluids then particles ------------------------------------------------------
 CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
     const u32 slot = bb.frameSlot % framesInFlight_;
-    const WorldPos camera = toLwc(bb.cameraUniforms.worldPosition);
+    const WorldPos camera = bb.cameraUniforms.worldPosition;
     stats_.simulatedEmitters = 0;
     stats_.simulatedFluids = 0;
 
@@ -601,7 +599,7 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         }
         fs->packed = ff.desc;
         std::memcpy(fs->buffers[fs->descRing[slot]].mapped, &fs->packed, sizeof(fs->packed));
-        fs->gridMinCamRel = relativeTo(world_.instancePosition(ff.instance), camera) + fs->desc.origin;
+        fs->gridMinCamRel = cyskalyr::toCameraRelative(world_.instancePosition(ff.instance), camera) + fs->desc.origin;
         gpu::GpuBindlessTable table{};
         setTable(table, gpu::CYN_TABLE_FLUID_DESC, fs->buffers[fs->descRing[slot]].bindless);
         setTable(table, gpu::CYN_TABLE_FLUID_VEL, fs->buffers[fs->vel].bindless);
@@ -655,10 +653,10 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         // Camera rows / LWC offsets from Cyveyl's camera snapshot (authoritative for rendering).
         gpu::GpuFrameConstants c = frame.constants;
         const WorldPos simOrigin = world_.simulationOrigin(frame.instance, frame.emitterIndex);
-        const Vec3 simToCamera = relativeTo(simOrigin, camera);
+        const Vec3 simToCamera = cyskalyr::toCameraRelative(simOrigin, camera);
         c.simToCamera = {simToCamera.x, simToCamera.y, simToCamera.z, 0.0f};
-        for (u32 r = 0; r < 4; ++r) {
-            c.viewProj[r] = row(bb.cameraUniforms.viewProj, r);
+        for (u32 k = 0; k < 4; ++k) {
+            c.viewProj[k] = column(bb.cameraUniforms.viewProj, k);
         }
         c.depthParams = {static_cast<f32>(bb.renderExtent.width), static_cast<f32>(bb.renderExtent.height), 0.0f,
                          bb.cameraUniforms.nearPlane};
@@ -785,8 +783,8 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
         return CyStatus::ok();
     }
     const u32 slot = bb.frameSlot % framesInFlight_;
-    const WorldPos camera = toLwc(bb.cameraUniforms.worldPosition);
-    const WorldPos prevCamera = toLwc(bb.cameraUniforms.prevWorldPosition);
+    const WorldPos camera = bb.cameraUniforms.worldPosition;
+    const WorldPos prevCamera = bb.cameraUniforms.prevWorldPosition;
     const rg::RgTextureHandle hdr = bb.hdrColorTarget;
     const rg::RgTextureHandle depth = bb.depthBuffer;
     const cy::Extent2D extent{bb.renderExtent.width, bb.renderExtent.height};
@@ -798,16 +796,17 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
                 continue;
             }
             gpu::GpuRenderConstants rc{};
-            for (u32 r = 0; r < 4; ++r) {
-                rc.viewProj[r] = row(bb.cameraUniforms.viewProj, r);
-                rc.prevViewProj[r] = row(bb.cameraUniforms.prevViewProj, r);
+            for (u32 k = 0; k < 4; ++k) {
+                rc.viewProj[k] = column(bb.cameraUniforms.viewProj, k);
+                rc.prevViewProj[k] = column(bb.cameraUniforms.prevViewProj, k);
             }
-            const cyprisme::Mat4& v = bb.cameraUniforms.view;
-            rc.cameraRight = {v.m[0], v.m[4], v.m[8], 0.0f};
-            rc.cameraUp = {v.m[1], v.m[5], v.m[9], bb.cameraUniforms.deltaTime};
+            // Cyveyl's view matrix has the rows (forward, right, up) of the camera: rows 1 and 2.
+            const cyskalyr::Mat4& v = bb.cameraUniforms.view;
+            rc.cameraRight = {v.at(1, 0), v.at(1, 1), v.at(1, 2), 0.0f};
+            rc.cameraUp = {v.at(2, 0), v.at(2, 1), v.at(2, 2), bb.cameraUniforms.deltaTime};
             const WorldPos simOrigin = world_.simulationOrigin(es->instance, es->emitterIndex);
-            const Vec3 s2c = relativeTo(simOrigin, camera);
-            const Vec3 ps2c = relativeTo(simOrigin, prevCamera);
+            const Vec3 s2c = cyskalyr::toCameraRelative(simOrigin, camera);
+            const Vec3 ps2c = cyskalyr::toCameraRelative(simOrigin, prevCamera);
             rc.simToCamera = {s2c.x, s2c.y, s2c.z, 0.0f};
             rc.prevSimToCamera = {ps2c.x, ps2c.y, ps2c.z, 0.0f};
             rc.viewport = {static_cast<f32>(extent.width), static_cast<f32>(extent.height), bb.cameraUniforms.nearPlane, 0.0f};
@@ -890,12 +889,12 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
             vd.gridMaxCamRel = {fs->gridMinCamRel.x + ext.x, fs->gridMinCamRel.y + ext.y, fs->gridMinCamRel.z + ext.z,
                                 fs->desc.cellSize * 0.75f};
             vd.extinction = {fs->volumeParams.extinction, fs->volumeParams.albedo, fs->volumeParams.emissionScale, 0.001f};
-            const Vec3 l = normalize(config_.volumeLightDir);
+            const Vec3 l = cyskalyr::normalizeOr(config_.volumeLightDir, cyskalyr::Vec3::up());
             vd.lightDir = {l.x, l.y, l.z, 4.0f};
             vd.lightColor = {config_.volumeLightColor.x, config_.volumeLightColor.y, config_.volumeLightColor.z,
                              config_.volumeAmbient};
-            for (u32 r = 0; r < 4; ++r) {
-                vd.invViewProj[r] = row(bb.cameraUniforms.invViewProj, r);
+            for (u32 k = 0; k < 4; ++k) {
+                vd.invViewProj[k] = column(bb.cameraUniforms.invViewProj, k);
             }
             vd.params = {extent.width, extent.height, 256u, 1u};
             std::memcpy(fs->buffers[fs->volumeRing[slot]].mapped, &vd, sizeof(vd));

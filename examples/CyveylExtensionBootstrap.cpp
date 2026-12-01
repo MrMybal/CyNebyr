@@ -3,7 +3,7 @@
 // renderer; CyNebyr only registers an IRenderExtension.
 //
 //   1. engine: rhi::createVulkanDevice + ShaderSystem + Renderer::initialize      (Cyveyl)
-//   2. game  : VfxWorld + VfxSystem instances (LWC positions)                     (CyNebyr Core)
+//   2. game  : VfxWorld + VfxSystem instances (LWC positions, cm, +X forward, +Z up) (CyNebyr Core)
 //   3. glue  : CyveylVfxExtension(world) + renderer.registerExtension(&ext)        (this file)
 //   4. frame : world.setCamera(camera LWC) ; world.tick(dt) ; renderer.renderFrame(...)
 
@@ -27,6 +27,9 @@ int main() {
     }
     auto dev = device.takeValue();
     cv::shader::ShaderSystem shaders(dev.get());
+#if defined(CYNEBYR_SLANGC_PATH) // Cyveyl 2.0's package embeds no slangc path (CYVEYL_SLANGC also works)
+    shaders.setSlangCompilerPath(CYNEBYR_SLANGC_PATH);
+#endif
     const std::filesystem::path cyveylShaders(CYVEYL_SHADERS_DIR);
     shaders.addDefaultIncludeDir(cyveylShaders);
     shaders.addDefaultIncludeDir(cyveylShaders / "cyveyl/common");
@@ -49,15 +52,15 @@ int main() {
     flame.target = cynebyr::SimTarget::Gpu;
     flame.capacity = 65536;
     flame.add(cynebyr::SpawnRate{4000.0f});
-    flame.add(cynebyr::InitSphere{{0, 0, 0}, 0.1f, 0u, 0.2f, 0.6f});
+    flame.add(cynebyr::InitSphere{{0, 0, 0}, 10.0f, 0u, 20.0f, 60.0f});
     flame.add(cynebyr::InitLifetime{0.4f, 0.9f});
-    flame.add(cynebyr::Gravity{{0.0f, 2.5f, 0.0f}});
+    flame.add(cynebyr::Gravity{{0.0f, 0.0f, 250.0f}}); // hot gas rises along +Z
     flame.add(cynebyr::CurlNoise3D{});
     flame.add(cynebyr::GradientColorOverLife{});
     flame.add(cynebyr::BindSprite{});
     flame.add(cynebyr::BindLight{});
     sys.addEmitter(flame);
-    const cynebyr::VfxInstanceHandle torch = world.spawn(sys, {0.0, 0.0, -2.0});
+    const cynebyr::VfxInstanceHandle torch = world.spawn(sys, {200.0, 0.0, 0.0}); // 2 m ahead
 
     cynebyr::integration::CyveylVfxExtension ext(world);
     if (!renderer.registerExtension(&ext, 10).isOk()) {

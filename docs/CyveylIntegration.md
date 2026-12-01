@@ -1,6 +1,9 @@
 # Cyveyl integration (`CyNebyr::CyveylExtension`)
 
-Optional target, **OFF by default** (`-DCYNEBYR_ENABLE_CYVEYL=ON`). When a Cyveyl install is found
+Optional target, **OFF by default** (`-DCYNEBYR_ENABLE_CYVEYL=ON`), built against **Cyveyl 2.0**
+(Cyprisme 0.5, CySkalyr 0.10): both work in Cyngine's frame and unit (+X forward, +Z up, cm), the
+matrices of Cyveyl's camera snapshot are copied by columns, and sprite axes come from rows 1 (right) and
+2 (up) of its view matrix. Cyveyl 2.0's package embeds no slangc path: give one to its `ShaderSystem`. When a Cyveyl install is found
 next to the repository (`../Cyveyl/build/install`, plus `../Cyprism/build/install` for its
 Cyprisme dependency) the configure step prints a hint; enabling the option uses that prefix
 automatically, any other install can be passed through `CMAKE_PREFIX_PATH`.
@@ -10,7 +13,7 @@ cynebyr::VfxWorld world;                                   // gameplay side (CyN
 cynebyr::integration::CyveylVfxExtension vfx(world);        // glue
 renderer.registerExtension(&vfx, /*priority*/ 10);          // Cyveyl renderer (engine side)
 // every frame
-world.setCamera({cameraWorldPos, frustum});
+world.setCamera(cynebyr::VfxCamera{.position = cameraWorldPos, .frustum = frustum}); // cyskalyr::DVec3, cm
 world.tick(dt);
 renderer.renderFrame(scene, camera, target, settings);
 ```
