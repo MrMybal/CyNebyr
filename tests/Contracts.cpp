@@ -1,0 +1,399 @@
+// Jalon 0 contracts: C++ <-> Slang layouts, deterministic PRNG, attribute layouts, curves/noise,
+// module reflection, spawn timeline, gameplay parameters and .cynebyr round-trip.
+
+#include "TestHarness.h"
+
+#include "cynebyr/CyNebyr.h"
+
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <numeric>
+
+using namespace cynebyr;
+
+// ---- Compile-time contracts (C++ side of the Slang layouts) ----------------------------------
+static_assert(sizeof(gpu::GpuFrameConstants) == 208);
+static_assert(sizeof(gpu::GpuIndirectArgs) == 32);
+static_assert(sizeof(gpu::GpuLightParticle) == 32);
+static_assert(sizeof(gpu::GpuTlasInstance) == 64);
+static_assert(sizeof(gpu::GpuVfxEvent) == 64);
+static_assert(sizeof(gpu::GpuEventReadbackHeader) == 16);
+static_assert(sizeof(gpu::GpuFluidGridDesc) == 128);
+static_assert(sizeof(gpu::GpuFluidSource) == 64);
+static_assert(sizeof(gpu::GpuVolumeRenderDesc) == 160);
+static_assert(alignof(gpu::GpuFrameConstants) == 16);
+static_assert(pcgHash(0u) == 0x07bb2fe2u);
+static_assert(rngU32(42u, 7u, 3u, 2u) == 0x0d05afeeu);
+static_assert(AttributeLayout().streamCount() == 9u);
+
+TEST_CASE("gpu shared structs are 16-byte multiples with stable offsets") {
+    CHECK(offsetof(gpu::GpuFrameConstants, viewProj) == 96);
+    CHECK(offsetof(gpu::GpuFrameConstants, eventSpawn) == 176);
+    CHECK(offsetof(gpu::GpuVfxEvent, particleId) == 52);
+    CHECK(offsetof(gpu::GpuFluidGridDesc, gravity) == 112);
+    CHECK(offsetof(gpu::GpuVolumeRenderDesc, params) == 144);
+    CHECK(gpu::CYN_COUNTER_COUNT >= 11u);
+    CHECK(gpu::CYN_BINDING_COUNT == 24u);
+    CHECK(sizeof(gpu::GpuRenderConstants) == 256);
+    CHECK(gpu::CYN_THREAD_GROUP_SIZE == 64u);
+}
+
+TEST_CASE("PCG32 stateless PRNG golden values (shared with Slang)") {
+    CHECK(pcgHash(0u) == 0x07bb2fe2u);
+    CHECK(pcgHash(1u) == 0xa8beea3cu);
+    CHECK(pcgHash(2u) == 0x7a7ecc88u);
+    CHECK(pcgHash(12345u) == 0xf45ead0eu);
+    CHECK(rngU32(1u, 0u, 0u, 0u) == 0x01443b47u);
+    CHECK(rngU32(42u, 7u, 3u, 2u) == 0x0d05afeeu);
+    CHECK(rngU32(0xDEADBEEFu, 1000u, 60u, 5u) == 0xfa5dc32fu);
+
+    double sum = 0.0;
+    f32 lo = 1.0f;
+    f32 hi = 0.0f;
+    constexpr u32 kN = 200000;
+    for (u32 i = 0; i < kN; ++i) {
+        const f32 v = rngFloat01(7u, i, 0u, 3u);
+        sum += v;
+        lo = minf(lo, v);
+        hi = maxf(hi, v);
+    }
+    CHECK(lo >= 0.0f && hi < 1.0f);
+    CHECK_NEAR(sum / kN, 0.5, 0.005);
+    // Streams are decorrelated: same particle, different stream -> different value.
+    CHECK(rngU32(7u, 11u, 0u, 0u) != rngU32(7u, 11u, 0u, 1u));
+    // Stateful PCG32 reference is deterministic as well.
+    Pcg32 a(1234u);
+    Pcg32 b(1234u);
+    for (int i = 0; i < 100; ++i) {
+        CHECK(a.next() == b.next());
+    }
+}
+
+TEST_CASE("64-bit ids are stable FNV-1a hashes") {
+    CHECK(fnv1a64("") == 0xcbf29ce484222325ull);
+    CHECK(fnv1a64("a") == 0xaf63dc4c8601ec8cull);
+    CHECK(makeEmitterId("Sparks") == makeEmitterId("Sparks"));
+    CHECK(!(makeEmitterId("Sparks") == makeEmitterId("Smoke")));
+}
+
+TEST_CASE("attribute layout is minimal and SoA-ordered") {
+    const AttributeLayout base;
+    CHECK(base.has(AttributeId::Position) && base.has(AttributeId::ParticleId));
+    CHECK(!base.has(AttributeId::Rotation) && !base.has(AttributeId::RibbonId));
+    CHECK(base.stream(AttributeId::Position) == 0u);
+    CHECK(base.stream(AttributeId::Velocity) == 3u);
+    CHECK(base.stream(AttributeId::Age) == 6u);
+    CHECK(base.stream(AttributeId::Lifetime) == 7u);
+    CHECK(base.stream(AttributeId::ParticleId) == 8u);
+    CHECK(base.stream(AttributeId::Color) == kInvalidStream);
+
+    const AttributeLayout withColor(attrBit(AttributeId::Color) | attrBit(AttributeId::RibbonId));
+    CHECK(withColor.streamCount() == 9u + 4u + 1u);
+    CHECK(withColor.stream(AttributeId::Color) == 9u);
+    CHECK(withColor.stream(AttributeId::RibbonId) == 13u);
+    CHECK(withColor.bytesPerParticle() == 14u * 4u);
+    CHECK(AttributeLayout::paddedCapacity(1) == 16u);
+    CHECK(AttributeLayout::paddedCapacity(1000) == 1008u);
+}
+
+TEST_CASE("curves and gradients evaluate piecewise-linearly") {
+    FloatCurve c;
+    c.keyCount = 3;
+    c.setKey(0, 0.0f, 0.0f).setKey(1, 0.5f, 2.0f).setKey(2, 1.0f, 1.0f);
+    CHECK_NEAR(c.evaluate(-1.0f), 0.0f, 1e-6);
+    CHECK_NEAR(c.evaluate(0.25f), 1.0f, 1e-6);
+    CHECK_NEAR(c.evaluate(0.5f), 2.0f, 1e-6);
+    CHECK_NEAR(c.evaluate(0.75f), 1.5f, 1e-6);
+    CHECK_NEAR(c.evaluate(2.0f), 1.0f, 1e-6);
+    CHECK_NEAR(FloatCurve::linear(1.0f, 0.0f).evaluate(0.25f), 0.75f, 1e-6);
+
+    const ColorGradient g = ColorGradient::twoKeys(Vec4{1, 0, 0, 1}, Vec4{0, 0, 1, 0});
+    const Vec4 mid = g.evaluate(0.5f);
+    CHECK_NEAR(mid.x, 0.5f, 1e-6);
+    CHECK_NEAR(mid.z, 0.5f, 1e-6);
+    CHECK_NEAR(mid.w, 0.5f, 1e-6);
+}
+
+TEST_CASE("value noise derivatives and curl noise are consistent / divergence-free") {
+    const Vec3 p{1.37f, -2.21f, 0.53f};
+    const Vec4 n = noise::valueNoiseGrad(p);
+    const f32 h = 1e-3f;
+    const f32 ddx = (noise::valueNoiseGrad(p + Vec3{h, 0, 0}).x - noise::valueNoiseGrad(p - Vec3{h, 0, 0}).x) / (2 * h);
+    const f32 ddy = (noise::valueNoiseGrad(p + Vec3{0, h, 0}).x - noise::valueNoiseGrad(p - Vec3{0, h, 0}).x) / (2 * h);
+    CHECK_NEAR(n.y, ddx, 2e-2);
+    CHECK_NEAR(n.z, ddy, 2e-2);
+    CHECK(n.x >= -1.0f && n.x <= 1.0f);
+
+    // Numerical divergence of the analytic curl is ~0.
+    const f32 e = 2e-3f;
+    const f32 div = (noise::curl(p + Vec3{e, 0, 0}).x - noise::curl(p - Vec3{e, 0, 0}).x +
+                     noise::curl(p + Vec3{0, e, 0}).y - noise::curl(p - Vec3{0, e, 0}).y +
+                     noise::curl(p + Vec3{0, 0, e}).z - noise::curl(p - Vec3{0, 0, e}).z) /
+                    (2 * e);
+    CHECK_NEAR(div, 0.0f, 5e-2);
+    // Deterministic.
+    CHECK(noise::curl(p) == noise::curl(p));
+}
+
+TEST_CASE("vector field samples trilinearly and clamps") {
+    VectorField3D f;
+    f.nx = f.ny = f.nz = 2;
+    f.boundsMin = {0, 0, 0};
+    f.boundsMax = {1, 1, 1};
+    f.data.assign(8, Vec3{0, 0, 0});
+    for (u32 i = 0; i < 8; ++i) {
+        f.data[i] = Vec3{static_cast<f32>(i & 1u), 0.0f, 0.0f};
+    }
+    CHECK_NEAR(f.sample({0.25f, 0.5f, 0.5f}).x, 0.25f, 1e-6);
+    CHECK_NEAR(f.sample({5.0f, 0.5f, 0.5f}).x, 1.0f, 1e-6);
+}
+
+TEST_CASE("module reflection tables are complete") {
+    for (u32 i = 0; i < static_cast<u32>(ModuleType::Count); ++i) {
+        const auto t = static_cast<ModuleType>(i);
+        const VfxModule m = makeModule(t);
+        CHECK(moduleType(m) == t);
+        ModuleType back{};
+        CHECK(moduleTypeFromName(moduleName(t), back) && back == t);
+        CHECK(moduleStage(m) == moduleStage(t));
+    }
+    CHECK(moduleStage(ModuleType::Gravity) == ModuleStage::Update);
+    CHECK(moduleStage(ModuleType::BindLight) == ModuleStage::Render);
+    CHECK(renderTypeOf(ModuleType::BindRibbon) == RenderType::Ribbon);
+    CHECK((moduleWrites(VfxModule{InitRibbon{}}) & attrBit(AttributeId::RibbonId)) != 0);
+
+    VfxModuleGraph g;
+    g.add(BindSprite{});
+    g.add(Gravity{});
+    g.add(InitSphere{});
+    g.add(SpawnRate{});
+    g.add(Drag{});
+    const std::vector<u32> order = g.executionOrder();
+    CHECK(order.size() == 5);
+    CHECK(order[0] == 3u); // Spawn
+    CHECK(order[1] == 2u); // Init
+    CHECK(order[2] == 1u); // Update (authoring order kept)
+    CHECK(order[3] == 4u);
+    CHECK(order[4] == 0u); // Render
+}
+
+TEST_CASE("spawn timeline: rate accumulator, bursts, delay, duration and loops") {
+    VfxEmitter e;
+    e.add(SpawnRate{10.0f});
+    EmitterSpawnState s;
+    u32 total = 0;
+    for (int i = 0; i < 60; ++i) {
+        total += advanceSpawnTimeline(e, s, 1.0f / 60.0f, 1.0f);
+    }
+    CHECK(total == 10u || total == 9u); // float accumulation over 60 steps
+    s.reset();
+    total = 0;
+    for (int i = 0; i < 600; ++i) {
+        total += advanceSpawnTimeline(e, s, 1.0f / 60.0f, 0.5f);
+    }
+    CHECK(total >= 49u && total <= 50u);
+
+    VfxEmitter b;
+    b.add(SpawnBurst{0.5f, 100u, 0.0f, 1u});
+    b.add(SpawnBurst{0.0f, 7u, 1.0f, 3u});
+    b.startDelay = 0.25f;
+    EmitterSpawnState bs;
+    total = 0;
+    for (int i = 0; i < 400; ++i) {
+        total += advanceSpawnTimeline(b, bs, 0.01f, 1.0f);
+    }
+    CHECK(total == 100u + 21u);
+
+    VfxEmitter once;
+    once.add(SpawnRate{100.0f});
+    once.duration = 1.0f;
+    once.looping = 0;
+    EmitterSpawnState os;
+    total = 0;
+    for (int i = 0; i < 300; ++i) {
+        total += advanceSpawnTimeline(once, os, 0.01f, 1.0f);
+    }
+    CHECK(total >= 99u && total <= 100u);
+    CHECK(os.finished);
+
+    VfxEmitter loop;
+    loop.add(SpawnBurst{0.1f, 5u, 0.0f, 1u});
+    loop.duration = 1.0f;
+    loop.looping = 1;
+    EmitterSpawnState ls;
+    total = 0;
+    for (int i = 0; i < 350; ++i) {
+        total += advanceSpawnTimeline(loop, ls, 0.01f, 1.0f);
+    }
+    CHECK(total == 20u); // loops at 0.1, 1.1, 2.1, 3.1
+}
+
+namespace {
+
+VfxSystem makeEverythingSystem() {
+    VfxSystem sys("Everything");
+    VfxEmitter& sparks = sys.addEmitter(VfxEmitter{});
+    sparks.name = "Sparks";
+    sparks.target = SimTarget::Hybrid;
+    sparks.space = SimSpace::World;
+    sparks.capacity = 4096;
+    sparks.seed = 99;
+    sparks.lod.cullBehavior = CullBehavior::TickLowRate;
+    sparks.lod.distances = {10.0f, 20.0f, 30.0f};
+    for (u32 i = 0; i < static_cast<u32>(ModuleType::Count); ++i) {
+        sparks.graph.addModule(makeModule(static_cast<ModuleType>(i)));
+    }
+    // Non-default payloads for every special field type.
+    std::get<InitMeshSurface>(sparks.graph[static_cast<u32>(ModuleType::InitMeshSurface)]).triangles = {
+        {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
+    VectorField3D& vf = std::get<VectorField>(sparks.graph[static_cast<u32>(ModuleType::VectorField)]).field;
+    vf.nx = vf.ny = vf.nz = 2;
+    vf.data.assign(8, Vec3{0.5f, -1.0f, 2.0f});
+    FloatCurve& curve = std::get<CurveSizeOverLife>(sparks.graph[static_cast<u32>(ModuleType::CurveSizeOverLife)]).curve;
+    curve.keyCount = 3;
+    curve.setKey(1, 0.3f, 4.0f);
+    std::get<SpawnFromEvents>(sparks.graph[static_cast<u32>(ModuleType::SpawnFromEvents)]).sourceEmitter = "Parent";
+    std::get<Gravity>(sparks.graph[static_cast<u32>(ModuleType::Gravity)]).acceleration = {1.0f, 2.0f, 3.0f};
+
+    VfxEmitter& smoke = sys.addEmitter(VfxEmitter{});
+    smoke.name = "Smoke";
+    smoke.add(SpawnRate{3.0f}).add(InitBox{}).add(BindVolume{"Plume", 2.0f, 0.5f, 1.5f});
+
+    FluidGridDesc fluid;
+    fluid.name = "Plume";
+    fluid.target = SimTarget::Gpu;
+    fluid.dimZ = 1;
+    fluid.sources.push_back(FluidSource{});
+    fluid.sources.back().fuelRate = 3.0f;
+    sys.addFluid(fluid);
+
+    sys.exposeParam("Intensity", Vec4{2.0f, 0, 0, 0});
+    sys.bindParam("Intensity", "Smoke", 0, "rate");
+    return sys;
+}
+
+} // namespace
+
+TEST_CASE(".cynebyr binary round-trip is lossless and byte-stable") {
+    const VfxSystem sys = makeEverythingSystem();
+    CyNebyrBinaryCodec codec;
+    std::vector<u8> bytes;
+    CHECK(codec.encode(sys, bytes).isOk());
+    CHECK(bytes.size() > 64);
+    CHECK(std::memcmp(bytes.data(), "CYNB", 4) == 0);
+
+    VfxSystem back;
+    const Status s = codec.decode(bytes, back);
+    CHECK_MSG(s.isOk(), s.message());
+    CHECK(back.name() == "Everything");
+    CHECK(back.emitters().size() == 2);
+    CHECK(back.emitters()[0].graph.size() == static_cast<std::size_t>(ModuleType::Count));
+    CHECK(back.emitters()[0].target == SimTarget::Hybrid);
+    CHECK(back.emitters()[0].space == SimSpace::World);
+    CHECK(back.emitters()[0].lod == sys.emitters()[0].lod);
+    for (std::size_t i = 0; i < sys.emitters()[0].graph.size(); ++i) {
+        CHECK(moduleType(back.emitters()[0].graph[i]) == moduleType(sys.emitters()[0].graph[i]));
+    }
+    CHECK(std::get<InitMeshSurface>(back.emitters()[0].graph[static_cast<u32>(ModuleType::InitMeshSurface)])
+              .triangles.size() == 6);
+    CHECK(std::get<VectorField>(back.emitters()[0].graph[static_cast<u32>(ModuleType::VectorField)]).field ==
+          std::get<VectorField>(sys.emitters()[0].graph[static_cast<u32>(ModuleType::VectorField)]).field);
+    CHECK(std::get<CurveSizeOverLife>(back.emitters()[0].graph[static_cast<u32>(ModuleType::CurveSizeOverLife)])
+              .curve == std::get<CurveSizeOverLife>(sys.emitters()[0].graph[static_cast<u32>(ModuleType::CurveSizeOverLife)]).curve);
+    CHECK(std::get<SpawnFromEvents>(back.emitters()[0].graph[static_cast<u32>(ModuleType::SpawnFromEvents)])
+              .sourceEmitter == "Parent");
+    CHECK(back.fluids().size() == 1 && back.fluids()[0] == sys.fluids()[0]);
+    CHECK(back.params() == sys.params());
+    CHECK(back.bindings() == sys.bindings());
+
+    std::vector<u8> again;
+    CHECK(codec.encode(back, again).isOk());
+    CHECK(again == bytes);
+
+    // Corruption and version checks.
+    std::vector<u8> corrupt = bytes;
+    corrupt[corrupt.size() / 2] ^= 0x5Au;
+    VfxSystem tmp;
+    CHECK(!codec.decode(corrupt, tmp).isOk());
+    std::vector<u8> future = bytes;
+    future[4] = 0xFF;
+    CHECK(codec.decode(future, tmp).code() == StatusCode::VersionMismatch);
+    CHECK(!codec.decode(std::span<const u8>(bytes.data(), 10), tmp).isOk());
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "cynebyr_contracts_roundtrip.cynebyr";
+    CHECK(saveVfxSystem(sys, path).isOk());
+    VfxSystem loaded;
+    CHECK(loadVfxSystem(path, loaded).isOk());
+    CHECK(loaded.emitters().size() == 2);
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("gameplay parameters drive module fields without topology change") {
+    VfxSystem sys = makeEverythingSystem();
+    CHECK(sys.setParam("Intensity", Vec4{42.0f, 0, 0, 0}).isOk());
+    CHECK_NEAR(std::get<SpawnRate>(sys.findEmitter("Smoke")->graph[0]).rate, 42.0f, 1e-6);
+    CHECK(sys.setParam("Missing", Vec4{}).code() == StatusCode::NotFound);
+    Vec4 v;
+    CHECK(getModuleField(sys.findEmitter("Sparks")->graph[static_cast<u32>(ModuleType::Gravity)], "acceleration", v));
+    CHECK(v.x == 1.0f && v.y == 2.0f && v.z == 3.0f);
+    VfxModule m = Drag{};
+    CHECK(setModuleField(m, "wind", Vec4{1, 2, 3, 0}));
+    CHECK(std::get<Drag>(m).wind == (Vec3{1, 2, 3}));
+    CHECK(!setModuleField(m, "nope", Vec4{}));
+}
+
+TEST_CASE("job systems cover every index exactly once") {
+    ThreadPoolJobSystem pool(4);
+    CHECK(pool.workerCount() == 4u);
+    for (int round = 0; round < 50; ++round) {
+        std::vector<std::atomic<u32>> hits(10007);
+        pool.parallelFor(10007u, 64u, [&](u32 b, u32 e, u32 w) {
+            for (u32 i = b; i < e; ++i) {
+                hits[i].fetch_add(1u + 0u * w);
+            }
+        });
+        bool ok = true;
+        for (auto& h : hits) {
+            ok = ok && h.load() == 1u;
+        }
+        CHECK(ok);
+    }
+    u64 sum = 0;
+    serialJobSystem().parallelFor(100u, 7u, [&](u32 b, u32 e, u32) {
+        for (u32 i = b; i < e; ++i) {
+            sum += i;
+        }
+    });
+    CHECK(sum == 4950u);
+}
+
+TEST_CASE("frame allocator and aligned arrays are 64-byte aligned") {
+    FrameAllocator fa(4096);
+    void* a = fa.allocate(10);
+    void* b = fa.allocate(100);
+    CHECK(a != nullptr && b != nullptr);
+    CHECK(reinterpret_cast<std::uintptr_t>(a) % 64 == 0);
+    CHECK(reinterpret_cast<std::uintptr_t>(b) % 64 == 0);
+    CHECK(fa.allocate(1u << 20) == nullptr);
+    CHECK(fa.failedAllocations() == 1);
+    fa.reset();
+    CHECK(fa.used() == 0);
+    AlignedArray<f32> arr(33);
+    CHECK(reinterpret_cast<std::uintptr_t>(arr.data()) % 64 == 0);
+    CHECK(arr[32] == 0.0f);
+}
+
+TEST_CASE("runtime SIMD dispatch resolves to an available level") {
+    const SimdLevel best = bestSimdLevel();
+    CHECK(isSimdLevelAvailable(best));
+    CHECK(isSimdLevelAvailable(SimdLevel::Scalar));
+    CHECK(resolveSimdLevel(SimdLevel::Scalar) == SimdLevel::Scalar);
+    SimdLevel parsed{};
+    CHECK(parseSimdLevel("avx2", parsed) && parsed == SimdLevel::Avx2);
+    CHECK(!parseSimdLevel("mmx", parsed));
+    std::printf("    cpu: best SIMD level = %.*s, %u logical cores\n", static_cast<int>(toString(best).size()),
+                toString(best).data(), cpuFeatures().logicalCores);
+}
+
+CYN_TEST_MAIN("cynebyr_contracts")

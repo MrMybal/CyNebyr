@@ -1,0 +1,448 @@
+#include "cynebyr/runtime/VfxWorld.h"
+
+#include "cynebyr/compiler/GraphValidator.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace cynebyr {
+
+struct VfxWorld::EmitterRuntime {
+    EmitterSpawnState spawn{};
+    CpuParticleSim sim{};
+    bool cpu = false;
+    Vec3 pendingShift{};
+    f32 lowRateAccum = 0.0f;
+    EmitterRuntimeInfo info{};
+    i32 parentIndex = -1; // SpawnFromEvents source emitter
+    u32 eventReserve = 0; // ids reserved per frame for event spawns
+};
+
+struct VfxWorld::Instance {
+    u32 generation = 0;
+    bool alive = false;
+    VfxInstanceHandle handle{};
+    VfxSystem system;
+    WorldPos position{};
+    std::vector<EmitterRuntime> emitters;
+    std::vector<std::unique_ptr<CpuFluidSim>> fluids; // nullptr for GPU fluids
+    std::vector<f32> fluidTime;
+};
+
+namespace {
+
+constexpr u32 kIndexBits = 20;
+constexpr u32 kIndexMask = (1u << kIndexBits) - 1u;
+
+f64 snap(f64 v, f64 step) noexcept { return step > 0.0 ? std::floor(v / step + 0.5) * step : v; }
+
+bool sphereOutside(const Frustum& f, const Vec3& c, f32 r) noexcept {
+    if (!f.enabled) {
+        return false;
+    }
+    for (const Plane& p : f.planes) {
+        if (dot(p.normal, c) + p.d < -r) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+VfxWorld::VfxWorld(const VfxWorldConfig& config) : config_(config) {}
+VfxWorld::~VfxWorld() = default;
+
+VfxWorld::Instance* VfxWorld::find(VfxInstanceHandle h) noexcept {
+    const u32 idx = (h.value & kIndexMask);
+    if (idx == 0 || idx > instances_.size()) {
+        return nullptr;
+    }
+    Instance* inst = instances_[idx - 1].get();
+    return inst->alive && inst->generation == (h.value >> kIndexBits) ? inst : nullptr;
+}
+
+const VfxWorld::Instance* VfxWorld::find(VfxInstanceHandle h) const noexcept {
+    return const_cast<VfxWorld*>(this)->find(h);
+}
+
+VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position) {
+    u32 slot = 0;
+    for (; slot < instances_.size(); ++slot) {
+        if (!instances_[slot]->alive) {
+            break;
+        }
+    }
+    if (slot == instances_.size()) {
+        if (slot >= kIndexMask) {
+            return {};
+        }
+        instances_.push_back(std::make_unique<Instance>());
+    }
+    Instance& inst = *instances_[slot];
+    inst.generation = (inst.generation + 1u) & 0xFFFu;
+    inst.alive = true;
+    inst.system = system;
+    inst.position = position;
+    inst.emitters.clear();
+    inst.emitters.resize(inst.system.emitters().size());
+    inst.fluids.clear();
+    inst.fluidTime.assign(inst.system.fluids().size(), 0.0f);
+    std::size_t gpuFluids = 0;
+    for (const FluidGridDesc& fd : inst.system.fluids()) {
+        if (fd.target == SimTarget::Cpu) {
+            auto sim = std::make_unique<CpuFluidSim>();
+            if (!sim->initialize(fd, config_.jobs)) {
+                sim.reset();
+            }
+            inst.fluids.push_back(std::move(sim));
+        } else {
+            inst.fluids.push_back(nullptr);
+            ++gpuFluids;
+        }
+    }
+    gpuFluidFrames_.reserve(gpuFluidFrames_.capacity() + gpuFluids);
+
+    std::size_t extraEvents = 0;
+    std::size_t extraGpu = 0;
+    for (u32 i = 0; i < inst.emitters.size(); ++i) {
+        const VfxEmitter& e = inst.system.emitters()[i];
+        EmitterRuntime& rt = inst.emitters[i];
+        rt.cpu = e.target == SimTarget::Cpu;
+        if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
+            rt.parentIndex = inst.system.emitterIndex(sfe->sourceEmitter);
+            rt.eventReserve = sfe->maxSpawnsPerFrame;
+        }
+        if (rt.cpu) {
+            CpuSimConfig cfg;
+            cfg.simd = config_.simd;
+            cfg.jobs = config_.jobs;
+            cfg.grain = config_.grain;
+            cfg.physics = config_.physics;
+            cfg.events = nullptr; // forwarded (with LWC positions) by the world
+            cfg.emitterIndex = i;
+            if (!rt.sim.initialize(e, cfg)) {
+                rt.cpu = false;
+            }
+            // Fluid -> particle coupling (system-space grids, CPU path).
+            if (const SampleFluidVelocity* sf = e.graph.find<SampleFluidVelocity>()) {
+                const i32 fi = inst.system.fluidIndex(sf->fluidName);
+                if (fi >= 0 && inst.fluids[static_cast<u32>(fi)] != nullptr) {
+                    rt.sim.bindVelocityField(inst.fluids[static_cast<u32>(fi)].get());
+                }
+            }
+            for (const VfxModule& m : e.graph.modules()) {
+                if (const auto* d = std::get_if<EmitEventOnDeath>(&m)) {
+                    extraEvents += d->maxPerFrame;
+                } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
+                    extraEvents += c->maxPerFrame;
+                } else if (const auto* s = std::get_if<EmitEventOnSpawn>(&m)) {
+                    extraEvents += s->maxPerFrame;
+                }
+            }
+        } else {
+            ++extraGpu;
+        }
+    }
+    if (eventStaging_.capacity() < extraEvents) {
+        eventStaging_.reserve(extraEvents);
+    }
+    gpuFrames_.reserve(gpuFrames_.capacity() + extraGpu);
+    inst.handle = {((inst.generation & 0xFFFu) << kIndexBits) | (slot + 1u)};
+    return inst.handle;
+}
+
+bool VfxWorld::destroy(VfxInstanceHandle h) {
+    Instance* inst = find(h);
+    if (inst == nullptr) {
+        return false;
+    }
+    inst->alive = false;
+    inst->emitters.clear();
+    return true;
+}
+
+bool VfxWorld::setPosition(VfxInstanceHandle h, const WorldPos& position) {
+    Instance* inst = find(h);
+    if (inst == nullptr) {
+        return false;
+    }
+    inst->position = position;
+    return true;
+}
+
+Status VfxWorld::setParam(VfxInstanceHandle h, std::string_view name, Vec4 value) {
+    Instance* inst = find(h);
+    if (inst == nullptr) {
+        return Status::error(StatusCode::NotFound, "invalid VfxWorld instance");
+    }
+    return inst->system.setParam(name, value);
+}
+
+VfxSystem* VfxWorld::system(VfxInstanceHandle h) noexcept {
+    Instance* inst = find(h);
+    return inst != nullptr ? &inst->system : nullptr;
+}
+
+void VfxWorld::setCamera(const VfxCamera& camera) {
+    camera_ = camera;
+    if (distance(camera.position, origin_) > config_.rebaseDistance) {
+        rebaseOrigin(camera.position);
+    }
+}
+
+void VfxWorld::rebaseOrigin(const WorldPos& newOriginRaw) {
+    const WorldPos newOrigin{snap(newOriginRaw.x, config_.rebaseSnap), snap(newOriginRaw.y, config_.rebaseSnap),
+                             snap(newOriginRaw.z, config_.rebaseSnap)};
+    // Both origins are multiples of the snap step -> the float delta is exact.
+    const Vec3 delta = relativeTo(newOrigin, origin_);
+    origin_ = newOrigin;
+    ++stats_.rebases;
+    for (auto& inst : instances_) {
+        if (!inst->alive) {
+            continue;
+        }
+        for (u32 i = 0; i < inst->emitters.size(); ++i) {
+            if (inst->system.emitters()[i].space == SimSpace::World) {
+                inst->emitters[i].pendingShift += delta;
+            }
+        }
+    }
+}
+
+const CpuParticleSim* VfxWorld::cpuSimulator(VfxInstanceHandle h, u32 emitterIndex) const noexcept {
+    const Instance* inst = find(h);
+    if (inst == nullptr || emitterIndex >= inst->emitters.size() || !inst->emitters[emitterIndex].cpu) {
+        return nullptr;
+    }
+    return &inst->emitters[emitterIndex].sim;
+}
+
+EmitterRuntimeInfo VfxWorld::emitterInfo(VfxInstanceHandle h, u32 emitterIndex) const noexcept {
+    const Instance* inst = find(h);
+    if (inst == nullptr || emitterIndex >= inst->emitters.size()) {
+        return {};
+    }
+    return inst->emitters[emitterIndex].info;
+}
+
+WorldPos VfxWorld::simulationOrigin(VfxInstanceHandle h, u32 emitterIndex) const noexcept {
+    const Instance* inst = find(h);
+    if (inst == nullptr || emitterIndex >= inst->emitters.size()) {
+        return {};
+    }
+    return inst->system.emitters()[emitterIndex].space == SimSpace::World ? origin_ : inst->position;
+}
+
+WorldPos VfxWorld::instancePosition(VfxInstanceHandle h) const noexcept {
+    const Instance* inst = find(h);
+    return inst != nullptr ? inst->position : WorldPos{};
+}
+
+void VfxWorld::bindVelocityField(VfxInstanceHandle h, u32 emitterIndex, const IVfxVelocityField* field) noexcept {
+    Instance* inst = find(h);
+    if (inst != nullptr && emitterIndex < inst->emitters.size()) {
+        inst->emitters[emitterIndex].sim.bindVelocityField(field);
+    }
+}
+
+const CpuFluidSim* VfxWorld::cpuFluid(VfxInstanceHandle h, u32 fluidIndex) const noexcept {
+    const Instance* inst = find(h);
+    if (inst == nullptr || fluidIndex >= inst->fluids.size()) {
+        return nullptr;
+    }
+    return inst->fluids[fluidIndex].get();
+}
+
+void VfxWorld::tick(f32 dt) {
+    gpuFrames_.clear();
+    gpuFluidFrames_.clear();
+    const u32 prevCpuAlive = stats_.cpuAlive;
+    stats_.instances = 0;
+    stats_.cpuEmitters = 0;
+    stats_.gpuEmitters = 0;
+    stats_.cpuAlive = 0;
+    stats_.culledEmitters = 0;
+    stats_.eventsForwarded = 0;
+
+    // Global budgets: stop spawning on CPU when the budget is exhausted, scale GPU spawns to the
+    // GPU capacity budget.
+    const f32 cpuScale = prevCpuAlive >= config_.maxCpuParticles ? 0.0f : 1.0f;
+    u64 gpuCapacity = 0;
+    for (const auto& inst : instances_) {
+        if (inst->alive) {
+            for (u32 i = 0; i < inst->emitters.size(); ++i) {
+                if (!inst->emitters[i].cpu) {
+                    gpuCapacity += inst->system.emitters()[i].capacity;
+                }
+            }
+        }
+    }
+    const f32 gpuScale = gpuCapacity > config_.maxGpuParticles
+                             ? static_cast<f32>(static_cast<f64>(config_.maxGpuParticles) / static_cast<f64>(gpuCapacity))
+                             : 1.0f;
+
+    for (auto& inst : instances_) {
+        if (!inst->alive) {
+            continue;
+        }
+        ++stats_.instances;
+        // Fluids first (particles sample the updated velocity field). 3D grids pause beyond the
+        // smallest disableFluid3DDistance of the emitters of the system.
+        const f64 d = distance(camera_.position, inst->position);
+        f64 fluidLimit = 1e300;
+        for (const VfxEmitter& e : inst->system.emitters()) {
+            fluidLimit = std::min(fluidLimit, static_cast<f64>(e.lod.disableFluid3DDistance));
+        }
+        for (u32 f = 0; f < inst->fluids.size(); ++f) {
+            const FluidGridDesc& fd = inst->system.fluids()[f];
+            if (fd.is3D() && d > fluidLimit) {
+                continue;
+            }
+            if (inst->fluids[f] != nullptr) {
+                inst->fluids[f]->step(dt);
+            } else if (gpuFluidFrames_.size() < gpuFluidFrames_.capacity()) {
+                GpuFluidFrame frame;
+                frame.instance = inst->handle;
+                frame.fluidIndex = f;
+                frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f]);
+                frame.gridOriginCamRel = relativeTo(inst->position, camera_.position) + fd.origin;
+                gpuFluidFrames_.push_back(frame);
+            }
+            inst->fluidTime[f] += dt;
+        }
+        for (u32 i = 0; i < inst->emitters.size(); ++i) {
+            tickEmitter(*inst, i, dt, cpuScale, gpuScale);
+        }
+    }
+}
+
+void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale, f32 gpuBudgetScale) {
+    const VfxEmitter& e = inst.system.emitters()[index];
+    EmitterRuntime& rt = inst.emitters[index];
+    EmitterRuntimeInfo& info = rt.info;
+
+    // ---- LOD / culling ----
+    const f64 d = distance(camera_.position, inst.position);
+    u32 level = 0;
+    for (const f32 threshold : e.lod.distances) {
+        level += d > threshold ? 1u : 0u;
+    }
+    info.lodLevel = level;
+    const Vec3 camRel = relativeTo(inst.position, camera_.position);
+    const bool culled = e.lod.cullBehavior != CullBehavior::None &&
+                        (d > e.lod.maxDistance ||
+                         (e.lod.frustumCulling != 0 && sphereOutside(camera_.frustum, camRel, e.boundsRadius)));
+    info.culled = culled;
+    info.rateScale = e.lod.spawnRateScale[level] * (rt.cpu ? cpuBudgetScale : gpuBudgetScale);
+    info.collisions = d <= e.lod.disableCollisionDistance;
+    info.fluids = d <= e.lod.disableFluid3DDistance;
+    info.simOrigin = e.space == SimSpace::World ? origin_ : inst.position;
+
+    f32 stepDt = dt;
+    if (culled) {
+        ++stats_.culledEmitters;
+        switch (e.lod.cullBehavior) {
+        case CullBehavior::Pause: return;
+        case CullBehavior::Kill:
+            if (rt.cpu) {
+                rt.sim.clear();
+            }
+            return;
+        case CullBehavior::TickLowRate:
+            rt.lowRateAccum += dt;
+            if (rt.lowRateAccum < e.lod.lowRateInterval) {
+                return;
+            }
+            stepDt = rt.lowRateAccum;
+            rt.lowRateAccum = 0.0f;
+            break;
+        case CullBehavior::None: break;
+        }
+    }
+
+    // ---- timeline ----
+    const u32 spawnCount = advanceSpawnTimeline(e, rt.spawn, stepDt, info.rateScale);
+    const u32 spawnBase = rt.spawn.nextParticleId;
+    rt.spawn.nextParticleId += spawnCount;
+    const u32 eventBase = rt.spawn.nextParticleId;
+    rt.spawn.nextParticleId += rt.eventReserve;
+
+    const Vec3 spawnOrigin =
+        e.space == SimSpace::World ? relativeTo(inst.position, origin_) + e.localOffset : e.localOffset;
+    const Vec3 shift = rt.pendingShift;
+    rt.pendingShift = {};
+    const u32 tick = info.tick++;
+
+    if (rt.cpu) {
+        ++stats_.cpuEmitters;
+        CpuStepContext ctx;
+        ctx.dt = stepDt;
+        ctx.time = rt.spawn.time;
+        ctx.tick = tick;
+        ctx.spawnCount = spawnCount;
+        ctx.spawnBaseId = spawnBase;
+        ctx.eventSpawnBaseId = eventBase;
+        ctx.spawnOrigin = spawnOrigin;
+        ctx.originShift = shift;
+        ctx.simOrigin = info.simOrigin;
+        ctx.collisionsEnabled = info.collisions;
+        ctx.fluidEnabled = info.fluids;
+        if (rt.parentIndex >= 0 && static_cast<u32>(rt.parentIndex) < inst.emitters.size() &&
+            inst.emitters[static_cast<u32>(rt.parentIndex)].cpu) {
+            ctx.parentEvents = inst.emitters[static_cast<u32>(rt.parentIndex)].sim.frameEvents();
+        }
+        rt.sim.step(ctx);
+        stats_.cpuAlive += rt.sim.aliveCount();
+
+        if (config_.events != nullptr) {
+            const std::span<const VfxEvent> evs = rt.sim.frameEvents();
+            if (!evs.empty()) {
+                eventStaging_.clear();
+                for (const VfxEvent& ev : evs) {
+                    if (eventStaging_.size() == eventStaging_.capacity()) {
+                        break; // never allocate in tick
+                    }
+                    VfxEvent out = ev;
+                    out.instance = inst.handle.value;
+                    out.system = inst.system.id();
+                    out.worldPosition = info.simOrigin + toWorld(ev.position);
+                    eventStaging_.push_back(out);
+                }
+                config_.events->onVfxEvents(eventStaging_);
+                stats_.eventsForwarded += static_cast<u32>(eventStaging_.size());
+            }
+        }
+    } else {
+        ++stats_.gpuEmitters;
+        if (gpuFrames_.size() == gpuFrames_.capacity()) {
+            return; // capacity reserved at spawn; never allocate in tick
+        }
+        GpuEmitterFrame f{};
+        f.instance = inst.handle;
+        f.emitterIndex = index;
+        f.target = e.target;
+        f.lodLevel = level;
+        gpu::GpuFrameConstants& c = f.constants;
+        c.time = {stepDt, rt.spawn.time, info.rateScale, stepDt > 0.0f ? 1.0f / stepDt : 0.0f};
+        c.frame = {tick, spawnCount, spawnBase, e.capacity};
+        u32 flags = info.collisions ? gpu::CYN_FRAME_FLAG_COLLISIONS : 0u;
+        if (e.target == SimTarget::Hybrid) {
+            flags |= gpu::CYN_FRAME_FLAG_EVENTS_TO_CPU;
+        }
+        c.emitter = {e.seed, index, flags, eventBufferCapacity(e)};
+        c.originShift = {shift.x, shift.y, shift.z, 0.0f};
+        c.emitterOrigin = {spawnOrigin.x, spawnOrigin.y, spawnOrigin.z, 0.0f};
+        const Vec3 simToCam = relativeTo(info.simOrigin, camera_.position);
+        c.simToCamera = {simToCam.x, simToCam.y, simToCam.z, 0.0f};
+        if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
+            c.eventSpawn = {sfe->countPerEvent, sfe->eventType, sfe->maxSpawnsPerFrame, eventBase};
+            const VfxEmitter* parent = inst.system.findEmitter(sfe->sourceEmitter);
+            const u32 parentCapacity = parent != nullptr ? eventBufferCapacity(*parent) : 0u;
+            c.eventSpawnParams = {sfe->velocityInherit, static_cast<f32>(parentCapacity), 0.0f, 0.0f};
+        }
+        gpuFrames_.push_back(f);
+    }
+}
+
+} // namespace cynebyr

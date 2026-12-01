@@ -1,0 +1,208 @@
+// Jalon 5: CyNebyr::CyveylExtension inside the real Cyveyl renderer (headless Vulkan device owned by
+// Cyveyl — CyNebyr never creates a VkDevice). The same VfxWorld timeline drives a CPU reference
+// world, so the GPU particle counts read back from Cyveyl buffers must match the CPU simulation.
+
+#include "TestHarness.h"
+#include "TestScenes.h"
+
+#include "cynebyr/integration/CyveylVfxExtension.h"
+
+#include <cyveyl/Cyveyl.h>
+#include <cyprisme/cook/Cooker.h>
+
+#include <cstdlib>
+#include <filesystem>
+
+namespace cv = ::cyveyl;
+
+namespace {
+
+cyprisme::RawMesh makeCube(float h) {
+    cyprisme::RawMesh m;
+    struct Face {
+        cyprisme::Vec3 n;
+        cyprisme::Vec3 p[4];
+    };
+    const Face faces[6] = {
+        {{0, 0, 1}, {{-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h}}},
+        {{0, 0, -1}, {{h, -h, -h}, {-h, -h, -h}, {-h, h, -h}, {h, h, -h}}},
+        {{1, 0, 0}, {{h, -h, h}, {h, -h, -h}, {h, h, -h}, {h, h, h}}},
+        {{-1, 0, 0}, {{-h, -h, -h}, {-h, -h, h}, {-h, h, h}, {-h, h, -h}}},
+        {{0, 1, 0}, {{-h, h, h}, {h, h, h}, {h, h, -h}, {-h, h, -h}}},
+        {{0, -1, 0}, {{-h, -h, -h}, {h, -h, -h}, {h, -h, h}, {-h, -h, h}}},
+    };
+    for (const auto& f : faces) {
+        const cv::u32 b = static_cast<cv::u32>(m.positions.size());
+        const cyprisme::Vec2 uvs[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        for (int i = 0; i < 4; ++i) {
+            m.positions.push_back(f.p[i]);
+            m.normals.push_back(f.n);
+            m.uv0.push_back(uvs[i]);
+        }
+        for (const cv::u32 k : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            m.indices.push_back(b + k);
+        }
+    }
+    m.materials.push_back({"CubeMat", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
+    m.submeshes.push_back({0u, 0u, static_cast<cv::u32>(m.indices.size())});
+    return m;
+}
+
+std::filesystem::path cacheDir() {
+#if defined(_MSC_VER)
+    char* v = nullptr;
+    std::size_t n = 0;
+    std::filesystem::path p;
+    if (_dupenv_s(&v, &n, "CYNEBYR_CYVEYL_CACHE") == 0 && v != nullptr) {
+        p = v;
+    }
+    std::free(v);
+#else
+    std::filesystem::path p = std::getenv("CYNEBYR_CYVEYL_CACHE") != nullptr ? std::getenv("CYNEBYR_CYVEYL_CACHE") : "";
+#endif
+    return p.empty() ? std::filesystem::temp_directory_path() / "cynebyr_cyveyl_cache" : p;
+}
+
+} // namespace
+
+TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/volumes in Cyveyl's RenderGraph") {
+    cv::rhi::DeviceDesc devDesc{};
+    devDesc.applicationName = "CyNebyrCyveylIntegration";
+    devDesc.enableValidation = true;
+    devDesc.headless = true;
+    auto devRes = cv::rhi::createVulkanDevice(devDesc);
+    CHECK_MSG(static_cast<bool>(devRes), devRes ? std::string() : devRes.status().message);
+    if (!devRes) {
+        return;
+    }
+    auto device = devRes.takeValue();
+    std::printf("    Cyveyl %s on %s, validation %s\n", cv::versionString(), device->capabilities().deviceName.c_str(),
+                device->validationEnabled() ? "ON" : "OFF");
+
+    cv::shader::ShaderSystem shaderSys(device.get());
+    const std::filesystem::path cyveylShaders(CYVEYL_SHADERS_DIR);
+    shaderSys.addDefaultIncludeDir(cyveylShaders);
+    shaderSys.addDefaultIncludeDir(cyveylShaders / "cyveyl/common");
+    shaderSys.addDefaultIncludeDir(cyveylShaders / "cyveyl/material");
+    shaderSys.addDefaultIncludeDir(std::filesystem::path(CYPRISME_SHADERS_DIR));
+    shaderSys.addDefaultIncludeDir(std::filesystem::path(CYPRISME_SHARED_HEADERS_DIR));
+
+    cv::renderer::Renderer renderer;
+    cv::renderer::RendererDesc rDesc{};
+    rDesc.shaderSourceRoot = cyveylShaders;
+    rDesc.shadowMapResolution = 512u;
+    CHECK(renderer.initialize(*device, shaderSys, rDesc).isOk());
+
+    // ---- CyNebyr worlds: GPU (rendered by Cyveyl) and CPU reference ----
+    using namespace cynebyr;
+    VfxWorld gpuWorld;
+    VfxWorld cpuWorld;
+    VfxSystem sparksGpu("Sparks");
+    sparksGpu.addEmitter(cyntest::makeSparksEmitter(20000, SimTarget::Gpu));
+    VfxSystem sparksCpu("Sparks");
+    sparksCpu.addEmitter(cyntest::makeSparksEmitter(20000, SimTarget::Cpu));
+    const WorldPos at{0.0, 0.0, -3.0};
+    const VfxInstanceHandle hSparks = gpuWorld.spawn(sparksGpu, at);
+    const VfxInstanceHandle hSparksCpu = cpuWorld.spawn(sparksCpu, at);
+    const VfxInstanceHandle hFirework = gpuWorld.spawn(cyntest::makeFireworkSystem(SimTarget::Gpu), {2.0, 0.0, -6.0});
+    const VfxInstanceHandle hSmoke = gpuWorld.spawn(cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 16), {-1.5, -0.5, -4.0});
+    CHECK(hSparks.valid() && hFirework.valid() && hSmoke.valid());
+
+    integration::CyveylVfxExtensionConfig cfg;
+    cfg.shaderCacheDir = cacheDir();
+    integration::CyveylVfxExtension ext(gpuWorld, cfg);
+    CHECK(renderer.registerExtension(&ext, 10).isOk());
+
+    // ---- Cyveyl scene ----
+    constexpr cv::u32 kW = 320u;
+    constexpr cv::u32 kH = 180u;
+    cv::rhi::TextureDesc td{};
+    td.extent = {kW, kH, 1u};
+    td.format = cv::rhi::Format::RGBA8_UNORM;
+    td.usage = cv::rhi::TextureUsage::Storage | cv::rhi::TextureUsage::TransferSrc;
+    auto targetTex = device->createTexture(td).takeValue();
+    cyprisme::CookSettings cookCfg{};
+    cookCfg.buildClusterDag = false;
+    cookCfg.buildRtMetadata = true;
+    auto cubeAsset = cyprisme::cookMesh(makeCube(0.6f), cookCfg).takeValue().asset;
+    cv::scene::GpuScene scene(*device);
+    const auto mesh = scene.uploadAsset(cubeAsset, "Cube").takeValue();
+    const cv::u32 mat = scene.addMaterial(cv::scene::MaterialBuilder{}.baseColor(0.3f, 0.3f, 0.35f).roughness(0.6f).build());
+    (void)scene.addInstance({mesh, {0.0, -1.2, -3.0}, {}, {3.0f, 0.2f, 3.0f}, mat});
+    cv::scene::LightDesc sun{};
+    sun.type = cv::scene::LightType::Directional;
+    sun.direction = {0.4f, 0.75f, 0.55f};
+    sun.color = {1.0f, 0.98f, 0.95f};
+    sun.intensity = 3.0f;
+    scene.addLight(sun);
+    cv::scene::Camera cam;
+    cam.setPerspective(1.04719755f, kW, kH, 0.1f);
+    const cyprisme::WorldPos camPos{1.4, 0.9, 1.2};
+    cam.lookAt(camPos, {0.0, 0.0, -3.0});
+    cv::renderer::RenderTargetDesc rt{};
+    rt.colorTarget = targetTex;
+    rt.extent = {kW, kH};
+    rt.format = cv::rhi::Format::RGBA8_UNORM;
+    rt.finalLayout = cv::rhi::TextureLayout::TransferSrc;
+    cv::renderer::RenderSettings settings{};
+    settings.mode = cv::renderer::RenderMode::RasterPure;
+    settings.enableTaa = false;
+
+    const VfxCamera vfxCam{{camPos.x, camPos.y, camPos.z}, {}};
+    gpuWorld.setCamera(vfxCam);
+    cpuWorld.setCamera(vfxCam);
+    constexpr int kFrames = 45;
+    bool framesOk = true;
+    for (int f = 0; f < kFrames; ++f) {
+        cpuWorld.tick(1.0f / 60.0f);
+        gpuWorld.tick(1.0f / 60.0f);
+        const cv::Status st = renderer.renderFrame(scene, cam, rt, settings);
+        if (!st.isOk()) {
+            std::fprintf(stderr, "    renderFrame failed at frame %d: %s\n", f, st.message.c_str());
+            framesOk = false;
+            break;
+        }
+    }
+    CHECK(framesOk);
+    CHECK(device->waitIdle().isOk());
+
+    std::array<u32, gpu::CYN_COUNTER_COUNT> sparks{};
+    std::array<u32, gpu::CYN_COUNTER_COUNT> embers{};
+    CHECK(ext.readCounters(hSparks, 0, sparks).isOk());
+    CHECK(ext.readCounters(hFirework, 1, embers).isOk());
+    const u32 cpuAlive = cpuWorld.cpuSimulator(hSparksCpu, 0)->aliveCount();
+    const integration::CyveylVfxExtensionStats& s = ext.stats();
+    std::printf("    sparks alive GPU(Cyveyl) %u / CPU %u, firework embers spawned %u, emitters %u, fluids %u, "
+                "sprites %u, volumes %u, shaders %u\n",
+                sparks[gpu::CYN_COUNTER_ALIVE_OUT], cpuAlive, embers[gpu::CYN_COUNTER_SPAWNED_TOTAL], s.emitters,
+                s.fluids, s.spriteDraws, s.volumeDraws, s.compiledShaders);
+    CHECK(sparks[gpu::CYN_COUNTER_ALIVE_OUT] == cpuAlive);
+    CHECK(embers[gpu::CYN_COUNTER_SPAWNED_TOTAL] == 300u);
+    CHECK(s.emitters == 5u && s.fluids == 1u); // sparks, shell, embers, smoke embers, volume
+    CHECK(s.spriteDraws >= 3u);
+    CHECK(s.volumeDraws == 1u);
+    CHECK(ext.lightBuffer(hFirework, 0).valid());
+    CHECK(ext.fluidScalarsBuffer(hSmoke, 0).valid());
+
+    const auto outDir = std::filesystem::temp_directory_path() / "cynebyr_cyveyl_integration";
+    std::filesystem::create_directories(outDir);
+    const auto bmp = outDir / "cynebyr_in_cyveyl.bmp";
+    CHECK(renderer.captureLdrTextureToFile(targetTex, {kW, kH}, cv::rhi::TextureLayout::TransferSrc, bmp).isOk());
+    CHECK(std::filesystem::exists(bmp) && std::filesystem::file_size(bmp) > 54);
+    std::printf("    frame captured to %s\n", bmp.string().c_str());
+
+    renderer.unregisterExtension(&ext);
+    device->destroyTexture(targetTex);
+    renderer.shutdown();
+    scene.clear();
+    shaderSys.clear();
+    (void)device->waitIdle();
+    const u64 errors = device->validationErrorCount();
+    const u64 warnings = device->validationWarningCount();
+    std::printf("    Cyveyl device validation: errors %llu, warnings %llu\n", static_cast<unsigned long long>(errors),
+                static_cast<unsigned long long>(warnings));
+    CHECK(errors == 0u);
+    CHECK(warnings == 0u);
+}
+
+CYN_TEST_MAIN("cynebyr_cyveyl_integration")

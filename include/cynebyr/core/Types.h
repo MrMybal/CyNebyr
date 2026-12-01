@@ -1,0 +1,156 @@
+#pragma once
+
+// CyNebyr fundamental types: scalars, float vectors (simulation space), double positions
+// (Large World Coordinates), simulation targets and render types.
+// Pure C++20, no external dependency.
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace cynebyr {
+
+using u8 = std::uint8_t;
+using u16 = std::uint16_t;
+using u32 = std::uint32_t;
+using u64 = std::uint64_t;
+using i32 = std::int32_t;
+using i64 = std::int64_t;
+using f32 = float;
+using f64 = double;
+
+struct Vec2 {
+    f32 x = 0.0f;
+    f32 y = 0.0f;
+};
+
+struct Vec3 {
+    f32 x = 0.0f;
+    f32 y = 0.0f;
+    f32 z = 0.0f;
+
+    constexpr Vec3() noexcept = default;
+    constexpr Vec3(f32 x_, f32 y_, f32 z_) noexcept : x(x_), y(y_), z(z_) {}
+    constexpr explicit Vec3(f32 s) noexcept : x(s), y(s), z(s) {}
+
+    constexpr Vec3 operator+(const Vec3& o) const noexcept { return {x + o.x, y + o.y, z + o.z}; }
+    constexpr Vec3 operator-(const Vec3& o) const noexcept { return {x - o.x, y - o.y, z - o.z}; }
+    constexpr Vec3 operator*(const Vec3& o) const noexcept { return {x * o.x, y * o.y, z * o.z}; }
+    constexpr Vec3 operator*(f32 s) const noexcept { return {x * s, y * s, z * s}; }
+    constexpr Vec3 operator/(f32 s) const noexcept { return {x / s, y / s, z / s}; }
+    constexpr Vec3 operator-() const noexcept { return {-x, -y, -z}; }
+    constexpr Vec3& operator+=(const Vec3& o) noexcept {
+        x += o.x;
+        y += o.y;
+        z += o.z;
+        return *this;
+    }
+    constexpr Vec3& operator-=(const Vec3& o) noexcept {
+        x -= o.x;
+        y -= o.y;
+        z -= o.z;
+        return *this;
+    }
+    constexpr Vec3& operator*=(f32 s) noexcept {
+        x *= s;
+        y *= s;
+        z *= s;
+        return *this;
+    }
+    constexpr bool operator==(const Vec3&) const noexcept = default;
+};
+
+struct Vec4 {
+    f32 x = 0.0f;
+    f32 y = 0.0f;
+    f32 z = 0.0f;
+    f32 w = 0.0f;
+
+    constexpr Vec4() noexcept = default;
+    constexpr Vec4(f32 x_, f32 y_, f32 z_, f32 w_) noexcept : x(x_), y(y_), z(z_), w(w_) {}
+    constexpr Vec4 operator+(const Vec4& o) const noexcept { return {x + o.x, y + o.y, z + o.z, w + o.w}; }
+    constexpr Vec4 operator-(const Vec4& o) const noexcept { return {x - o.x, y - o.y, z - o.z, w - o.w}; }
+    constexpr Vec4 operator*(const Vec4& o) const noexcept { return {x * o.x, y * o.y, z * o.z, w * o.w}; }
+    constexpr Vec4 operator*(f32 s) const noexcept { return {x * s, y * s, z * s, w * s}; }
+    constexpr bool operator==(const Vec4&) const noexcept = default;
+};
+
+[[nodiscard]] constexpr f32 dot(const Vec3& a, const Vec3& b) noexcept { return a.x * b.x + a.y * b.y + a.z * b.z; }
+[[nodiscard]] constexpr Vec3 cross(const Vec3& a, const Vec3& b) noexcept {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+[[nodiscard]] inline f32 length(const Vec3& v) noexcept { return std::sqrt(dot(v, v)); }
+[[nodiscard]] inline Vec3 normalize(const Vec3& v) noexcept {
+    const f32 len = length(v);
+    return len > 0.0f ? v * (1.0f / len) : Vec3{0.0f, 0.0f, 0.0f};
+}
+[[nodiscard]] constexpr f32 lerp(f32 a, f32 b, f32 t) noexcept { return a + (b - a) * t; }
+[[nodiscard]] constexpr Vec3 lerp(const Vec3& a, const Vec3& b, f32 t) noexcept { return a + (b - a) * t; }
+[[nodiscard]] constexpr Vec4 lerp(const Vec4& a, const Vec4& b, f32 t) noexcept { return a + (b - a) * t; }
+[[nodiscard]] constexpr f32 clampf(f32 v, f32 lo, f32 hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
+[[nodiscard]] constexpr f32 minf(f32 a, f32 b) noexcept { return a < b ? a : b; }
+[[nodiscard]] constexpr f32 maxf(f32 a, f32 b) noexcept { return a > b ? a : b; }
+
+// Large World Coordinate absolute position (double precision, metres).
+struct WorldPos {
+    f64 x = 0.0;
+    f64 y = 0.0;
+    f64 z = 0.0;
+
+    constexpr WorldPos operator+(const WorldPos& o) const noexcept { return {x + o.x, y + o.y, z + o.z}; }
+    constexpr WorldPos operator-(const WorldPos& o) const noexcept { return {x - o.x, y - o.y, z - o.z}; }
+    constexpr bool operator==(const WorldPos&) const noexcept = default;
+};
+
+[[nodiscard]] constexpr WorldPos toWorld(const Vec3& v) noexcept {
+    return {static_cast<f64>(v.x), static_cast<f64>(v.y), static_cast<f64>(v.z)};
+}
+// Difference computed in double, then narrowed: exact for |a - b| well inside float range.
+[[nodiscard]] constexpr Vec3 relativeTo(const WorldPos& p, const WorldPos& origin) noexcept {
+    return {static_cast<f32>(p.x - origin.x), static_cast<f32>(p.y - origin.y), static_cast<f32>(p.z - origin.z)};
+}
+[[nodiscard]] inline f64 distance(const WorldPos& a, const WorldPos& b) noexcept {
+    const f64 dx = a.x - b.x;
+    const f64 dy = a.y - b.y;
+    const f64 dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Where an emitter graph is executed. The *same* VfxModuleGraph drives all three.
+enum class SimTarget : u8 {
+    Cpu = 0,    // CPU SIMD simulator (gameplay, physics/audio events, headless tests)
+    Gpu = 1,    // Slang compute shader generated by SlangCodegen
+    Hybrid = 2, // CPU timeline/LOD/LWC + GPU mass simulation + bounded async event readback
+};
+
+enum class SimSpace : u8 {
+    Local = 0, // particles relative to the owning instance (always centred on 0,0,0)
+    World = 1, // particles relative to the VfxWorld floating origin (rebased on camera moves)
+};
+
+enum class RenderType : u8 {
+    None = 0,
+    Sprite = 1,
+    Ribbon = 2,
+    Mesh = 3,
+    Light = 4,
+    Volume = 5,
+};
+
+struct Aabb {
+    Vec3 min{0.0f, 0.0f, 0.0f};
+    Vec3 max{0.0f, 0.0f, 0.0f};
+};
+
+// Plane: dot(normal, p) + d = 0 ; positive half-space is "inside" for frustum tests.
+struct Plane {
+    Vec3 normal{0.0f, 1.0f, 0.0f};
+    f32 d = 0.0f;
+};
+
+struct Frustum {
+    Plane planes[6]{};
+    bool enabled = false;
+};
+
+} // namespace cynebyr

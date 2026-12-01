@@ -1,0 +1,109 @@
+// CyNebyr mesh particles + light particles:
+//   * instanced mesh rendering (vertices from Cyprisme meshlets / any mesh: [2i] position, [2i+1] normal),
+//   * export of VkAccelerationStructureInstanceKHR records so Cyveyl's path tracer sees the debris,
+//   * export of a compact emissive light list for Cyveyl ReSTIR DI.
+#pragma once
+
+#include "cynebyr/ParticleRuntime.slang"
+
+#ifndef CYN_USE_MESH
+#define CYN_USE_MESH 0
+#endif
+#ifndef CYN_USE_LIGHTS
+#define CYN_USE_LIGHTS 0
+#endif
+
+// Orthonormal basis oriented along the velocity, rolled by `rotation`, scaled uniformly.
+float3x3 cynParticleBasis(float3 velocity, float rotation, float scale)
+{
+    float3 f = cynNormalizeSafe(velocity);
+    if (dot(f, f) < 0.5)
+        f = float3(0.0, 1.0, 0.0);
+    float3 helper = abs(f.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 t = cynNormalizeSafe(cross(helper, f));
+    float3 b = cross(f, t);
+    float s = sin(rotation);
+    float c = cos(rotation);
+    float3 t2 = t * c + b * s;
+    float3 b2 = b * c - t * s;
+    // Columns: x = t2, y = f, z = b2.
+    return float3x3(t2.x * scale, f.x * scale, b2.x * scale,
+                    t2.y * scale, f.y * scale, b2.y * scale,
+                    t2.z * scale, f.z * scale, b2.z * scale);
+}
+
+#if CYN_USE_MESH
+#if CYN_BINDLESS
+#define gMeshVertices CynF4Buf(cynTable(CYN_TABLE_MESH_VERTICES))
+#define gTlasInstances CynStructBuf<GpuTlasInstance>(cynTable(CYN_TABLE_TLAS_INSTANCES))
+#else
+[[vk::binding(23, 0)]] StructuredBuffer<float4> gMeshVertices;
+[[vk::binding(22, 0)]] RWStructuredBuffer<GpuTlasInstance> gTlasInstances;
+#endif
+
+struct CynMeshVaryings
+{
+    float4 position : SV_Position;
+    float3 normal : NORMAL0;
+    float4 color : COLOR0;
+    float4 currClip : TEXCOORD0;
+    float4 prevClip : TEXCOORD1;
+};
+
+CynMeshVaryings cynBuildMeshVertex(uint vertexId, float3 simPos, float3 velocity, float rotation, float scale,
+                                   float4 color)
+{
+    float3x3 m = cynParticleBasis(velocity, rotation, scale);
+    float3 local = gMeshVertices[vertexId * 2u].xyz;
+    float3 n = gMeshVertices[vertexId * 2u + 1u].xyz;
+    float3 world = mul(m, local);
+    float3 camPos = simPos + gRender.simToCamera.xyz + world;
+    float3 prevCamPos = simPos - velocity * gRender.cameraUp.w + gRender.prevSimToCamera.xyz + world;
+    CynMeshVaryings o;
+    o.currClip = cynTransformRows(gRender.viewProj[0], gRender.viewProj[1], gRender.viewProj[2], gRender.viewProj[3], camPos);
+    o.prevClip = cynTransformRows(gRender.prevViewProj[0], gRender.prevViewProj[1], gRender.prevViewProj[2],
+                                  gRender.prevViewProj[3], prevCamPos);
+    o.position = o.currClip;
+    o.normal = cynNormalizeSafe(mul(m, n));
+    o.color = color;
+    return o;
+}
+
+// Writes one TLAS instance (camera-relative transform, Cyveyl LWC convention).
+void cynExportTlasInstance(float3 simPos, float3 velocity, float rotation, float scale, uint customIndex,
+                           uint blasLow, uint blasHigh, uint maxInstances)
+{
+    uint index;
+    CYN_ATOMIC_ADD(gCounters, CYN_COUNTER_TLAS_INSTANCES, 1u, index);
+    if (index >= maxInstances)
+        return;
+    float3x3 m = cynParticleBasis(velocity, rotation, scale);
+    float3 t = simPos + gFrame.simToCamera.xyz;
+    GpuTlasInstance inst;
+    inst.transform[0] = float4(m[0][0], m[0][1], m[0][2], t.x);
+    inst.transform[1] = float4(m[1][0], m[1][1], m[1][2], t.y);
+    inst.transform[2] = float4(m[2][0], m[2][1], m[2][2], t.z);
+    inst.packed = uint4((customIndex & 0x00FFFFFFu) | (0xFFu << 24u), 0u | (0x01u << 24u), blasLow, blasHigh);
+    gTlasInstances[index] = inst;
+}
+#endif
+
+#if CYN_USE_LIGHTS
+#if CYN_BINDLESS
+#define gLights CynStructBuf<GpuLightParticle>(cynTable(CYN_TABLE_LIGHTS_OUT))
+#else
+[[vk::binding(16, 0)]] RWStructuredBuffer<GpuLightParticle> gLights;
+#endif
+
+void cynExportLight(float3 simPos, float radius, float3 color, float intensity, uint maxLights)
+{
+    uint index;
+    CYN_ATOMIC_ADD(gCounters, CYN_COUNTER_LIGHTS, 1u, index);
+    if (index >= maxLights)
+        return;
+    GpuLightParticle l;
+    l.positionRadius = float4(simPos + gFrame.simToCamera.xyz, radius);
+    l.colorIntensity = float4(color, intensity);
+    gLights[index] = l;
+}
+#endif

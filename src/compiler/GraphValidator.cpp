@@ -1,0 +1,334 @@
+#include "cynebyr/compiler/GraphValidator.h"
+
+#include <array>
+#include <cmath>
+#include <functional>
+#include <string>
+
+namespace cynebyr {
+namespace {
+
+void add(GraphValidationResult& r, DiagnosticSeverity s, i32 emitter, i32 module, const char* code, std::string message) {
+    r.diagnostics.push_back({s, emitter, module, code, std::move(message)});
+}
+
+std::string emitterLabel(const VfxEmitter& e) { return "emitter '" + e.name + "'"; }
+
+std::string moduleLabel(const VfxModule& m, u32 index) {
+    return std::string(moduleName(m)) + "#" + std::to_string(index);
+}
+
+bool curveOk(u32 keyCount, const std::array<f32, kMaxCurveKeys>& times) {
+    if (keyCount == 0 || keyCount > kMaxCurveKeys) {
+        return false;
+    }
+    for (u32 k = 1; k < keyCount; ++k) {
+        if (times[k] < times[k - 1]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool hasEventOfType(const VfxEmitter& e, u32 type) {
+    for (const VfxModule& m : e.graph.modules()) {
+        const ModuleType t = moduleType(m);
+        if ((type == gpu::CYN_EVENT_DEATH || type == gpu::CYN_EVENT_ANY) && t == ModuleType::EmitEventOnDeath) {
+            return true;
+        }
+        if ((type == gpu::CYN_EVENT_SPAWN || type == gpu::CYN_EVENT_ANY) && t == ModuleType::EmitEventOnSpawn) {
+            return true;
+        }
+        if ((type == gpu::CYN_EVENT_COLLISION || type == gpu::CYN_EVENT_ANY) && t == ModuleType::EmitEventOnCollision) {
+            return true;
+        }
+    }
+    return false;
+}
+
+u32 eventModuleCount(const VfxEmitter& e) {
+    u32 n = 0;
+    for (const VfxModule& m : e.graph.modules()) {
+        n += moduleStage(m) == ModuleStage::Event ? 1u : 0u;
+    }
+    return n;
+}
+
+void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
+    for (u32 i = 0; i < e.graph.size(); ++i) {
+        const VfxModule& m = e.graph[i];
+        const std::string where = emitterLabel(e) + " " + moduleLabel(m, i);
+        if (const auto* sr = std::get_if<SpawnRate>(&m); sr != nullptr && !(sr->rate >= 0.0f)) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "negative-rate", where + ": spawn rate must be >= 0");
+        }
+        if (const auto* sb = std::get_if<SpawnBurst>(&m); sb != nullptr && sb->interval < 0.0f) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "burst-interval", where + ": burst interval must be >= 0");
+        }
+        if (const auto* lt = std::get_if<InitLifetime>(&m); lt != nullptr && (!(lt->min > 0.0f) || lt->max < lt->min)) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "lifetime", where + ": lifetime must satisfy 0 < min <= max");
+        }
+        if (const auto* c = std::get_if<CurveSizeOverLife>(&m); c != nullptr && !curveOk(c->curve.keyCount, c->curve.times)) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "curve-keys", where + ": curve needs 1..8 keys with increasing times");
+        }
+        if (const auto* g = std::get_if<GradientColorOverLife>(&m);
+            g != nullptr && !curveOk(g->gradient.keyCount, g->gradient.times)) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "curve-keys", where + ": gradient needs 1..8 keys with increasing times");
+        }
+        if (const auto* v = std::get_if<Vortex>(&m); v != nullptr && std::fabs(length(v->axis) - 1.0f) > 1e-3f) {
+            add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "axis-not-unit", where + ": vortex axis should be unit length");
+        }
+        if (const auto* p = std::get_if<PlaneCollision>(&m); p != nullptr && std::fabs(length(p->normal) - 1.0f) > 1e-3f) {
+            add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "axis-not-unit", where + ": plane normal should be unit length");
+        }
+        if (const auto* ms = std::get_if<InitMeshSurface>(&m); ms != nullptr && (ms->triangles.empty() || ms->triangles.size() % 3 != 0)) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "mesh-triangles", where + ": triangle list must be a non-empty multiple of 3");
+        }
+        if (const auto* vf = std::get_if<VectorField>(&m); vf != nullptr && !vf->field.valid()) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "vector-field", where + ": vector field needs >= 2 cells per axis and nx*ny*nz samples");
+        }
+        if (const auto* ir = std::get_if<InitRibbon>(&m); ir != nullptr && ir->ribbonCount == 0) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "ribbon-count", where + ": ribbonCount must be >= 1");
+        }
+        if (const auto* br = std::get_if<BindRibbon>(&m); br != nullptr && br->maxSegments < 2) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "ribbon-segments", where + ": maxSegments must be >= 2");
+        }
+        if (moduleType(m) == ModuleType::DepthCollision || moduleType(m) == ModuleType::RayQueryCollision) {
+            if (e.target == SimTarget::Cpu) {
+                add(r, DiagnosticSeverity::Info, ei, static_cast<i32>(i), "cpu-physics-hook",
+                    where + ": on the CPU path this collision is routed to IVfxPhysicsCollision");
+            }
+        }
+        if (moduleType(m) == ModuleType::PhysicsCollision && e.target != SimTarget::Cpu) {
+            add(r, DiagnosticSeverity::Info, ei, static_cast<i32>(i), "gpu-depth-fallback",
+                where + ": on the GPU path physics collisions fall back to the scene depth buffer");
+        }
+        if (moduleType(m) == ModuleType::RayQueryCollision && e.target != SimTarget::Cpu) {
+            add(r, DiagnosticSeverity::Info, ei, static_cast<i32>(i), "requires-ray-query",
+                where + ": requires VK_KHR_ray_query and a TLAS (Cyveyl FrameBlackboard::tlasHandle)");
+        }
+    }
+}
+
+// Attribute data-flow over the stage-ordered module list.
+void checkDataFlow(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
+    constexpr std::size_t kN = static_cast<std::size_t>(AttributeId::Count);
+    std::array<i32, kN> lastWriter;
+    lastWriter.fill(-1);
+    std::array<bool, kN> readSinceWrite{};
+    std::array<bool, kN> everRead{};
+    AttributeMask written = kMandatoryAttributes;
+    for (const VfxModule& m : e.graph.modules()) {
+        written |= moduleWrites(m);
+    }
+
+    for (const u32 i : e.graph.executionOrder()) {
+        const VfxModule& m = e.graph[i];
+        const AttributeMask reads = moduleReads(m);
+        const AttributeMask writes = moduleWrites(m);
+        for (std::size_t a = 0; a < kN; ++a) {
+            const AttributeMask bit = 1u << a;
+            if ((reads & bit) != 0) {
+                readSinceWrite[a] = true;
+                everRead[a] = true;
+                if ((written & bit) == 0 && moduleStage(m) != ModuleStage::Render) {
+                    add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "default-read",
+                        emitterLabel(e) + " " + moduleLabel(m, i) + ": reads " + std::string(kAttributeInfos[a].name) +
+                            " which no module writes (default value used)");
+                }
+            }
+        }
+        for (std::size_t a = 0; a < kN; ++a) {
+            const AttributeMask bit = 1u << a;
+            if ((writes & bit) == 0) {
+                continue;
+            }
+            if (lastWriter[a] >= 0 && !readSinceWrite[a] && (reads & bit) == 0 &&
+                moduleStage(e.graph[static_cast<u32>(lastWriter[a])]) == ModuleStage::Init &&
+                moduleStage(m) != ModuleStage::Collision) {
+                add(r, DiagnosticSeverity::Warning, ei, lastWriter[a], "dead-write",
+                    emitterLabel(e) + " " + moduleLabel(e.graph[static_cast<u32>(lastWriter[a])], static_cast<u32>(lastWriter[a])) +
+                        ": " + std::string(kAttributeInfos[a].name) + " is overwritten by " + moduleLabel(m, i) +
+                        " before being read (dead code)");
+            }
+            lastWriter[a] = static_cast<i32>(i);
+            readSinceWrite[a] = (reads & bit) != 0;
+        }
+    }
+    for (std::size_t a = 0; a < kN; ++a) {
+        const AttributeMask bit = 1u << a;
+        if ((kMandatoryAttributes & bit) == 0 && (written & bit) != 0 && !everRead[a]) {
+            add(r, DiagnosticSeverity::Warning, ei, lastWriter[a], "unused-attribute",
+                emitterLabel(e) + ": attribute " + std::string(kAttributeInfos[a].name) +
+                    " is written but never read by a module or renderer");
+        }
+    }
+}
+
+} // namespace
+
+u32 GraphValidationResult::count(DiagnosticSeverity s) const noexcept {
+    u32 n = 0;
+    for (const GraphDiagnostic& d : diagnostics) {
+        n += d.severity == s ? 1u : 0u;
+    }
+    return n;
+}
+
+bool GraphValidationResult::has(std::string_view code) const noexcept {
+    for (const GraphDiagnostic& d : diagnostics) {
+        if (d.code == code) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string GraphValidationResult::format() const {
+    std::string out;
+    for (const GraphDiagnostic& d : diagnostics) {
+        out += d.severity == DiagnosticSeverity::Error ? "error" : (d.severity == DiagnosticSeverity::Warning ? "warning" : "info");
+        out += " [" + d.code + "] " + d.message + "\n";
+    }
+    return out;
+}
+
+u32 eventBufferCapacity(const VfxEmitter& emitter) noexcept {
+    u32 n = 0;
+    for (const VfxModule& m : emitter.graph.modules()) {
+        if (const auto* a = std::get_if<EmitEventOnSpawn>(&m)) {
+            n += a->maxPerFrame;
+        } else if (const auto* b = std::get_if<EmitEventOnDeath>(&m)) {
+            n += b->maxPerFrame;
+        } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
+            n += c->maxPerFrame;
+        }
+    }
+    return n;
+}
+
+GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* system, i32 ei) {
+    GraphValidationResult r;
+    r.layouts.push_back(computeMinimalLayout(e.graph));
+    if (e.capacity == 0) {
+        add(r, DiagnosticSeverity::Error, ei, -1, "capacity", emitterLabel(e) + ": capacity must be > 0");
+    }
+    if (!e.graph.hasStage(ModuleStage::Spawn)) {
+        add(r, DiagnosticSeverity::Warning, ei, -1, "no-spawn", emitterLabel(e) + ": no Spawn module, the emitter never spawns");
+    }
+    if (!e.graph.hasStage(ModuleStage::Render)) {
+        add(r, DiagnosticSeverity::Info, ei, -1, "no-renderer", emitterLabel(e) + ": no renderer bound (simulation only)");
+    }
+    if (e.graph.hasType(ModuleType::BindRibbon) && !e.graph.hasType(ModuleType::InitRibbon)) {
+        add(r, DiagnosticSeverity::Info, ei, -1, "single-ribbon", emitterLabel(e) + ": no InitRibbon, all particles form one ribbon");
+    }
+    checkValues(e, ei, r);
+    checkDataFlow(e, ei, r);
+
+    for (u32 i = 0; i < e.graph.size(); ++i) {
+        const VfxModule& m = e.graph[i];
+        const std::string where = emitterLabel(e) + " " + moduleLabel(m, i);
+        if (const auto* sf = std::get_if<SampleFluidVelocity>(&m)) {
+            if (e.space == SimSpace::World) {
+                add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "fluid-local-space",
+                    where + ": fluid grids live in system (local) space; use a LocalSpace emitter");
+            }
+            if (system != nullptr && system->findFluid(sf->fluidName) == nullptr) {
+                add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "unknown-fluid", where + ": unknown fluid '" + sf->fluidName + "'");
+            }
+        }
+        if (const auto* bv = std::get_if<BindVolume>(&m); bv != nullptr && system != nullptr &&
+                                                          system->findFluid(bv->fluidName) == nullptr) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "unknown-fluid", where + ": unknown fluid '" + bv->fluidName + "'");
+        }
+        if (const auto* sfe = std::get_if<SpawnFromEvents>(&m)) {
+            if (sfe->sourceEmitter == e.name) {
+                add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "event-cycle", where + ": an emitter cannot spawn from its own events");
+                continue;
+            }
+            if (sfe->countPerEvent == 0) {
+                add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "zero-count", where + ": countPerEvent is 0");
+            }
+            if (system == nullptr) {
+                continue;
+            }
+            const VfxEmitter* parent = system->findEmitter(sfe->sourceEmitter);
+            if (parent == nullptr) {
+                add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "unknown-event-source",
+                    where + ": unknown source emitter '" + sfe->sourceEmitter + "'");
+                continue;
+            }
+            if (!hasEventOfType(*parent, sfe->eventType)) {
+                add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "missing-parent-event",
+                    where + ": source emitter '" + parent->name + "' never emits the requested event type");
+            }
+            const bool childGpu = e.target != SimTarget::Cpu;
+            const bool parentGpu = parent->target != SimTarget::Cpu;
+            if (childGpu != parentGpu) {
+                add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "event-target-mismatch",
+                    where + ": parent and child must both run on the CPU or both on the GPU");
+            }
+            if (childGpu && sfe->eventType != gpu::CYN_EVENT_ANY && eventModuleCount(*parent) > 1) {
+                add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "gpu-event-filter",
+                    where + ": on the GPU the parent must emit only the filtered event type (or use CYN_EVENT_ANY)");
+            }
+        }
+    }
+    return r;
+}
+
+GraphValidationResult validateSystem(const VfxSystem& system) {
+    GraphValidationResult r;
+    const auto& emitters = system.emitters();
+    for (u32 i = 0; i < emitters.size(); ++i) {
+        GraphValidationResult er = validateEmitter(emitters[i], &system, static_cast<i32>(i));
+        r.diagnostics.insert(r.diagnostics.end(), er.diagnostics.begin(), er.diagnostics.end());
+        r.layouts.push_back(er.layouts.front());
+        for (u32 j = 0; j < i; ++j) {
+            if (emitters[j].name == emitters[i].name) {
+                add(r, DiagnosticSeverity::Error, static_cast<i32>(i), -1, "duplicate-emitter",
+                    "duplicate emitter name '" + emitters[i].name + "'");
+            }
+        }
+    }
+    // Event graph cycles (child -> parent edges).
+    std::vector<i32> parentOf(emitters.size(), -1);
+    for (u32 i = 0; i < emitters.size(); ++i) {
+        if (const SpawnFromEvents* sfe = emitters[i].graph.find<SpawnFromEvents>()) {
+            parentOf[i] = system.emitterIndex(sfe->sourceEmitter);
+        }
+    }
+    for (u32 i = 0; i < emitters.size(); ++i) {
+        i32 cur = parentOf[i];
+        u32 steps = 0;
+        while (cur >= 0 && steps <= emitters.size()) {
+            if (static_cast<u32>(cur) == i) {
+                add(r, DiagnosticSeverity::Error, static_cast<i32>(i), -1, "event-cycle",
+                    "emitter '" + emitters[i].name + "' is part of a SpawnFromEvents cycle");
+                break;
+            }
+            cur = parentOf[static_cast<u32>(cur)];
+            ++steps;
+        }
+    }
+    for (const FluidGridDesc& f : system.fluids()) {
+        if (f.dimX < 2 || f.dimY < 2 || f.dimZ < 1 || !(f.cellSize > 0.0f)) {
+            add(r, DiagnosticSeverity::Error, -1, -1, "fluid-grid", "fluid '" + f.name + "': invalid dimensions / cell size");
+        }
+        if (f.sources.size() > gpu::CYN_FLUID_MAX_SOURCES) {
+            add(r, DiagnosticSeverity::Error, -1, -1, "fluid-sources", "fluid '" + f.name + "': more than 16 sources");
+        }
+        if (f.jacobiIterations == 0) {
+            add(r, DiagnosticSeverity::Warning, -1, -1, "fluid-pressure", "fluid '" + f.name + "': no pressure iterations (compressible)");
+        }
+    }
+    for (const ParamBinding& b : system.bindings()) {
+        const VfxEmitter* e = system.findEmitter(b.emitter);
+        Vec4 tmp;
+        if (e == nullptr || b.moduleIndex >= e->graph.size() || !getModuleField(e->graph[b.moduleIndex], b.field, tmp)) {
+            add(r, DiagnosticSeverity::Error, -1, -1, "bad-binding", "parameter binding '" + b.param + "' targets a missing field");
+        }
+    }
+    return r;
+}
+
+} // namespace cynebyr

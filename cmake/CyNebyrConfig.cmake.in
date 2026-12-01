@@ -1,0 +1,21 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/CyNebyrTargets.cmake")
+
+# Slang shader library root: add it to slangc / libslang include paths (-I) so generated emitter
+# shaders can `#include "cynebyr/CyNebyrShared.slang"`.
+set_and_check(CyNebyr_SHADERS_DIR "@PACKAGE_CYNEBYR_INSTALL_SHADERS_DIR@")
+# Root of the dual-language headers (include/cynebyr/shared) consumed by the shader library.
+set_and_check(CyNebyr_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+set(CyNebyr_SLANG_INCLUDE_DIRS "${CyNebyr_SHADERS_DIR}" "${CyNebyr_INCLUDE_DIR}")
+set(CyNebyr_HAS_CYVEYL_EXTENSION @CYNEBYR_ENABLE_CYVEYL@)
+set(CyNebyr_HAS_VULKAN_RUNNER @CYNEBYR_INSTALL_VULKAN_RUNNER@)
+
+if(CyNebyr_HAS_CYVEYL_EXTENSION)
+    find_dependency(Cyveyl CONFIG)
+endif()
+
+check_required_components(CyNebyr)

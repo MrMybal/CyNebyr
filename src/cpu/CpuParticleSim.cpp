@@ -1,0 +1,653 @@
+#include "cynebyr/cpu/CpuParticleSim.h"
+
+#include "simd/SimdKernels.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace cynebyr {
+namespace {
+
+constexpr f32 kTwoPi = 6.28318530718f;
+constexpr f32 kDegToRad = 0.01745329252f;
+
+const simd::Kernels& K(const void* p) noexcept { return *static_cast<const simd::Kernels*>(p); }
+
+inline f32 rnd(u32 seed, u32 id, u32 moduleIndex, u32 k) noexcept {
+    return rngFloat01(seed, id, 0u, rngStream(moduleIndex, k));
+}
+
+inline f32 clamp01(f32 v) noexcept { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+// Collision response shared by plane / physics hits (mirrors simd::ScalarOps::plane).
+inline void respond(f32& vx, f32& vy, f32& vz, const Vec3& n, f32 restitution, f32 friction, u32& flags, f32& speed,
+                    f32& onx, f32& ony, f32& onz) noexcept {
+    const f32 vn = n.x * vx + n.y * vy + n.z * vz;
+    if (vn < 0.0f) {
+        const f32 vnx = n.x * vn;
+        const f32 vny = n.y * vn;
+        const f32 vnz = n.z * vn;
+        const f32 keep = 1.0f - friction;
+        vx = (vx - vnx) * keep - vnx * restitution;
+        vy = (vy - vny) * keep - vny * restitution;
+        vz = (vz - vnz) * keep - vnz * restitution;
+        flags |= simd::kFlagCollided;
+        speed = 0.0f - vn;
+        onx = n.x;
+        ony = n.y;
+        onz = n.z;
+    }
+}
+
+u32 roundGrain(u32 g) noexcept {
+    g = g < 64u ? 64u : g;
+    return (g + 63u) / 64u * 64u;
+}
+
+} // namespace
+
+Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig& config) {
+    if (emitter.capacity == 0) {
+        return Status::error(StatusCode::InvalidArgument, "emitter capacity must be > 0");
+    }
+    emitter_ = &emitter;
+    config_ = config;
+    config_.grain = roundGrain(config.grain);
+    level_ = resolveSimdLevel(config.simd);
+    kernels_ = &simd::kernels(level_);
+    layout_ = computeMinimalLayout(emitter.graph);
+    capacity_ = emitter.capacity;
+    paddedCapacity_ = AttributeLayout::paddedCapacity(capacity_);
+    alive_ = 0;
+    moduleCount_ = emitter.graph.size();
+
+    spawnOps_.clear();
+    initOps_.clear();
+    updateOps_.clear();
+    collisionOps_.clear();
+    meshCdf_.clear();
+    onSpawn_ = nullptr;
+    onDeath_ = nullptr;
+    onCollision_ = nullptr;
+    spawnFromEvents_ = nullptr;
+    u32 maxEvents = 0;
+
+    for (const u32 i : emitter.graph.executionOrder()) {
+        const VfxModule& m = emitter.graph[i];
+        Op op{moduleType(m), i, 0u};
+        switch (moduleStage(m)) {
+        case ModuleStage::Spawn:
+            spawnOps_.push_back(op);
+            if (const auto* sfe = std::get_if<SpawnFromEvents>(&m)) {
+                spawnFromEvents_ = sfe;
+            }
+            break;
+        case ModuleStage::Init:
+            if (const auto* mesh = std::get_if<InitMeshSurface>(&m)) {
+                op.aux = static_cast<u32>(meshCdf_.size());
+                const std::size_t tris = mesh->triangles.size() / 3;
+                f32 total = 0.0f;
+                const std::size_t base = meshCdf_.size();
+                for (std::size_t t = 0; t < tris; ++t) {
+                    const Vec3& a = mesh->triangles[t * 3];
+                    const Vec3& b = mesh->triangles[t * 3 + 1];
+                    const Vec3& c = mesh->triangles[t * 3 + 2];
+                    total += 0.5f * length(cross(b - a, c - a));
+                    meshCdf_.push_back(total);
+                }
+                for (std::size_t t = 0; t < tris; ++t) {
+                    meshCdf_[base + t] = total > 0.0f ? meshCdf_[base + t] / total : static_cast<f32>(t + 1) / tris;
+                }
+            }
+            initOps_.push_back(op);
+            break;
+        case ModuleStage::Update: updateOps_.push_back(op); break;
+        case ModuleStage::Collision: collisionOps_.push_back(op); break;
+        case ModuleStage::Event:
+            if (const auto* e = std::get_if<EmitEventOnSpawn>(&m)) {
+                onSpawn_ = e;
+                maxEvents += e->maxPerFrame;
+            } else if (const auto* d = std::get_if<EmitEventOnDeath>(&m)) {
+                onDeath_ = d;
+                maxEvents += d->maxPerFrame;
+            } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
+                onCollision_ = c;
+                maxEvents += c->maxPerFrame;
+            }
+            break;
+        case ModuleStage::Render:
+        case ModuleStage::Count: break;
+        }
+    }
+
+    streams_.resize(static_cast<std::size_t>(layout_.streamCount()) * paddedCapacity_);
+    flags_.resize(paddedCapacity_);
+    colSpeed_.resize(paddedCapacity_);
+    colNx_.resize(paddedCapacity_);
+    colNy_.resize(paddedCapacity_);
+    colNz_.resize(paddedCapacity_);
+    const bool needsPhysics = std::any_of(collisionOps_.begin(), collisionOps_.end(), [](const Op& o) {
+        return o.type != ModuleType::PlaneCollision;
+    });
+    queries_.resize(needsPhysics ? paddedCapacity_ : 0);
+    hits_.resize(needsPhysics ? paddedCapacity_ : 0);
+    events_.resize(maxEvents);
+    eventCount_ = 0;
+    stats_ = {};
+    return Status::ok();
+}
+
+void CpuParticleSim::clear() noexcept {
+    alive_ = 0;
+    eventCount_ = 0;
+    stats_.alive = 0;
+}
+
+std::span<const f32> CpuParticleSim::stream(AttributeId id, u32 component) const noexcept {
+    if (!layout_.has(id)) {
+        return {};
+    }
+    return {s(layout_.stream(id) + component), alive_};
+}
+
+u32 CpuParticleSim::particleId(u32 index) const noexcept {
+    return std::bit_cast<u32>(s(layout_.stream(AttributeId::ParticleId))[index]);
+}
+
+Vec3 CpuParticleSim::position(u32 index) const noexcept {
+    const u32 p = layout_.stream(AttributeId::Position);
+    return {s(p)[index], s(p + 1)[index], s(p + 2)[index]};
+}
+
+Vec3 CpuParticleSim::velocity(u32 index) const noexcept {
+    const u32 v = layout_.stream(AttributeId::Velocity);
+    return {s(v)[index], s(v + 1)[index], s(v + 2)[index]};
+}
+
+Aabb CpuParticleSim::computeBounds() const noexcept {
+    if (alive_ == 0) {
+        return {};
+    }
+    const u32 p = layout_.stream(AttributeId::Position);
+    f32 o[6];
+    K(kernels_).bounds(s(p), s(p + 1), s(p + 2), alive_, o);
+    return {{o[0], o[1], o[2]}, {o[3], o[4], o[5]}};
+}
+
+void CpuParticleSim::applyOriginShift(const Vec3& delta) noexcept {
+    if (alive_ == 0 || (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f)) {
+        return;
+    }
+    const u32 p = layout_.stream(AttributeId::Position);
+    K(kernels_).shift({s(p), s(p + 1), s(p + 2)}, delta.x, delta.y, delta.z, alive_);
+}
+
+void CpuParticleSim::copyParticle(u32 dst, u32 src) noexcept {
+    const u32 n = layout_.streamCount();
+    for (u32 st = 0; st < n; ++st) {
+        f32* a = s(st);
+        a[dst] = a[src];
+    }
+    flags_[dst] = flags_[src];
+    colSpeed_[dst] = colSpeed_[src];
+    colNx_[dst] = colNx_[src];
+    colNy_[dst] = colNy_[src];
+    colNz_[dst] = colNz_[src];
+}
+
+void CpuParticleSim::emitEvent(VfxEventType type, u32 index, const CpuStepContext& ctx, u32& budget) noexcept {
+    if (budget == 0 || eventCount_ >= events_.size()) {
+        ++stats_.eventsDropped;
+        return;
+    }
+    --budget;
+    VfxEvent& e = events_[eventCount_++];
+    e = VfxEvent{};
+    e.type = type;
+    e.emitterIndex = config_.emitterIndex;
+    e.particleId = particleId(index);
+    e.tick = ctx.tick;
+    e.position = position(index);
+    e.velocity = velocity(index);
+    e.age = attr(AttributeId::Age)[index];
+    e.lifetime = attr(AttributeId::Lifetime)[index];
+    if (type == VfxEventType::Collision) {
+        e.impactSpeed = colSpeed_[index];
+        e.normal = {colNx_[index], colNy_[index], colNz_[index]};
+    } else {
+        e.impactSpeed = length(e.velocity);
+    }
+}
+
+void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3& inheritVelocity,
+                                  const CpuStepContext& ctx) noexcept {
+    (void)ctx;
+    const u32 seed = emitter_->seed;
+    Vec3 pos = origin;
+    Vec3 vel = inheritVelocity;
+    f32 life = 1.0f;
+    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    f32 size = 1.0f;
+    f32 rot = 0.0f;
+    f32 rate = 0.0f;
+    u32 ribbon = 0;
+
+    for (const Op& op : initOps_) {
+        const VfxModule& m = emitter_->graph[op.moduleIndex];
+        const u32 mi = op.moduleIndex;
+        switch (op.type) {
+        case ModuleType::InitSphere: {
+            const auto& im = std::get<InitSphere>(m);
+            const f32 u = rnd(seed, id, mi, 0) * 2.0f - 1.0f;
+            const f32 phi = rnd(seed, id, mi, 1) * kTwoPi;
+            const f32 sq = std::sqrt(maxf(0.0f, 1.0f - u * u));
+            const Vec3 dir{sq * std::cos(phi), sq * std::sin(phi), u};
+            const f32 r = im.surfaceOnly != 0 ? im.radius : im.radius * std::pow(rnd(seed, id, mi, 2), 1.0f / 3.0f);
+            pos = origin + im.center + dir * r;
+            vel = vel + dir * lerp(im.radialSpeedMin, im.radialSpeedMax, rnd(seed, id, mi, 3));
+            break;
+        }
+        case ModuleType::InitCone: {
+            const auto& im = std::get<InitCone>(m);
+            const Vec3 axis = normalize(im.axis);
+            const f32 cosMax = std::cos(im.angleDegrees * kDegToRad);
+            const f32 ct = lerp(1.0f, cosMax, rnd(seed, id, mi, 0));
+            const f32 st = std::sqrt(maxf(0.0f, 1.0f - ct * ct));
+            const f32 phi = rnd(seed, id, mi, 1) * kTwoPi;
+            const Vec3 up = std::fabs(axis.y) < 0.999f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+            const Vec3 t = normalize(cross(up, axis));
+            const Vec3 b = cross(axis, t);
+            const Vec3 dir = t * (st * std::cos(phi)) + axis * ct + b * (st * std::sin(phi));
+            pos = origin + im.apex;
+            vel = vel + dir * lerp(im.speedMin, im.speedMax, rnd(seed, id, mi, 2));
+            break;
+        }
+        case ModuleType::InitBox: {
+            const auto& im = std::get<InitBox>(m);
+            const Vec3 r{rnd(seed, id, mi, 0) * 2.0f - 1.0f, rnd(seed, id, mi, 1) * 2.0f - 1.0f,
+                         rnd(seed, id, mi, 2) * 2.0f - 1.0f};
+            pos = origin + im.center + r * im.extents;
+            break;
+        }
+        case ModuleType::InitMeshSurface: {
+            const auto& im = std::get<InitMeshSurface>(m);
+            const u32 tris = static_cast<u32>(im.triangles.size() / 3);
+            if (tris == 0) {
+                break;
+            }
+            const f32 r0 = rnd(seed, id, mi, 0);
+            u32 lo = 0;
+            u32 hi = tris - 1;
+            while (lo < hi) { // first triangle with cdf > r0
+                const u32 mid = (lo + hi) / 2;
+                if (meshCdf_[op.aux + mid] > r0) {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            f32 r1 = rnd(seed, id, mi, 1);
+            f32 r2 = rnd(seed, id, mi, 2);
+            if (r1 + r2 > 1.0f) {
+                r1 = 1.0f - r1;
+                r2 = 1.0f - r2;
+            }
+            const Vec3& a = im.triangles[lo * 3];
+            const Vec3& b = im.triangles[lo * 3 + 1];
+            const Vec3& c = im.triangles[lo * 3 + 2];
+            pos = origin + a + (b - a) * r1 + (c - a) * r2;
+            vel = vel + normalize(cross(b - a, c - a)) * im.normalSpeed;
+            break;
+        }
+        case ModuleType::InitVelocity: {
+            const auto& im = std::get<InitVelocity>(m);
+            const Vec3 r{rnd(seed, id, mi, 0) * 2.0f - 1.0f, rnd(seed, id, mi, 1) * 2.0f - 1.0f,
+                         rnd(seed, id, mi, 2) * 2.0f - 1.0f};
+            vel = vel + im.velocity + r * im.randomness;
+            break;
+        }
+        case ModuleType::InitLifetime: {
+            const auto& im = std::get<InitLifetime>(m);
+            life = lerp(im.min, im.max, rnd(seed, id, mi, 0));
+            break;
+        }
+        case ModuleType::InitColor: {
+            const auto& im = std::get<InitColor>(m);
+            color = lerp(im.colorA, im.colorB, rnd(seed, id, mi, 0));
+            break;
+        }
+        case ModuleType::InitSize: {
+            const auto& im = std::get<InitSize>(m);
+            size = lerp(im.min, im.max, rnd(seed, id, mi, 0));
+            break;
+        }
+        case ModuleType::InitRotation: {
+            const auto& im = std::get<InitRotation>(m);
+            rot = lerp(im.angleMin, im.angleMax, rnd(seed, id, mi, 0));
+            rate = lerp(im.rateMin, im.rateMax, rnd(seed, id, mi, 1));
+            break;
+        }
+        case ModuleType::InitRibbon: {
+            const auto& im = std::get<InitRibbon>(m);
+            ribbon = im.ribbonCount > 1 ? id % im.ribbonCount : 0u;
+            break;
+        }
+        default: break;
+        }
+    }
+
+    const u32 p = layout_.stream(AttributeId::Position);
+    const u32 v = layout_.stream(AttributeId::Velocity);
+    s(p)[i] = pos.x;
+    s(p + 1)[i] = pos.y;
+    s(p + 2)[i] = pos.z;
+    s(v)[i] = vel.x;
+    s(v + 1)[i] = vel.y;
+    s(v + 2)[i] = vel.z;
+    attr(AttributeId::Age)[i] = 0.0f;
+    attr(AttributeId::Lifetime)[i] = life;
+    attr(AttributeId::ParticleId)[i] = std::bit_cast<f32>(id);
+    if (layout_.has(AttributeId::Color)) {
+        attr(AttributeId::Color, 0)[i] = color.x;
+        attr(AttributeId::Color, 1)[i] = color.y;
+        attr(AttributeId::Color, 2)[i] = color.z;
+        attr(AttributeId::Color, 3)[i] = color.w;
+    }
+    if (layout_.has(AttributeId::Size)) {
+        attr(AttributeId::Size)[i] = size;
+    }
+    if (layout_.has(AttributeId::SizeScale)) {
+        attr(AttributeId::SizeScale)[i] = 1.0f;
+    }
+    if (layout_.has(AttributeId::Rotation)) {
+        attr(AttributeId::Rotation)[i] = rot;
+    }
+    if (layout_.has(AttributeId::RotationRate)) {
+        attr(AttributeId::RotationRate)[i] = rate;
+    }
+    if (layout_.has(AttributeId::RibbonId)) {
+        attr(AttributeId::RibbonId)[i] = std::bit_cast<f32>(ribbon);
+    }
+    flags_[i] = 0;
+}
+
+void CpuParticleSim::physicsRange(const CpuStepContext& ctx, const VfxModule& module, u32 b, u32 e, u32 worker) noexcept {
+    (void)worker;
+    f32 restitution = 0.3f;
+    f32 friction = 0.2f;
+    f32 radius = 0.0f;
+    u32 mask = 0xFFFFFFFFu;
+    if (const auto* d = std::get_if<DepthCollision>(&module)) {
+        restitution = d->restitution;
+        friction = d->friction;
+    } else if (const auto* r = std::get_if<RayQueryCollision>(&module)) {
+        restitution = r->restitution;
+        friction = r->friction;
+        radius = r->radius;
+    } else if (const auto* ph = std::get_if<PhysicsCollision>(&module)) {
+        restitution = ph->restitution;
+        friction = ph->friction;
+        radius = ph->radius;
+        mask = ph->collisionMask;
+    }
+    const u32 p = layout_.stream(AttributeId::Position);
+    const u32 v = layout_.stream(AttributeId::Velocity);
+    f32* px = s(p);
+    f32* py = s(p + 1);
+    f32* pz = s(p + 2);
+    f32* vx = s(v);
+    f32* vy = s(v + 1);
+    f32* vz = s(v + 2);
+    for (u32 i = b; i < e; ++i) {
+        VfxCollisionQuery& q = queries_[i];
+        q.end = {px[i], py[i], pz[i]};
+        q.start = {px[i] - vx[i] * ctx.dt, py[i] - vy[i] * ctx.dt, pz[i] - vz[i] * ctx.dt};
+        q.radius = radius;
+        q.mask = mask;
+        hits_[i] = VfxCollisionHit{};
+    }
+    config_.physics->sweepParticles({queries_.data() + b, e - b}, {hits_.data() + b, e - b}, ctx.simOrigin);
+    for (u32 i = b; i < e; ++i) {
+        const VfxCollisionHit& h = hits_[i];
+        if (h.hit == 0) {
+            continue;
+        }
+        px[i] = h.position.x + h.normal.x * radius;
+        py[i] = h.position.y + h.normal.y * radius;
+        pz[i] = h.position.z + h.normal.z * radius;
+        respond(vx[i], vy[i], vz[i], h.normal, restitution, friction, flags_[i], colSpeed_[i], colNx_[i], colNy_[i],
+                colNz_[i]);
+    }
+}
+
+void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 worker) noexcept {
+    const simd::Kernels& k = K(kernels_);
+    const u32 n = e - b;
+    const f32 dt = ctx.dt;
+    const u32 sp = layout_.stream(AttributeId::Position);
+    const u32 sv = layout_.stream(AttributeId::Velocity);
+    f32* px = s(sp) + b;
+    f32* py = s(sp + 1) + b;
+    f32* pz = s(sp + 2) + b;
+    f32* vx = s(sv) + b;
+    f32* vy = s(sv + 1) + b;
+    f32* vz = s(sv + 2) + b;
+    f32* age = attr(AttributeId::Age) + b;
+    const f32* life = attr(AttributeId::Lifetime) + b;
+    const simd::Vec3Streams P{px, py, pz};
+    const simd::Vec3Streams Vv{vx, vy, vz};
+
+    std::fill(flags_.data() + b, flags_.data() + e, 0u);
+    k.addScalar(age, dt, n);
+
+    for (const Op& op : updateOps_) {
+        const VfxModule& m = emitter_->graph[op.moduleIndex];
+        switch (op.type) {
+        case ModuleType::Gravity: {
+            const Vec3& a = std::get<Gravity>(m).acceleration;
+            k.accelerate(Vv, a.x, a.y, a.z, dt, n);
+            break;
+        }
+        case ModuleType::Drag: {
+            const auto& d = std::get<Drag>(m);
+            k.drag(Vv, d.wind.x, d.wind.y, d.wind.z, clamp01(d.coefficient * dt), n);
+            break;
+        }
+        case ModuleType::CurlNoise3D: {
+            const auto& c = std::get<CurlNoise3D>(m);
+            const f32 sdt = c.strength * dt;
+            const Vec3 scroll = c.scroll * ctx.time;
+            // SIMD curl noise, bit-exact with noise::curl (see SimdGeneric.h CurlOps).
+            k.curl(px, py, pz, Vv, c.frequency, scroll.x, scroll.y, scroll.z, sdt, n);
+            break;
+        }
+        case ModuleType::Vortex: {
+            const auto& vo = std::get<Vortex>(m);
+            k.vortex(px, py, pz, Vv, vo.center.x, vo.center.y, vo.center.z, vo.axis.x, vo.axis.y, vo.axis.z,
+                     vo.strength * dt, vo.pull * dt, n);
+            break;
+        }
+        case ModuleType::PointAttractor: {
+            const auto& a = std::get<PointAttractor>(m);
+            k.attract(px, py, pz, Vv, a.position.x, a.position.y, a.position.z, a.strength * dt, a.radius * a.radius,
+                      a.epsilon, n);
+            break;
+        }
+        case ModuleType::VectorField: {
+            const auto& f = std::get<VectorField>(m);
+            const f32 sdt = f.strength * dt;
+            for (u32 i = 0; i < n; ++i) {
+                const Vec3 u = f.field.sample({px[i], py[i], pz[i]});
+                vx[i] = vx[i] + u.x * sdt;
+                vy[i] = vy[i] + u.y * sdt;
+                vz[i] = vz[i] + u.z * sdt;
+            }
+            break;
+        }
+        case ModuleType::SampleFluidVelocity: {
+            if (!ctx.fluidEnabled || velocityField_ == nullptr) {
+                break;
+            }
+            const f32 kk = clamp01(std::get<SampleFluidVelocity>(m).strength * dt);
+            for (u32 i = 0; i < n; ++i) {
+                const Vec3 u = velocityField_->sampleVelocity({px[i], py[i], pz[i]});
+                vx[i] = vx[i] + (u.x - vx[i]) * kk;
+                vy[i] = vy[i] + (u.y - vy[i]) * kk;
+                vz[i] = vz[i] + (u.z - vz[i]) * kk;
+            }
+            break;
+        }
+        case ModuleType::UpdateRotation:
+            if (layout_.has(AttributeId::RotationRate)) {
+                k.addScaled(attr(AttributeId::Rotation) + b, attr(AttributeId::RotationRate) + b, dt, n);
+            }
+            break;
+        case ModuleType::CurveSizeOverLife: {
+            const FloatCurve& c = std::get<CurveSizeOverLife>(m).curve;
+            f32* sc = attr(AttributeId::SizeScale) + b;
+            for (u32 i = 0; i < n; ++i) {
+                sc[i] = c.evaluate(age[i] / life[i]);
+            }
+            break;
+        }
+        case ModuleType::GradientColorOverLife: {
+            const auto& g = std::get<GradientColorOverLife>(m);
+            f32* cr = attr(AttributeId::Color, 0) + b;
+            f32* cg = attr(AttributeId::Color, 1) + b;
+            f32* cb = attr(AttributeId::Color, 2) + b;
+            f32* ca = attr(AttributeId::Color, 3) + b;
+            for (u32 i = 0; i < n; ++i) {
+                const Vec4 c = g.gradient.evaluate(age[i] / life[i]) * g.multiplier;
+                cr[i] = c.x;
+                cg[i] = c.y;
+                cb[i] = c.z;
+                ca[i] = c.w;
+            }
+            break;
+        }
+        default: break; // KillBox is evaluated in the death phase
+        }
+    }
+
+    k.integrate(P, vx, vy, vz, dt, n);
+
+    if (ctx.collisionsEnabled) {
+        const simd::CollisionOut out{flags_.data() + b, colSpeed_.data() + b, colNx_.data() + b, colNy_.data() + b,
+                                     colNz_.data() + b};
+        for (const Op& op : collisionOps_) {
+            const VfxModule& m = emitter_->graph[op.moduleIndex];
+            if (const auto* pc = std::get_if<PlaneCollision>(&m)) {
+                const simd::PlaneParams pp{pc->normal.x, pc->normal.y, pc->normal.z, pc->offset,
+                                           pc->radius,  pc->restitution, pc->friction};
+                k.plane(P, Vv, pp, out, n);
+            } else if (config_.physics != nullptr) {
+                physicsRange(ctx, m, b, e, worker);
+            }
+        }
+    }
+
+    k.deathFlags(age, life, flags_.data() + b, n);
+    for (const Op& op : updateOps_) {
+        if (op.type != ModuleType::KillBox) {
+            continue;
+        }
+        const auto& kb = std::get<KillBox>(emitter_->graph[op.moduleIndex]);
+        for (u32 i = 0; i < n; ++i) {
+            const bool inside = px[i] >= kb.boxMin.x && px[i] <= kb.boxMax.x && py[i] >= kb.boxMin.y &&
+                                py[i] <= kb.boxMax.y && pz[i] >= kb.boxMin.z && pz[i] <= kb.boxMax.z;
+            if (inside == (kb.killInside != 0)) {
+                flags_[b + i] |= simd::kFlagDead;
+            }
+        }
+    }
+}
+
+void CpuParticleSim::step(const CpuStepContext& ctx) {
+    eventCount_ = 0;
+    stats_ = {};
+    if (emitter_ == nullptr || emitter_->graph.size() != moduleCount_) {
+        return; // topology changed: initialize() must be called again
+    }
+    applyOriginShift(ctx.originShift);
+
+    // ---- 2. update (parallel, per chunk) ----
+    if (alive_ > 0) {
+        IJobSystem& jobs = config_.jobs != nullptr ? *config_.jobs : serialJobSystem();
+        jobs.parallelFor(alive_, config_.grain, [&](u32 b, u32 e, u32 w) { updateRange(ctx, b, e, w); });
+    }
+
+    // ---- 3. events + compaction (serial, deterministic index order) ----
+    u32 collisionBudget = onCollision_ != nullptr ? onCollision_->maxPerFrame : 0u;
+    u32 deathBudget = onDeath_ != nullptr ? onDeath_->maxPerFrame : 0u;
+    u32 spawnBudget = onSpawn_ != nullptr ? onSpawn_->maxPerFrame : 0u;
+    for (u32 i = 0; i < alive_; ++i) {
+        if ((flags_[i] & simd::kFlagCollided) != 0) {
+            ++stats_.collisions;
+            if (onCollision_ != nullptr && colSpeed_[i] >= onCollision_->minImpactSpeed) {
+                emitEvent(VfxEventType::Collision, i, ctx, collisionBudget);
+            }
+        }
+    }
+    u32 i = 0;
+    while (i < alive_) {
+        if ((flags_[i] & simd::kFlagDead) != 0) {
+            if (onDeath_ != nullptr) {
+                emitEvent(VfxEventType::Death, i, ctx, deathBudget);
+            }
+            copyParticle(i, alive_ - 1);
+            --alive_;
+            ++stats_.killed;
+        } else {
+            ++i;
+        }
+    }
+
+    // ---- 4. spawn ----
+    const u32 firstNew = alive_;
+    const u32 free = capacity_ - alive_;
+    const u32 n = ctx.spawnCount < free ? ctx.spawnCount : free;
+    stats_.spawnDropped = ctx.spawnCount - n;
+    for (u32 k = 0; k < n; ++k) {
+        initParticle(alive_ + k, ctx.spawnBaseId + k, ctx.spawnOrigin, Vec3{}, ctx);
+    }
+    alive_ += n;
+    stats_.spawned = n;
+
+    if (spawnFromEvents_ != nullptr && !ctx.parentEvents.empty()) {
+        u32 total = 0;
+        const u32 filter = spawnFromEvents_->eventType;
+        for (const VfxEvent& pe : ctx.parentEvents) {
+            if (filter != gpu::CYN_EVENT_ANY && static_cast<u32>(pe.type) != filter) {
+                continue;
+            }
+            for (u32 j = 0; j < spawnFromEvents_->countPerEvent; ++j) {
+                if (total >= spawnFromEvents_->maxSpawnsPerFrame) {
+                    break;
+                }
+                if (alive_ >= capacity_) {
+                    ++stats_.spawnDropped;
+                    continue;
+                }
+                initParticle(alive_, ctx.eventSpawnBaseId + total, pe.position,
+                             pe.velocity * spawnFromEvents_->velocityInherit, ctx);
+                ++alive_;
+                ++total;
+            }
+        }
+        stats_.eventSpawned = total;
+    }
+    if (onSpawn_ != nullptr) {
+        for (u32 k = firstNew; k < alive_; ++k) {
+            emitEvent(VfxEventType::Spawn, k, ctx, spawnBudget);
+        }
+    }
+
+    stats_.alive = alive_;
+    stats_.events = eventCount_;
+    if (config_.events != nullptr && eventCount_ > 0) {
+        config_.events->onVfxEvents(frameEvents());
+    }
+}
+
+} // namespace cynebyr

@@ -1,0 +1,75 @@
+#pragma once
+
+#include "cynebyr/core/Types.h"
+#include "cynebyr/graph/VfxModules.h"
+
+#include <array>
+#include <string>
+
+namespace cynebyr {
+
+enum class CullBehavior : u8 {
+    None = 0,        // never culled
+    Pause = 1,       // simulation frozen while culled
+    TickLowRate = 2, // simulated every `lowRateInterval` seconds with accumulated dt
+    Kill = 3,        // all particles killed, spawning stopped while culled
+};
+
+struct EmitterLodSettings {
+    static constexpr u32 kLevels = 4;
+    // Distance thresholds between LOD 0|1, 1|2, 2|3 (metres from the camera).
+    std::array<f32, kLevels - 1> distances{40.0f, 120.0f, 400.0f};
+    // Spawn-rate multiplier per LOD level.
+    std::array<f32, kLevels> spawnRateScale{1.0f, 0.5f, 0.25f, 0.0f};
+    f32 maxDistance = 1000.0f;              // beyond: culled (see cullBehavior)
+    f32 disableCollisionDistance = 150.0f;  // collisions (RT / depth / physics) disabled beyond
+    f32 disableFluid3DDistance = 250.0f;    // 3D fluid coupling / simulation disabled beyond
+    CullBehavior cullBehavior = CullBehavior::Pause;
+    f32 lowRateInterval = 0.25f;
+    u32 frustumCulling = 1;
+    bool operator==(const EmitterLodSettings&) const = default;
+};
+
+// One emitter = one module graph + execution settings. Compiled once to Slang and/or simulated
+// on CPU; both paths read the same module values (hot-reload = change values, no recompile).
+struct VfxEmitter {
+    std::string name = "Emitter";
+    SimTarget target = SimTarget::Cpu;
+    SimSpace space = SimSpace::Local;
+    u32 capacity = 1024;
+    u32 seed = 1;
+    f32 duration = 0.0f;   // > 0: emitter stops spawning after `duration` seconds (unless looping)
+    u32 looping = 1;
+    f32 startDelay = 0.0f;
+    Vec3 localOffset{0.0f, 0.0f, 0.0f}; // spawn origin relative to the system instance
+    f32 boundsRadius = 10.0f;           // conservative culling sphere around the instance
+    u32 maxEventsPerFrame = 32;          // Hybrid: bounded GPU->CPU readback per frame
+    EmitterLodSettings lod{};
+    VfxModuleGraph graph{};
+
+    template <class M>
+    VfxEmitter& add(M module) {
+        graph.add(std::move(module));
+        return *this;
+    }
+};
+
+// Deterministic CPU spawn timeline (rate accumulator + bursts). Used for every SimTarget:
+// GPU kernels receive the resulting count + base particle id in GpuFrameConstants.
+struct EmitterSpawnState {
+    static constexpr u32 kMaxBurstModules = 16;
+    f32 time = 0.0f;
+    f32 rateAccumulator = 0.0f;
+    u32 nextParticleId = 0;
+    std::array<u32, kMaxBurstModules> burstsFired{};
+    bool finished = false;
+
+    void reset() noexcept { *this = EmitterSpawnState{}; }
+};
+
+// Advances `state` by dt and returns the number of particles to spawn this frame.
+// `rateScale` = LOD x budget multiplier applied to continuous rates (bursts are scaled too).
+[[nodiscard]] u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, f32 dt,
+                                       f32 rateScale) noexcept;
+
+} // namespace cynebyr
