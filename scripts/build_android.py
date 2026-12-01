@@ -3,6 +3,9 @@
 clang supports it). Uses an already installed NDK — nothing is downloaded.
 
   python scripts/build_android.py [--ndk <path>] [--api 29] [--build-dir build/android-arm64]
+                                  [--cyskalyr-dir <prefix>/lib/cmake/CySkalyr] [--cysokl-dir <prefix>/lib/cmake/CySokl]
+The NDK toolchain restricts find_package to its sysroot: CySkalyr and CySokl are named by their
+package directories (default: the static Android prefixes of sibling checkouts).
 NDK lookup: --ndk, ANDROID_NDK_HOME, ANDROID_NDK_ROOT, <ANDROID_HOME|ANDROID_SDK_ROOT|%LOCALAPPDATA%/Android/Sdk>/ndk/<latest>
 """
 from __future__ import annotations
@@ -47,6 +50,11 @@ def main() -> int:
     ap.add_argument("--api", default="29")
     ap.add_argument("--build-dir", default=str(ROOT / "build" / "android-arm64"))
     ap.add_argument("--config", default="Release")
+    deps = ROOT.parent
+    ap.add_argument("--cyskalyr-dir",
+                    default=str(deps / "CySkalyr" / "build" / "install-android-arm64-v8a" / "lib" / "cmake" / "CySkalyr"))
+    ap.add_argument("--cysokl-dir",
+                    default=str(deps / "CySokl" / "build" / "install-android-arm64-v8a" / "lib" / "cmake" / "CySokl"))
     args = ap.parse_args()
     ndk = find_ndk(args.ndk)
     if ndk is None:
@@ -59,7 +67,8 @@ def main() -> int:
     run([cmake, "-S", str(ROOT), "-B", args.build_dir, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
          f"-DCMAKE_TOOLCHAIN_FILE={ndk / 'build' / 'cmake' / 'android.toolchain.cmake'}",
          "-DANDROID_ABI=arm64-v8a", f"-DANDROID_PLATFORM=android-{args.api}", f"-DCMAKE_BUILD_TYPE={args.config}",
-         "-DCYNEBYR_BUILD_TESTS=OFF", "-DCYNEBYR_BUILD_EXAMPLES=OFF"])
+         "-DCYNEBYR_BUILD_TESTS=OFF", "-DCYNEBYR_BUILD_EXAMPLES=OFF",
+         f"-DCySkalyr_DIR={args.cyskalyr_dir}", f"-DCySokl_DIR={args.cysokl_dir}"])
     run([cmake, "--build", args.build_dir, "--target", "CyNebyrCore"])
     print(f"Android ARM64 CyNebyr::Core built with NDK {ndk.name}")
     return 0

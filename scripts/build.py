@@ -49,6 +49,8 @@ def main() -> int:
     ap.add_argument("--no-tests", action="store_true")
     ap.add_argument("--install", default=None, help="install prefix (runs cmake --install)")
     ap.add_argument("--asan", action="store_true")
+    ap.add_argument("--prefix-path", default="",
+                    help="CMAKE_PREFIX_PATH: the CySkalyr and CySokl prefixes, same flavour (default: sibling static prefixes)")
     args = ap.parse_args()
 
     cmake = find_cmake()
@@ -70,6 +72,8 @@ def main() -> int:
         cfg += [f"-DCYNEBYR_VK_LAYER_PATH={args.vk_layer_path}", "-DCYNEBYR_REQUIRE_VALIDATION_LAYERS=ON"]
     if args.asan:
         cfg += ["-DCYNEBYR_SANITIZE_ADDRESS=ON"]
+    if args.prefix_path:
+        cfg += [f"-DCMAKE_PREFIX_PATH={args.prefix_path}"]
     run(cfg)
     run([cmake, "--build", str(build_dir), "--config", args.config, "--parallel"])
     if args.install:

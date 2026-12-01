@@ -28,6 +28,11 @@ if(NOT EXISTS "${CyNebyr_SHADERS_DIR}/cynebyr/ParticleRuntime.slang")
 endif()
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE CyNebyr::CyNebyr)
+get_target_property(_cyskalyr_type CySkalyr::CySkalyr TYPE)
+if(WIN32 AND _cyskalyr_type STREQUAL "SHARED_LIBRARY")
+  add_custom_command(TARGET consumer POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_RUNTIME_DLLS:consumer> $<TARGET_FILE_DIR:consumer> COMMAND_EXPAND_LISTS)
+endif()
 """
 CONSUMER_MAIN = """#include <cynebyr/CyNebyr.h>
 #include <cstdio>
@@ -57,6 +62,9 @@ def main() -> int:
     ap.add_argument("--vk-layer-path", default=os.environ.get("CYNEBYR_VK_LAYER_PATH", ""))
     ap.add_argument("--config", default="Release")
     ap.add_argument("--skip-install", action="store_true")
+    ap.add_argument("--install-prefix", default=str(ROOT / "build" / "install"))
+    ap.add_argument("--prefix-path", default="",
+                    help="CMAKE_PREFIX_PATH: the CySkalyr and CySokl prefixes, same flavour (default: sibling static prefixes)")
     args = ap.parse_args()
 
     build_args = [sys.executable, str(ROOT / "scripts" / "build.py"), "--config", args.config]
@@ -68,7 +76,9 @@ def main() -> int:
         build_args += ["--slang-dir", args.slang_dir]
     if args.vk_layer_path:
         build_args += ["--vk-layer-path", args.vk_layer_path]
-    prefix = ROOT / "build" / "install"
+    if args.prefix_path:
+        build_args += ["--prefix-path", args.prefix_path]
+    prefix = Path(args.install_prefix)
     if not args.skip_install:
         build_args += ["--install", str(prefix)]
     run(build_args)
@@ -90,7 +100,11 @@ def main() -> int:
             (src / "main.cpp").write_text(CONSUMER_MAIN)
             bdir = Path(tmp) / "build"
             gen = ["-G", "Visual Studio 17 2022", "-A", "x64"] if os.name == "nt" else ["-G", "Ninja"]
-            run([cmake, "-S", str(src), "-B", str(bdir), *gen, f"-DCMAKE_PREFIX_PATH={prefix}"])
+            # The consumer finds CySokl / CySkalyr where the build found them (find_dependency).
+            deps = [f"-D{line.split(':', 1)[0]}={line.split('=', 1)[1].strip()}"
+                    for line in (build_dir / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+                    if line.startswith(("CySkalyr_DIR:", "CySokl_DIR:"))]
+            run([cmake, "-S", str(src), "-B", str(bdir), *gen, f"-DCMAKE_PREFIX_PATH={prefix}", *deps])
             run([cmake, "--build", str(bdir), "--config", args.config])
             exe = bdir / args.config / "consumer.exe" if os.name == "nt" else bdir / "consumer"
             run([str(exe)])

@@ -2,6 +2,9 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
+# Same flavour (static / shared) as the CyNebyr build; CySkalyr finds CySokl 0.2 itself.
+find_dependency(CySokl 0.2 CONFIG)
+find_dependency(CySkalyr 0.8 CONFIG)
 
 include("${CMAKE_CURRENT_LIST_DIR}/CyNebyrTargets.cmake")
 

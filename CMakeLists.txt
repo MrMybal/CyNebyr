@@ -33,6 +33,39 @@ function(cynebyr_apply_strict_warnings target_name)
     cynebyr_apply_strict_float(${target_name})
 endfunction()
 
+# ---------------------------------------------------------------------------
+# Cyngine base libraries: CySokl (base types, hashing, CPU detection) and CySkalyr (maths).
+# Installed packages only. Point CMAKE_PREFIX_PATH (or CySokl_DIR / CySkalyr_DIR) at one flavour,
+# static or shared, the same for both: a shared CySkalyr requires a shared CySokl. Without a hint,
+# the static prefixes of sibling checkouts (../CySokl, ../CySkalyr) are tried last.
+# ---------------------------------------------------------------------------
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_cyn_dep_prefix_name "install-linux")
+else()
+    set(_cyn_dep_prefix_name "install")
+endif()
+get_filename_component(_cyn_cysokl_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySokl/build/${_cyn_dep_prefix_name}" ABSOLUTE)
+get_filename_component(_cyn_cyskalyr_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySkalyr/build/${_cyn_dep_prefix_name}" ABSOLUTE)
+find_package(CySokl 0.2 CONFIG REQUIRED PATHS "${_cyn_cysokl_hint}")
+find_package(CySkalyr 0.8 CONFIG REQUIRED PATHS "${_cyn_cyskalyr_hint}")
+get_target_property(_cyn_cysokl_type CySokl::CySokl TYPE)
+get_target_property(_cyn_cyskalyr_type CySkalyr::CySkalyr TYPE)
+if(NOT _cyn_cysokl_type STREQUAL _cyn_cyskalyr_type)
+    message(FATAL_ERROR "CyNebyr: CySokl (${_cyn_cysokl_type}) and CySkalyr (${_cyn_cyskalyr_type}) must be the "
+                        "same flavour, static or shared (one copy of each per process)")
+endif()
+message(STATUS "CyNebyr: CySokl ${CySokl_VERSION} (${_cyn_cysokl_type}, ${CySokl_DIR})")
+message(STATUS "CyNebyr: CySkalyr ${CySkalyr_VERSION} (${_cyn_cyskalyr_type}, ${CySkalyr_DIR})")
+
+# Executables built here find the CySokl / CySkalyr DLLs next to them when the shared flavour is used.
+function(cynebyr_copy_runtime_dlls target_name)
+    if(WIN32 AND _cyn_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endfunction()
+
 function(cynebyr_apply_sanitizer target_name)
     if(CYNEBYR_SANITIZE_ADDRESS AND TARGET ${target_name})
         if(MSVC)
@@ -83,7 +116,7 @@ target_include_directories(CyNebyrCore
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 find_package(Threads REQUIRED)
-target_link_libraries(CyNebyrCore PUBLIC Threads::Threads)
+target_link_libraries(CyNebyrCore PUBLIC CySkalyr::CySkalyr CySokl::CySokl Threads::Threads)
 # Runtime-dispatched SIMD kernels (per-file ISA flags, no global -march).
 cynebyr_add_simd_kernels(CyNebyrCore "${CMAKE_CURRENT_SOURCE_DIR}/src/simd")
 cynebyr_apply_strict_warnings(CyNebyrCore)
@@ -264,9 +297,11 @@ if(CYNEBYR_BUILD_TESTS)
         target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         cynebyr_apply_strict_warnings(${name})
         cynebyr_apply_sanitizer(${name})
+        cynebyr_copy_runtime_dlls(${name})
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
 
+    cynebyr_add_test(cynebyr_dependency_link tests/DependencyLink.cpp)
     cynebyr_add_test(cynebyr_contracts tests/Contracts.cpp)
     cynebyr_add_test(cynebyr_cpu_sim_simd tests/CpuSimAndSimdRegression.cpp)
     cynebyr_add_test(cynebyr_slang_codegen tests/SlangCodegenRegression.cpp CyNebyr::GpuShaders)
@@ -309,6 +344,7 @@ if(CYNEBYR_BUILD_MEASUREMENTS)
         target_compile_definitions(cynebyr_measurements PRIVATE CYNEBYR_HAS_VULKAN_RUNNER=1)
     endif()
     cynebyr_apply_strict_warnings(cynebyr_measurements)
+    cynebyr_copy_runtime_dlls(cynebyr_measurements)
 endif()
 
 if(CYNEBYR_BUILD_EXAMPLES)
@@ -318,6 +354,7 @@ if(CYNEBYR_BUILD_EXAMPLES)
         add_executable(${_exname} examples/${_ex}.cpp)
         target_link_libraries(${_exname} PRIVATE CyNebyr::CyNebyr)
         cynebyr_apply_strict_warnings(${_exname})
+        cynebyr_copy_runtime_dlls(${_exname})
     endforeach()
     if(CYNEBYR_ENABLE_CYVEYL)
         add_executable(cynebyr_cyveyl_extension_bootstrap examples/CyveylExtensionBootstrap.cpp)

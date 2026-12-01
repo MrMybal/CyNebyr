@@ -28,12 +28,16 @@ MIT licence — Copyright © 2026 MrMybal CyberAlien.
   combustion with blackbody emission), CPU reference == `FluidGrid2D3D.slang` (5·10⁻⁶ rel. L2).
 * **Interfaces for the ecosystem**: `IVfxPhysicsCollision` (Cyphys), `IVfxEventSink`
   (CyPhonyr / CyOrbe), `IVfxAssetCodec` (CyKive), `IJobSystem` (any scheduler).
-* **Standalone**: `CyNebyr::Core` is pure C++20 (no Vulkan, no Cyveyl / Cyphys / Cyprisme /
-  CyKive) and the build never downloads anything.
+* **Standalone**: `CyNebyr::Core` is C++20 on top of the Cyngine base libraries only (CySokl,
+  CySkalyr): no Vulkan, no Cyveyl / Cyphys / Cyprisme / CyKive, and the build never downloads anything.
 
 ## Build
 
-Requirements: CMake ≥ 3.24, a C++20 compiler (MSVC 2022, Clang, GCC). Optional: `slangc`
+Requirements: CMake ≥ 3.24, a C++20 compiler (MSVC 2022, Clang, GCC), the installed packages
+**CySokl ≥ 0.2** and **CySkalyr ≥ 0.8**, both static or both shared: `CMAKE_PREFIX_PATH` (or
+`CySokl_DIR` / `CySkalyr_DIR`, required with the Android NDK); without it the static prefixes of
+sibling checkouts (`../CySokl/build/install[-linux]`, `../CySkalyr/build/install[-linux]`) are
+tried. Optional: `slangc`
 (`CYNEBYR_SLANG_DIR` / `SLANG_DIR` / `VULKAN_SDK`) for SPIR-V validation, a Vulkan 1.3 driver for the
 GPU suites, `VK_LAYER_KHRONOS_validation` (`CYNEBYR_VK_LAYER_PATH`).
 
