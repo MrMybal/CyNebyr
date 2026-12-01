@@ -1,6 +1,6 @@
 # CyNebyr — Consumer handoff (Cyveyl, Cyphys, CyPhonyr, CyOrbe, CyGameSDK)
 
-CyNebyr 2.0.0 is consumed as an installed CMake package. It works in Cyngine's frame and unit (+X
+CyNebyr 2.0.1 is consumed as an installed CMake package. It works in Cyngine's frame and unit (+X
 forward, +Y right, +Z up, left-handed, 1 unit = 1 cm, radians: [FrameAndUnits.md](FrameAndUnits.md))
 and its public API takes CySokl's and CySkalyr's types, written out: `cysokl::u32`, `cysokl::f32`,
 `cyskalyr::Vec3`, `cyskalyr::Vec4`, `cyskalyr::DVec3` (large-world positions), `cyskalyr::Aabb`,
@@ -119,7 +119,7 @@ impactSpeed, normal, age, lifetime, instance, system}`. Per-type budgets come fr
 
 ## Versioning
 
-* `cynebyr::kVersionString` = `2.0.0`, package `SameMajorVersion` compatibility.
+* `cynebyr::kVersionString` = `2.0.1`, package `SameMajorVersion` compatibility.
 * `.cynebyr` format version 2 (tagged records, forward compatible): Cyngine's frame and unit. Version 1
   files (CyNebyr 1.x: +Y up, metres) are refused with `VersionMismatch` and a message asking to export
   them again; nothing reinterprets them.

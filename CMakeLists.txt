@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyNebyr VERSION 2.0.0 LANGUAGES CXX)
+project(CyNebyr VERSION 2.0.1 LANGUAGES CXX)
 
 # CyNebyr — GPU Slang + CPU SIMD VFX engine of Cyngine (MIT, (c) 2026 MrMybal CyberAlien).
 # CyNebyr::Core is pure C++20: no Vulkan, no Cyveyl/Cyphys/Cyprisme/CyKive, no network access at

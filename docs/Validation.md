@@ -36,9 +36,9 @@ Configurations validated on the reference machine:
 | GCC 13.3 and Clang 18.1 (WSL Ubuntu 24.04), static and shared | 7 | 100 % |
 | Android ARM64, Quest 3 (NDK 27.2, API 28), static and shared: `scripts/build_android.py [--shared] --run-tests` | 7 | 100 % |
 
-Install (2.0.0): `build/install` (Windows), `build/install-cyveyl` (Windows, with the Cyveyl extension),
+Install (2.0.1): `build/install` (Windows), `build/install-cyveyl` (Windows, with the Cyveyl extension),
 `build/install-linux` and `build/install-android-arm64-v8a`, each checked by a consumer that reads the
-version announced to CMake (2.0.0). `cmake --install <build> --prefix build/install` installs `CyNebyrCore`,
+version announced to CMake (2.0.1). `cmake --install <build> --prefix build/install` installs `CyNebyrCore`,
 headers, `share/CyNebyr/shaders` and the CMake package; a fresh consumer project
 (`find_package(CyNebyr CONFIG REQUIRED)`, `CyNebyr::CyNebyr`) configures with
 `CyNebyr_SHADERS_DIR = <prefix>/share/CyNebyr/shaders`, builds, generates Slang and simulates

@@ -1,5 +1,12 @@
 # CyNebyr Version History
 
+## 2.0.1 — Cyveyl 2.0.1
+
+- The Cyveyl extension requires Cyveyl 2.0.1 (`find_package` / `find_dependency(Cyveyl 2.0.1)`): its
+  `GpuScene` / `RtScene` changed layout, an extension built against 2.0.0 must be rebuilt.
+- No other change: same API, same results (only the version written at the top of the generated Slang
+  changes).
+
 ## 2.0.0 — CyNebyr on CySokl / CySkalyr, in Cyngine's frame and unit
 
 - **Dependencies**: CySokl 0.2 and CySkalyr 0.10 (installed packages, static or shared, the same
