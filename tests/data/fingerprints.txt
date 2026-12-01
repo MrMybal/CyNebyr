@@ -1,0 +1,78 @@
+# CyNebyr fingerprints: <key> <value> <summary> (tests/Fingerprints.cpp)
+contract.pcg.goldens                     269ec1afb7a1688e 07bb2fe2 a8beea3c 7a7ecc88 f45ead0e 01443b47 0d05afee fa5dc32f
+contract.pcg.rngU32.1e6                  5d4eb8979dd5ca40 
+layout.GpuFrameConstants                 208              
+layout.GpuIndirectArgs                   32               
+layout.GpuBindlessTable                  96               
+layout.GpuRenderConstants                256              
+layout.GpuLightParticle                  32               
+layout.GpuTlasInstance                   64               
+layout.GpuVfxEvent                       64               
+layout.GpuEventReadbackHeader            16               
+layout.GpuFluidGridDesc                  128              
+layout.GpuFluidSource                    64               
+layout.GpuVolumeRenderDesc               160              
+layout.VfxEvent                          104              
+layout.RibbonVertex                      48               
+cpu.sparks.t1.particles                  13384fadb28f0bb6 alive=4955 spawned=17000 killed=12045 collisions=136505 events=49691 levels: scalar sse2 avx2 avx512
+cpu.sparks.t1.events                     9f04d04965bd508a levels: scalar sse2 avx2 avx512
+cpu.sparks.t1.bounds                     91ab75243dff5ae7 levels: scalar sse2 avx2 avx512
+cpu.sparks.t8.particles                  13384fadb28f0bb6 alive=4955 spawned=17000 killed=12045 collisions=136505 events=49691 levels: scalar sse2 avx2 avx512
+cpu.sparks.t8.events                     9f04d04965bd508a levels: scalar sse2 avx2 avx512
+cpu.sparks.t8.bounds                     91ab75243dff5ae7 levels: scalar sse2 avx2 avx512
+cpu.ballistic.local.particles            21764af08fc98823 alive=500 spawned=500 killed=0 collisions=0 events=0 levels: scalar sse2 avx2 avx512
+cpu.ballistic.local.events               cbf29ce484222325 levels: scalar sse2 avx2 avx512
+cpu.ballistic.local.bounds               48294c9bb787424d levels: scalar sse2 avx2 avx512
+cpu.aux.particles                        23e0a23674630622 alive=907 spawned=3000 killed=2093 collisions=0 events=0 levels: scalar sse2 avx2 avx512
+cpu.aux.events                           cbf29ce484222325 levels: scalar sse2 avx2 avx512
+cpu.aux.bounds                           b0e83b858df29077 levels: scalar sse2 avx2 avx512
+cpu.debris.particles                     33aa12d42e1fecf1 alive=800 spawned=1200 killed=400 collisions=0 events=0 levels: scalar sse2 avx2 avx512
+cpu.debris.events                        cbf29ce484222325 levels: scalar sse2 avx2 avx512
+cpu.debris.bounds                        52b37fce6b8a44ce levels: scalar sse2 avx2 avx512
+world.firework.particles                 1683355e994cb495 alive=300 rebases=0 culled=0 eventsForwarded=0 events=100
+world.firework.origins                   adf15d0d82a567a5 
+world.firework.fluids                    cbf29ce484222325 
+world.firework.events                    368f93e9613daed1 
+world.smokeAndFire.particles             cf134112b66a9652 alive=599 rebases=0 culled=0 eventsForwarded=0 events=0
+world.smokeAndFire.origins               3ecb33e15783bec5 
+world.smokeAndFire.fluids                04d1a023dab44ac8 
+world.smokeAndFire.events                cbf29ce484222325 
+world.lwc.far.particles                  db6e51aa6d094611 alive=500 rebases=3 culled=0 eventsForwarded=0 events=0
+world.lwc.far.origins                    8e24e4f4ffc5cbbd 
+world.lwc.far.fluids                     cbf29ce484222325 
+world.lwc.far.events                     cbf29ce484222325 
+world.lwc.far.local.particles            5ed3be198764262b alive=500 rebases=3 culled=0 eventsForwarded=0 events=0
+world.lwc.far.local.origins              43524c980cfff4a7 
+world.lwc.far.local.fluids               cbf29ce484222325 
+world.lwc.far.local.events               cbf29ce484222325 
+fluid.2d.1x32x48.t1                      fc969c951ad45568 maxSpeed=69.4137192 maxDivAfter=0.00879623275
+fluid.3d.24x24x32.t1                     81f9d0a2fef5e702 maxSpeed=83.907486 maxDivAfter=0.00256359554
+fluid.3d.24x24x32.t8                     81f9d0a2fef5e702 maxSpeed=83.907486 maxDivAfter=0.00256359554
+cpu.ribbons.vertices                     8c08499a1e044eb2 vertices=384 ranges=4
+codegen.sparks.packedParams              7353c195eb28073a params=70 aux=1
+codegen.sparks.slang.descriptorSets      3be4b48f4e589ddd ok=1 bytes=11204 topology=a753d1675aa7ebbb entryPoints=7
+codegen.sparks.slang.cyveylBindless      837c68a14bbe11f2 ok=1 bytes=11204 topology=a753d1675aa7ebbb entryPoints=7
+codegen.trail.packedParams               6131f7633672959f params=20 aux=1
+codegen.trail.slang.descriptorSets       2e3948ed5451386c ok=1 bytes=8133 topology=746c502616a14367 entryPoints=8
+codegen.trail.slang.cyveylBindless       cd637ebbe907e4e1 ok=1 bytes=8133 topology=746c502616a14367 entryPoints=8
+codegen.debris.packedParams              59cecf919d4cc509 params=36 aux=1
+codegen.debris.slang.descriptorSets      5ee61dd2ebe91a9c ok=1 bytes=9398 topology=33635fb706f1f63b entryPoints=9
+codegen.debris.slang.cyveylBindless      c4dce6afb4232a7f ok=1 bytes=9398 topology=33635fb706f1f63b entryPoints=9
+codegen.aux.packedParams                 3acdadfdc32b886b params=16 aux=73
+codegen.aux.slang.descriptorSets         c46461d2189c2547 ok=1 bytes=6507 topology=63e305b25b528879 entryPoints=7
+codegen.aux.slang.cyveylBindless         8567babe92d526e8 ok=1 bytes=6507 topology=63e305b25b528879 entryPoints=7
+codegen.firework.0.packedParams          be9c650d7ff3924d params=16 aux=1
+codegen.firework.0.slang.descriptorSets  f997b303641c3b47 ok=1 bytes=5982 topology=28695486c966f2fb entryPoints=6
+codegen.firework.0.slang.cyveylBindless  89be44b21aa22c94 ok=1 bytes=5982 topology=28695486c966f2fb entryPoints=6
+codegen.firework.1.packedParams          826fd870994e8f86 params=21 aux=1
+codegen.firework.1.slang.descriptorSets  217d1a070e91a54e ok=1 bytes=6550 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.cyveylBindless  de56a5e7ff99e16f ok=1 bytes=6550 topology=29c3a72378fc66eb entryPoints=7
+codegen.smokeAndFire.0.packedParams      25e32617718167c8 params=22 aux=1
+codegen.smokeAndFire.0.slang.descriptorSets 904823930a70785c ok=1 bytes=6812 topology=c04bcad2131b6038 entryPoints=7
+codegen.smokeAndFire.0.slang.cyveylBindless 63f0776c293c00a7 ok=1 bytes=6812 topology=c04bcad2131b6038 entryPoints=7
+codegen.smokeAndFire.1.packedParams      41ad6ccea5981be6 params=3 aux=1
+codegen.smokeAndFire.1.slang.descriptorSets 9e9b290028c47b49 ok=1 bytes=4234 topology=2328b1494c5b9c30 entryPoints=5
+codegen.smokeAndFire.1.slang.cyveylBindless 9dc656779b6e0186 ok=1 bytes=4234 topology=2328b1494c5b9c30 entryPoints=5
+codec.firework                           5d35939cc022a6dc ok=1 bytes=1919
+codec.smokeAndFire                       89701c26559ee27b ok=1 bytes=2156
+codec.everything                         a7f0064cd4c0b578 ok=1 bytes=6907

@@ -54,7 +54,10 @@ cmake -B build/cyveyl -DCYNEBYR_ENABLE_CYVEYL=ON -DCYNEBYR_BUILD_TESTS=ON
 ```
 
 Helpers: `scripts/build.py`, `scripts/validate.py` (build + tests + install + consumer),
-`scripts/verify_simd.py`, `scripts/build_android.py`.
+`scripts/verify_simd.py`, `scripts/build_android.py` (API 28; `--shared` for the shared CySokl /
+CySkalyr prefixes, `--run-tests` to run the suites and the fingerprints on a connected device).
+`cynebyr_fingerprints` compares every observable result with `tests/data/fingerprints.txt`, the same
+on every platform.
 
 | Option | Default | |
 |---|---|---|
