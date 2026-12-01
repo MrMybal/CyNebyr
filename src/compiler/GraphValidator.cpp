@@ -74,10 +74,10 @@ void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
             g != nullptr && !curveOk(g->gradient.keyCount, g->gradient.times)) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "curve-keys", where + ": gradient needs 1..8 keys with increasing times");
         }
-        if (const auto* v = std::get_if<Vortex>(&m); v != nullptr && std::fabs(length(v->axis) - 1.0f) > 1e-3f) {
+        if (const auto* v = std::get_if<Vortex>(&m); v != nullptr && cyskalyr::abs(cyskalyr::length(v->axis) - 1.0f) > 1e-3f) {
             add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "axis-not-unit", where + ": vortex axis should be unit length");
         }
-        if (const auto* p = std::get_if<PlaneCollision>(&m); p != nullptr && std::fabs(length(p->normal) - 1.0f) > 1e-3f) {
+        if (const auto* p = std::get_if<PlaneCollision>(&m); p != nullptr && cyskalyr::abs(cyskalyr::length(p->normal) - 1.0f) > 1e-3f) {
             add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "axis-not-unit", where + ": plane normal should be unit length");
         }
         if (const auto* ms = std::get_if<InitMeshSurface>(&m); ms != nullptr && (ms->triangles.empty() || ms->triangles.size() % 3 != 0)) {

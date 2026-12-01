@@ -99,16 +99,17 @@ namespace noise {
 
 // Lattice hash in [-1, 1].
 [[nodiscard]] inline f32 latticeValue(i32 x, i32 y, i32 z) noexcept {
-    const u32 h = pcgHash(static_cast<u32>(x) * 73856093u ^ pcgHash(static_cast<u32>(y) * 19349663u ^
-                                                                    pcgHash(static_cast<u32>(z) * 83492791u)));
-    return unitFloat(h) * 2.0f - 1.0f;
+    const u32 h = cyskalyr::pcgHash(static_cast<u32>(x) * 73856093u ^
+                                    cyskalyr::pcgHash(static_cast<u32>(y) * 19349663u ^
+                                                      cyskalyr::pcgHash(static_cast<u32>(z) * 83492791u)));
+    return cyskalyr::unitFloat(h) * 2.0f - 1.0f;
 }
 
 // Value noise with analytic derivatives (quintic fade). Returns (value, d/dx, d/dy, d/dz).
 [[nodiscard]] inline Vec4 valueNoiseGrad(const Vec3& p) noexcept {
-    const f32 fx = std::floor(p.x);
-    const f32 fy = std::floor(p.y);
-    const f32 fz = std::floor(p.z);
+    const f32 fx = cyskalyr::floor(p.x);
+    const f32 fy = cyskalyr::floor(p.y);
+    const f32 fz = cyskalyr::floor(p.z);
     const i32 ix = static_cast<i32>(fx);
     const i32 iy = static_cast<i32>(fy);
     const i32 iz = static_cast<i32>(fz);

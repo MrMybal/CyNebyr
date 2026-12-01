@@ -29,7 +29,7 @@ u32 fireBursts(const VfxEmitter& emitter, EmitterSpawnState& state, f32 /*t0*/, 
                 break;
             }
             // Every not-yet-fired burst whose time is <= t1 fires now (catch-up after long frames).
-            spawned += static_cast<u32>(std::floor(static_cast<f32>(burst->count) * rateScale + 0.5f));
+            spawned += static_cast<u32>(cyskalyr::floor(static_cast<f32>(burst->count) * rateScale + 0.5f));
             ++fired;
         }
     }
@@ -75,8 +75,8 @@ u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, f3
         spawned += fireBursts(emitter, state, start, end, rateScale);
     } else if (bounded && looping) {
         const f32 d = emitter.duration;
-        const f32 loop0 = std::floor(start / d);
-        const f32 loop1 = std::floor(t1 / d);
+        const f32 loop0 = cyskalyr::floor(start / d);
+        const f32 loop1 = cyskalyr::floor(t1 / d);
         const f32 local0 = start - loop0 * d;
         const f32 local1 = t1 - loop1 * d;
         if (loop1 > loop0) {
@@ -91,7 +91,7 @@ u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, f3
     }
 
     state.rateAccumulator += totalRate(emitter) * rateScale * activeDt;
-    const f32 whole = std::floor(state.rateAccumulator);
+    const f32 whole = cyskalyr::floor(state.rateAccumulator);
     state.rateAccumulator -= whole;
     spawned += static_cast<u32>(whole);
     return spawned;

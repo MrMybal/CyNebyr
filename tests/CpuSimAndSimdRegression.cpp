@@ -387,9 +387,9 @@ TEST_CASE("IVfxPhysicsCollision hook keeps particles outside physics shapes") {
         events += sim.frameEvents().size();
         for (u32 i = 0; i < sim.aliveCount(); ++i) {
             const Vec3 p = sim.position(i);
-            const f32 d = length(p - Vec3{0.0f, 2.0f, 0.0f});
-            worstPenetration = maxf(worstPenetration, 1.0f - d);
-            worstPenetration = maxf(worstPenetration, -p.y);
+            const f32 d = cyskalyr::length(p - Vec3{0.0f, 2.0f, 0.0f});
+            worstPenetration = cyskalyr::max(worstPenetration, 1.0f - d);
+            worstPenetration = cyskalyr::max(worstPenetration, -p.y);
         }
     }
     CHECK(collisions > 500);
@@ -430,7 +430,7 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
     const VfxInstanceHandle hw = world.spawn(worldSys, far);
     world.setCamera(VfxCamera{.position = far + WorldPos{300.0, 10.0, -40.0}});
     CHECK(world.stats().rebases == 1u);
-    CHECK(distance(world.floatingOrigin(), far) < 400.0);
+    CHECK(cyskalyr::distance(world.floatingOrigin(), far) < 400.0);
 
     auto maxError = [&]() {
         const CpuParticleSim* sl = world.cpuSimulator(hl, 0);
@@ -439,14 +439,14 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
         const WorldPos ol = world.simulationOrigin(hl, 0);
         const WorldPos ow = world.simulationOrigin(hw, 0);
         for (u32 i = 0; i < sl->aliveCount(); ++i) {
-            ref[sl->particleId(i)] = ol + toWorld(sl->position(i));
+            ref[sl->particleId(i)] = cyskalyr::toWorld(sl->position(i), ol);
         }
         f64 worst = 0.0;
         u32 matched = 0;
         for (u32 i = 0; i < sw->aliveCount(); ++i) {
             const auto it = ref.find(sw->particleId(i));
             if (it != ref.end()) {
-                worst = std::max(worst, distance(it->second, ow + toWorld(sw->position(i))));
+                worst = std::max(worst, cyskalyr::distance(it->second, cyskalyr::toWorld(sw->position(i), ow)));
                 ++matched;
             }
         }
@@ -522,7 +522,6 @@ TEST_CASE("LOD distances scale spawn rates; culling Pause / Kill / TickLowRate; 
     // Frustum culling: a plane rejecting everything in front of the camera.
     world.system(h)->emitters()[0].lod.cullBehavior = CullBehavior::Pause;
     VfxCamera cam{{30.0, 0.0, 0.0}, {}}; // instance bounds sphere (r = 10 m) fully behind the plane
-    cam.frustum.enabled = true;
     for (Plane& p : cam.frustum.planes) {
         p = {{1.0f, 0.0f, 0.0f}, 0.0f}; // inside = x >= 0 (camera-relative): instance at x = -30 -> outside
     }
@@ -580,7 +579,7 @@ TEST_CASE("CPU ribbons: grouped by RibbonId, ordered by ParticleId, camera-facin
     for (u32 r = 0; r < rangeCount; ++r) {
         for (u32 v = ranges[r].firstVertex; v + 2 < ranges[r].firstVertex + ranges[r].vertexCount; v += 2) {
             CHECK(verts[v + 2].u >= verts[v].u);                                        // monotonic along the ribbon
-            CHECK_NEAR(length(verts[v + 1].position - verts[v].position), 0.2f, 1e-4f); // width
+            CHECK_NEAR(cyskalyr::length(verts[v + 1].position - verts[v].position), 0.2f, 1e-4f); // width
         }
     }
 }

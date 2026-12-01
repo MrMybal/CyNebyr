@@ -6,11 +6,6 @@
 namespace cynebyr {
 namespace {
 
-inline f32 clamp01f(f32 v) noexcept { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-inline Vec4 lerp4(const Vec4& a, const Vec4& b, f32 t) noexcept {
-    return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t};
-}
-
 struct Grid {
     u32 nx, ny, nz;
     f32 h, invH;
@@ -24,15 +19,15 @@ Vec4 sampleField(const Grid& g, const Vec4* f, const Vec3& pos, Vec4* mn = nullp
     const f32 gx0 = pos.x * g.invH - 0.5f;
     const f32 gy0 = pos.y * g.invH - 0.5f;
     const f32 gz0 = pos.z * g.invH - 0.5f;
-    const f32 mxX = maxf(static_cast<f32>(g.nx) - 1.001f, 0.0f);
-    const f32 mxY = maxf(static_cast<f32>(g.ny) - 1.001f, 0.0f);
-    const f32 mxZ = maxf(static_cast<f32>(g.nz) - 1.001f, 0.0f);
-    const f32 gx = clampf(gx0, 0.0f, mxX);
-    const f32 gy = clampf(gy0, 0.0f, mxY);
-    const f32 gz = clampf(gz0, 0.0f, mxZ);
-    const f32 fx = std::floor(gx);
-    const f32 fy = std::floor(gy);
-    const f32 fz = std::floor(gz);
+    const f32 mxX = cyskalyr::max(static_cast<f32>(g.nx) - 1.001f, 0.0f);
+    const f32 mxY = cyskalyr::max(static_cast<f32>(g.ny) - 1.001f, 0.0f);
+    const f32 mxZ = cyskalyr::max(static_cast<f32>(g.nz) - 1.001f, 0.0f);
+    const f32 gx = cyskalyr::clamp(gx0, 0.0f, mxX);
+    const f32 gy = cyskalyr::clamp(gy0, 0.0f, mxY);
+    const f32 gz = cyskalyr::clamp(gz0, 0.0f, mxZ);
+    const f32 fx = cyskalyr::floor(gx);
+    const f32 fy = cyskalyr::floor(gy);
+    const f32 fz = cyskalyr::floor(gz);
     const u32 x0 = static_cast<u32>(fx);
     const u32 y0 = static_cast<u32>(fy);
     const u32 z0 = static_cast<u32>(fz);
@@ -52,19 +47,19 @@ Vec4 sampleField(const Grid& g, const Vec4* f, const Vec3& pos, Vec4* mn = nullp
     const Vec4 c111 = f[g.idx(x1, y1, z1)];
     if (mn != nullptr && mx != nullptr) {
         auto vmin = [](const Vec4& a, const Vec4& b) {
-            return Vec4{minf(a.x, b.x), minf(a.y, b.y), minf(a.z, b.z), minf(a.w, b.w)};
+            return Vec4{cyskalyr::min(a.x, b.x), cyskalyr::min(a.y, b.y), cyskalyr::min(a.z, b.z), cyskalyr::min(a.w, b.w)};
         };
         auto vmax = [](const Vec4& a, const Vec4& b) {
-            return Vec4{maxf(a.x, b.x), maxf(a.y, b.y), maxf(a.z, b.z), maxf(a.w, b.w)};
+            return Vec4{cyskalyr::max(a.x, b.x), cyskalyr::max(a.y, b.y), cyskalyr::max(a.z, b.z), cyskalyr::max(a.w, b.w)};
         };
         *mn = vmin(vmin(vmin(c000, c100), vmin(c010, c110)), vmin(vmin(c001, c101), vmin(c011, c111)));
         *mx = vmax(vmax(vmax(c000, c100), vmax(c010, c110)), vmax(vmax(c001, c101), vmax(c011, c111)));
     }
-    const Vec4 c00 = lerp4(c000, c100, ax);
-    const Vec4 c10 = lerp4(c010, c110, ax);
-    const Vec4 c01 = lerp4(c001, c101, ax);
-    const Vec4 c11 = lerp4(c011, c111, ax);
-    return lerp4(lerp4(c00, c10, ay), lerp4(c01, c11, ay), az);
+    const Vec4 c00 = cyskalyr::lerp(c000, c100, ax);
+    const Vec4 c10 = cyskalyr::lerp(c010, c110, ax);
+    const Vec4 c01 = cyskalyr::lerp(c001, c101, ax);
+    const Vec4 c11 = cyskalyr::lerp(c011, c111, ax);
+    return cyskalyr::lerp(cyskalyr::lerp(c00, c10, ay), cyskalyr::lerp(c01, c11, ay), az);
 }
 
 } // namespace
@@ -166,16 +161,16 @@ void CpuFluidSim::step(f32 dt) {
             const f32 dx = center.x - src.position.x;
             const f32 dy = center.y - src.position.y;
             const f32 dz = is3D ? center.z - src.position.z : 0.0f;
-            const f32 dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const f32 dist = cyskalyr::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist < src.radius) {
                 const f32 w = 1.0f - dist / src.radius;
-                const f32 kv = clamp01f(src.velocityRate * w * dt);
+                const f32 kv = cyskalyr::saturate(src.velocityRate * w * dt);
                 v.x = v.x + (src.velocity.x - v.x) * kv;
                 v.y = v.y + (src.velocity.y - v.y) * kv;
                 v.z = v.z + (src.velocity.z - v.z) * kv;
                 s.x = s.x + src.densityRate * w * dt;
                 s.z = s.z + src.fuelRate * w * dt;
-                const f32 kt = clamp01f(src.temperatureRate * w * dt);
+                const f32 kt = cyskalyr::saturate(src.temperatureRate * w * dt);
                 s.y = s.y + (src.temperature - s.y) * kt;
             }
         }
@@ -201,9 +196,9 @@ void CpuFluidSim::step(f32 dt) {
             const Vec4 cur = sc[c];
             Vec4 r{hat.x + (cur.x - again.x) * 0.5f, hat.y + (cur.y - again.y) * 0.5f, hat.z + (cur.z - again.z) * 0.5f,
                    hat.w};
-            r.x = clampf(r.x, mn.x, mx.x);
-            r.y = clampf(r.y, mn.y, mx.y);
-            r.z = clampf(r.z, mn.z, mx.z);
+            r.x = cyskalyr::clamp(r.x, mn.x, mx.x);
+            r.y = cyskalyr::clamp(r.y, mn.y, mx.y);
+            r.z = cyskalyr::clamp(r.z, mn.z, mx.z);
             scT[c] = r;
         } else {
             scT[c] = sampleField(g, sc, back);
@@ -220,7 +215,7 @@ void CpuFluidSim::step(f32 dt) {
         Vec4 s = scT[c];
         f32 burn = 0.0f;
         if (s.y > d.ignitionTemperature && s.z > 0.0f) {
-            burn = minf(s.z, d.burnRate * dt);
+            burn = cyskalyr::min(s.z, d.burnRate * dt);
         }
         s.z = s.z - burn;
         s.y = s.y + d.heatRelease * burn;
@@ -236,7 +231,7 @@ void CpuFluidSim::step(f32 dt) {
         s.x = s.x * fd;
         s.y = d.ambientTemperature + (s.y - d.ambientTemperature) * ft;
         s.z = s.z * ff;
-        const f32 len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        const f32 len = cyskalyr::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
         if (len > d.maxVelocity) {
             const f32 k = d.maxVelocity / len;
             v.x = v.x * k;
@@ -267,7 +262,7 @@ void CpuFluidSim::step(f32 dt) {
             w.y = ((vzp.x - vzm.x) - (vxp.z - vxm.z)) * halfInvH;
         }
         w.z = ((vxp.y - vxm.y) - (vyp.x - vym.x)) * halfInvH;
-        aux[c] = {w.x, w.y, w.z, std::sqrt(w.x * w.x + w.y * w.y + w.z * w.z)};
+        aux[c] = {w.x, w.y, w.z, cyskalyr::sqrt(w.x * w.x + w.y * w.y + w.z * w.z)};
     });
 
     // ---- 5. vorticity confinement ----
@@ -282,7 +277,7 @@ void CpuFluidSim::step(f32 dt) {
         const f32 gx = (aux[g.idx(xp, y, z)].w - aux[g.idx(xm, y, z)].w) * halfInvH;
         const f32 gy = (aux[g.idx(x, yp, z)].w - aux[g.idx(x, ym, z)].w) * halfInvH;
         const f32 gz = is3D ? (aux[g.idx(x, y, zp)].w - aux[g.idx(x, y, zm)].w) * halfInvH : 0.0f;
-        const f32 len = std::sqrt(gx * gx + gy * gy + gz * gz);
+        const f32 len = cyskalyr::sqrt(gx * gx + gy * gy + gz * gz);
         const f32 inv = 1.0f / (len + 1e-5f);
         const f32 nxv = gx * inv;
         const f32 nyv = gy * inv;
@@ -316,7 +311,7 @@ void CpuFluidSim::step(f32 dt) {
         sc[c].w = sum * halfInvH - src;
     });
     for (u32 c = 0; c < cells_; ++c) {
-        maxDivBefore = maxf(maxDivBefore, std::fabs(sc[c].w));
+        maxDivBefore = cyskalyr::max(maxDivBefore, cyskalyr::abs(sc[c].w));
     }
 
     // ---- 7. pressure: Jacobi ping-pong (even iteration count, warm start) ----
@@ -393,12 +388,12 @@ void CpuFluidSim::computeStats() noexcept {
                 const u32 c = g.idx(x, y, z);
                 const Vec4 v = velocity_[c];
                 const Vec4 sc = scalars_[c];
-                s.finite = s.finite && std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) &&
-                           std::isfinite(sc.x) && std::isfinite(sc.y) && std::isfinite(sc.z) &&
-                           std::isfinite(pressure_[c]);
-                s.maxSpeed = maxf(s.maxSpeed, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+                s.finite = s.finite && cyskalyr::isFinite(v.x) && cyskalyr::isFinite(v.y) && cyskalyr::isFinite(v.z) &&
+                           cyskalyr::isFinite(sc.x) && cyskalyr::isFinite(sc.y) && cyskalyr::isFinite(sc.z) &&
+                           cyskalyr::isFinite(pressure_[c]);
+                s.maxSpeed = cyskalyr::max(s.maxSpeed, cyskalyr::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
                 s.totalDensity += sc.x;
-                s.maxTemperature = maxf(s.maxTemperature, sc.y);
+                s.maxTemperature = cyskalyr::max(s.maxTemperature, sc.y);
                 s.totalFuel += sc.z;
                 // Residual of the projection (interior cells, 2 cells away from the solid walls
                 // whose normal velocity is enforced explicitly after the projection).
@@ -408,7 +403,7 @@ void CpuFluidSim::computeStats() noexcept {
                     if (g.is3D) {
                         sum += velocity_[g.idx(x, y, z + 1)].z - velocity_[g.idx(x, y, z - 1)].z;
                     }
-                    s.maxDivergenceAfter = maxf(s.maxDivergenceAfter, std::fabs(sum * halfInvH - aux_[c].w));
+                    s.maxDivergenceAfter = cyskalyr::max(s.maxDivergenceAfter, cyskalyr::abs(sum * halfInvH - aux_[c].w));
                 }
             }
         }
@@ -468,11 +463,11 @@ void packFluidSources(const FluidGridDesc& d, std::vector<gpu::GpuFluidSource>& 
 }
 
 Vec3 blackbodyRGB(f32 kelvin) noexcept {
-    const f32 u = clampf(kelvin, 1000.0f, 40000.0f) / 100.0f;
-    const f32 r = u <= 66.0f ? 1.0f : clamp01f(1.29293618606f * std::pow(u - 60.0f, -0.1332047592f));
-    const f32 g = u <= 66.0f ? clamp01f(0.39008157876f * std::log(u) - 0.63184144378f)
-                             : clamp01f(1.12989086089f * std::pow(u - 60.0f, -0.0755148492f));
-    const f32 b = u >= 66.0f ? 1.0f : (u <= 19.0f ? 0.0f : clamp01f(0.54320678911f * std::log(u - 10.0f) - 1.19625408914f));
+    const f32 u = cyskalyr::clamp(kelvin, 1000.0f, 40000.0f) / 100.0f;
+    const f32 r = u <= 66.0f ? 1.0f : cyskalyr::saturate(1.29293618606f * cyskalyr::pow(u - 60.0f, -0.1332047592f));
+    const f32 g = u <= 66.0f ? cyskalyr::saturate(0.39008157876f * cyskalyr::log(u) - 0.63184144378f)
+                             : cyskalyr::saturate(1.12989086089f * cyskalyr::pow(u - 60.0f, -0.0755148492f));
+    const f32 b = u >= 66.0f ? 1.0f : (u <= 19.0f ? 0.0f : cyskalyr::saturate(0.54320678911f * cyskalyr::log(u - 10.0f) - 1.19625408914f));
     return {r, g, b};
 }
 

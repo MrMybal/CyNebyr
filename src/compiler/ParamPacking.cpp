@@ -142,7 +142,7 @@ void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxS
                 f32 total = 0.0f;
                 std::vector<f32> cdf(tris);
                 for (u32 t = 0; t < tris; ++t) {
-                    total += 0.5f * length(cross(field[t * 3 + 1] - field[t * 3], field[t * 3 + 2] - field[t * 3]));
+                    total += 0.5f * cyskalyr::length(cyskalyr::cross(field[t * 3 + 1] - field[t * 3], field[t * 3 + 2] - field[t * 3]));
                     cdf[t] = total;
                 }
                 for (u32 t = 0; t < tris; ++t) {
@@ -183,7 +183,7 @@ u64 computeTopologyHash(const VfxEmitter& emitter) {
             key += ':' + std::to_string(v->field.data.size());
         }
     }
-    return fnv1a64(key);
+    return cysokl::fnv1a64(key);
 }
 
 } // namespace cynebyr

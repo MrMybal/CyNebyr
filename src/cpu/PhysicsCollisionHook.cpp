@@ -10,8 +10,8 @@ void SimpleShapeCollision::sweepParticles(std::span<const VfxCollisionQuery> que
         const VfxCollisionQuery& q = queries[i];
         VfxCollisionHit best{};
         best.fraction = 2.0f;
-        const WorldPos a = simOrigin + toWorld(q.start);
-        const WorldPos b = simOrigin + toWorld(q.end);
+        const WorldPos a = cyskalyr::toWorld(q.start, simOrigin);
+        const WorldPos b = cyskalyr::toWorld(q.end, simOrigin);
         const f64 dx = b.x - a.x;
         const f64 dy = b.y - a.y;
         const f64 dz = b.z - a.z;
@@ -29,7 +29,7 @@ void SimpleShapeCollision::sweepParticles(std::span<const VfxCollisionQuery> que
                 // Contact point projected onto the surface (radius re-added by the simulator).
                 const f64 dh = h.normal.x * hp.x + h.normal.y * hp.y + h.normal.z * hp.z + h.offset;
                 const WorldPos surf{hp.x - h.normal.x * dh, hp.y - h.normal.y * dh, hp.z - h.normal.z * dh};
-                best.position = relativeTo(surf, simOrigin);
+                best.position = cyskalyr::toCameraRelative(surf, simOrigin);
                 best.normal = h.normal;
                 best.hit = 1;
             }
@@ -48,7 +48,7 @@ void SimpleShapeCollision::sweepParticles(std::span<const VfxCollisionQuery> que
             } else if (qa > 0.0) {
                 const f64 disc = qb * qb - 4.0 * qa * qc;
                 if (disc >= 0.0) {
-                    t = (-qb - std::sqrt(disc)) / (2.0 * qa);
+                    t = (-qb - cyskalyr::sqrt(disc)) / (2.0 * qa);
                 }
             }
             if (t < 0.0 || t > 1.0 || t >= best.fraction) {
@@ -58,7 +58,7 @@ void SimpleShapeCollision::sweepParticles(std::span<const VfxCollisionQuery> que
             f64 nx = hp.x - s.center.x;
             f64 ny = hp.y - s.center.y;
             f64 nz = hp.z - s.center.z;
-            const f64 len = std::sqrt(nx * nx + ny * ny + nz * nz);
+            const f64 len = cyskalyr::sqrt(nx * nx + ny * ny + nz * nz);
             if (len <= 0.0) {
                 nx = 0.0;
                 ny = 1.0;
@@ -70,7 +70,7 @@ void SimpleShapeCollision::sweepParticles(std::span<const VfxCollisionQuery> que
             }
             const WorldPos surf{s.center.x + nx * s.radius, s.center.y + ny * s.radius, s.center.z + nz * s.radius};
             best.fraction = static_cast<f32>(t);
-            best.position = relativeTo(surf, simOrigin);
+            best.position = cyskalyr::toCameraRelative(surf, simOrigin);
             best.normal = {static_cast<f32>(nx), static_cast<f32>(ny), static_cast<f32>(nz)};
             best.hit = 1;
         }

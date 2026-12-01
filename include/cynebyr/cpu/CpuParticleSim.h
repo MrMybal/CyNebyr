@@ -9,7 +9,7 @@
 //                death = age >= lifetime || KillBox
 //   3. events  : OnCollision (index order), OnDeath (index order) then swap-remove compaction
 //   4. spawn   : timeline spawns [spawnBaseId, +n) then event spawns, Init modules, OnSpawn
-// Randomness: rngU32(seed, particleId, 0, rngStream(moduleIndex, k)) -> independent of slots,
+// Randomness: cyskalyr::pcgHash(seed, particleId, 0, rngStream(moduleIndex, k)) -> independent of slots,
 // thread count and SIMD level.
 
 #include "cynebyr/core/Cpu.h"

@@ -47,37 +47,28 @@ TEST_CASE("float environment is strict here and inside CySkalyr") {
     CHECK(cyskalyr::libraryFloatEnvironmentIsStrict());
 }
 
-TEST_CASE("CySokl / CySkalyr hashes and generators equal CyNebyr's copies") {
-    // PCG32 stateless hash: golden values of tests/Contracts.cpp.
-    CHECK(cyskalyr::pcgHash(0u) == cynebyr::pcgHash(0u));
+TEST_CASE("CySokl / CySkalyr hashes and generators keep CyNebyr's golden values") {
+    // PCG32 stateless hash (the values the Slang copy in CyNebyrShared.slang must give, see
+    // tests/Contracts.cpp and the GPU parity suite).
+    CHECK(cyskalyr::pcgHash(0u) == 0x07bb2fe2u);
     CHECK(cyskalyr::pcgHash(12345u) == 0xf45ead0eu);
-    CHECK(cyskalyr::pcgHash(42u, 7u, 3u, 2u) == cynebyr::rngU32(42u, 7u, 3u, 2u));
+    CHECK(cyskalyr::pcgHash(42u, 7u, 3u, 2u) == 0x0d05afeeu);
     CHECK(cyskalyr::pcgHash(0xDEADBEEFu, 1000u, 60u, 5u) == 0xfa5dc32fu);
+    // CounterRng{seed, particle, tick} draws stream 0, 1, 2... of pcgHash(seed, particle, tick, stream).
     cysokl::u32 rngDiff = 0;
     for (cysokl::u32 id = 0; id < 4096u; ++id) {
         cyskalyr::CounterRng rng{0xC0FFEEu, id, id >> 3u};
         for (cysokl::u32 k = 0; k < 16u; ++k) {
-            const cysokl::u32 bits = rng.nextU32();
-            rngDiff += bits != cynebyr::rngU32(0xC0FFEEu, id, id >> 3u, k);
-            rngDiff += std::bit_cast<cysokl::u32>(cyskalyr::unitFloat(bits)) !=
-                       std::bit_cast<cysokl::u32>(cynebyr::unitFloat(bits));
+            rngDiff += rng.nextU32() != cyskalyr::pcgHash(0xC0FFEEu, id, id >> 3u, k);
         }
     }
     CHECK(rngDiff == 0u);
+    CHECK(std::bit_cast<cysokl::u32>(cyskalyr::unitFloat(0xFFFFFFFFu)) == std::bit_cast<cysokl::u32>(0x1.fffffep-1f));
 
     // FNV-1a 64 (ids of systems, emitters, attributes).
-    for (std::string_view name : {"", "position", "Firework.Burst", "SmokeAndFire/fluid"}) {
-        CHECK(cysokl::fnv1a64(name) == cynebyr::fnv1a64(name));
-    }
-
-    // Sequential PCG32.
-    cysokl::Pcg32 a(0x1234u, 77u);
-    cynebyr::Pcg32 b(0x1234u, 77u);
-    cysokl::u32 seqDiff = 0;
-    for (int i = 0; i < 10000; ++i) {
-        seqDiff += a.nextU32() != b.next();
-    }
-    CHECK(seqDiff == 0u);
+    CHECK(cysokl::fnv1a64("") == 0xcbf29ce484222325ull);
+    CHECK(cysokl::fnv1a64("a") == 0xaf63dc4c8601ec8cull);
+    CHECK(cynebyr::makeEmitterId("Sparks").value == cysokl::fnv1a64("Sparks"));
 }
 
 TEST_CASE("CPU detection of CySokl next to CyNebyr's") {

@@ -9,6 +9,8 @@
 #include "TestHarness.h"
 #include "TestScenes.h"
 
+#include <cysokl/types/Random.h>
+
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -105,9 +107,9 @@ TEST_CASE("3D smoke + fire: 500 stable frames, bounded fields, controlled diverg
             CHECK(s.maxSpeed <= sim.desc().maxVelocity + 1e-3f);
             CHECK(s.totalDensity > 0.0f && s.totalDensity < 1.0e6f);
             if (s.maxDivergenceBefore > 1e-3f) {
-                worstResidualRatio = maxf(worstResidualRatio, s.maxDivergenceAfter / s.maxDivergenceBefore);
+                worstResidualRatio = cyskalyr::max(worstResidualRatio, s.maxDivergenceAfter / s.maxDivergenceBefore);
             }
-            maxT = maxf(maxT, s.maxTemperature);
+            maxT = cyskalyr::max(maxT, s.maxTemperature);
             burned = burned || s.maxTemperature > 2.05f; // combustion heats beyond the source target
         }
     }
@@ -160,9 +162,9 @@ TEST_CASE("pressure projection removes the divergence of an arbitrary velocity f
     d.jacobiIterations = 80;
     CpuFluidSim sim;
     CHECK(sim.initialize(d).isOk());
-    Pcg32 rng(9);
+    cysokl::Pcg32 rng(9);
     for (Vec4& v : sim.velocityMutable()) {
-        v = {rng.nextFloat01() * 2.0f - 1.0f, rng.nextFloat01() * 2.0f - 1.0f, rng.nextFloat01() * 2.0f - 1.0f, 0.0f};
+        v = {rng.nextFloat() * 2.0f - 1.0f, rng.nextFloat() * 2.0f - 1.0f, rng.nextFloat() * 2.0f - 1.0f, 0.0f};
     }
     sim.step(1e-4f); // negligible advection, one full projection
     sim.computeStats();

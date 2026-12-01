@@ -122,7 +122,7 @@ bool setModuleField(VfxModule& module, std::string_view field, const Vec4& value
             f = value.x;
             written = true;
         } else if constexpr (std::is_same_v<T, u32>) {
-            f = value.x <= 0.0f ? 0u : static_cast<u32>(std::floor(value.x + 0.5f));
+            f = value.x <= 0.0f ? 0u : static_cast<u32>(cyskalyr::floor(value.x + 0.5f));
             written = true;
         } else if constexpr (std::is_same_v<T, Vec3>) {
             f = Vec3{value.x, value.y, value.z};

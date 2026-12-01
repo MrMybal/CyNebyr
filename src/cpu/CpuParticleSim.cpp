@@ -9,16 +9,13 @@
 namespace cynebyr {
 namespace {
 
-constexpr f32 kTwoPi = 6.28318530718f;
-constexpr f32 kDegToRad = 0.01745329252f;
 
 const simd::Kernels& K(const void* p) noexcept { return *static_cast<const simd::Kernels*>(p); }
 
 inline f32 rnd(u32 seed, u32 id, u32 moduleIndex, u32 k) noexcept {
-    return rngFloat01(seed, id, 0u, rngStream(moduleIndex, k));
+    return cyskalyr::unitFloat(cyskalyr::pcgHash(seed, id, 0u, rngStream(moduleIndex, k)));
 }
 
-inline f32 clamp01(f32 v) noexcept { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
 // Collision response shared by plane / physics hits (mirrors simd::ScalarOps::plane).
 inline void respond(f32& vx, f32& vy, f32& vz, const Vec3& n, f32 restitution, f32 friction, u32& flags, f32& speed,
@@ -93,7 +90,7 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
                     const Vec3& a = mesh->triangles[t * 3];
                     const Vec3& b = mesh->triangles[t * 3 + 1];
                     const Vec3& c = mesh->triangles[t * 3 + 2];
-                    total += 0.5f * length(cross(b - a, c - a));
+                    total += 0.5f * cyskalyr::length(cyskalyr::cross(b - a, c - a));
                     meshCdf_.push_back(total);
                 }
                 for (std::size_t t = 0; t < tris; ++t) {
@@ -216,7 +213,7 @@ void CpuParticleSim::emitEvent(VfxEventType type, u32 index, const CpuStepContex
         e.impactSpeed = colSpeed_[index];
         e.normal = {colNx_[index], colNy_[index], colNz_[index]};
     } else {
-        e.impactSpeed = length(e.velocity);
+        e.impactSpeed = cyskalyr::length(e.velocity);
     }
 }
 
@@ -240,27 +237,27 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
         case ModuleType::InitSphere: {
             const auto& im = std::get<InitSphere>(m);
             const f32 u = rnd(seed, id, mi, 0) * 2.0f - 1.0f;
-            const f32 phi = rnd(seed, id, mi, 1) * kTwoPi;
-            const f32 sq = std::sqrt(maxf(0.0f, 1.0f - u * u));
-            const Vec3 dir{sq * std::cos(phi), sq * std::sin(phi), u};
-            const f32 r = im.surfaceOnly != 0 ? im.radius : im.radius * std::pow(rnd(seed, id, mi, 2), 1.0f / 3.0f);
+            const cyskalyr::SinCos<f32> sc = cyskalyr::sinCos(rnd(seed, id, mi, 1) * cyskalyr::kTwoPi);
+            const f32 sq = cyskalyr::sqrt(cyskalyr::max(0.0f, 1.0f - u * u));
+            const Vec3 dir{sq * sc.cos, sq * sc.sin, u};
+            const f32 r = im.surfaceOnly != 0 ? im.radius : im.radius * cyskalyr::cbrt(rnd(seed, id, mi, 2));
             pos = origin + im.center + dir * r;
-            vel = vel + dir * lerp(im.radialSpeedMin, im.radialSpeedMax, rnd(seed, id, mi, 3));
+            vel = vel + dir * cyskalyr::lerp(im.radialSpeedMin, im.radialSpeedMax, rnd(seed, id, mi, 3));
             break;
         }
         case ModuleType::InitCone: {
             const auto& im = std::get<InitCone>(m);
-            const Vec3 axis = normalize(im.axis);
-            const f32 cosMax = std::cos(im.angleDegrees * kDegToRad);
-            const f32 ct = lerp(1.0f, cosMax, rnd(seed, id, mi, 0));
-            const f32 st = std::sqrt(maxf(0.0f, 1.0f - ct * ct));
-            const f32 phi = rnd(seed, id, mi, 1) * kTwoPi;
-            const Vec3 up = std::fabs(axis.y) < 0.999f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
-            const Vec3 t = normalize(cross(up, axis));
-            const Vec3 b = cross(axis, t);
-            const Vec3 dir = t * (st * std::cos(phi)) + axis * ct + b * (st * std::sin(phi));
+            const Vec3 axis = cyskalyr::normalizeOr(im.axis, Vec3{});
+            const f32 cosMax = cyskalyr::cos(im.angleDegrees * cyskalyr::kDegToRad);
+            const f32 ct = cyskalyr::lerp(1.0f, cosMax, rnd(seed, id, mi, 0));
+            const f32 st = cyskalyr::sqrt(cyskalyr::max(0.0f, 1.0f - ct * ct));
+            const cyskalyr::SinCos<f32> sc = cyskalyr::sinCos(rnd(seed, id, mi, 1) * cyskalyr::kTwoPi);
+            const Vec3 up = cyskalyr::abs(axis.y) < 0.999f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+            const Vec3 t = cyskalyr::normalizeOr(cyskalyr::cross(up, axis), Vec3{});
+            const Vec3 b = cyskalyr::cross(axis, t);
+            const Vec3 dir = t * (st * sc.cos) + axis * ct + b * (st * sc.sin);
             pos = origin + im.apex;
-            vel = vel + dir * lerp(im.speedMin, im.speedMax, rnd(seed, id, mi, 2));
+            vel = vel + dir * cyskalyr::lerp(im.speedMin, im.speedMax, rnd(seed, id, mi, 2));
             break;
         }
         case ModuleType::InitBox: {
@@ -297,7 +294,7 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             const Vec3& b = im.triangles[lo * 3 + 1];
             const Vec3& c = im.triangles[lo * 3 + 2];
             pos = origin + a + (b - a) * r1 + (c - a) * r2;
-            vel = vel + normalize(cross(b - a, c - a)) * im.normalSpeed;
+            vel = vel + cyskalyr::normalizeOr(cyskalyr::cross(b - a, c - a), Vec3{}) * im.normalSpeed;
             break;
         }
         case ModuleType::InitVelocity: {
@@ -309,23 +306,23 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
         }
         case ModuleType::InitLifetime: {
             const auto& im = std::get<InitLifetime>(m);
-            life = lerp(im.min, im.max, rnd(seed, id, mi, 0));
+            life = cyskalyr::lerp(im.min, im.max, rnd(seed, id, mi, 0));
             break;
         }
         case ModuleType::InitColor: {
             const auto& im = std::get<InitColor>(m);
-            color = lerp(im.colorA, im.colorB, rnd(seed, id, mi, 0));
+            color = cyskalyr::lerp(im.colorA, im.colorB, rnd(seed, id, mi, 0));
             break;
         }
         case ModuleType::InitSize: {
             const auto& im = std::get<InitSize>(m);
-            size = lerp(im.min, im.max, rnd(seed, id, mi, 0));
+            size = cyskalyr::lerp(im.min, im.max, rnd(seed, id, mi, 0));
             break;
         }
         case ModuleType::InitRotation: {
             const auto& im = std::get<InitRotation>(m);
-            rot = lerp(im.angleMin, im.angleMax, rnd(seed, id, mi, 0));
-            rate = lerp(im.rateMin, im.rateMax, rnd(seed, id, mi, 1));
+            rot = cyskalyr::lerp(im.angleMin, im.angleMax, rnd(seed, id, mi, 0));
+            rate = cyskalyr::lerp(im.rateMin, im.rateMax, rnd(seed, id, mi, 1));
             break;
         }
         case ModuleType::InitRibbon: {
@@ -451,7 +448,7 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
         }
         case ModuleType::Drag: {
             const auto& d = std::get<Drag>(m);
-            k.drag(Vv, d.wind.x, d.wind.y, d.wind.z, clamp01(d.coefficient * dt), n);
+            k.drag(Vv, d.wind.x, d.wind.y, d.wind.z, cyskalyr::saturate(d.coefficient * dt), n);
             break;
         }
         case ModuleType::CurlNoise3D: {
@@ -489,7 +486,7 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
             if (!ctx.fluidEnabled || velocityField_ == nullptr) {
                 break;
             }
-            const f32 kk = clamp01(std::get<SampleFluidVelocity>(m).strength * dt);
+            const f32 kk = cyskalyr::saturate(std::get<SampleFluidVelocity>(m).strength * dt);
             for (u32 i = 0; i < n; ++i) {
                 const Vec3 u = velocityField_->sampleVelocity({px[i], py[i], pz[i]});
                 vx[i] = vx[i] + (u.x - vx[i]) * kk;

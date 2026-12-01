@@ -42,7 +42,7 @@ public:
 
     // Record header; returns the offset of the size field to patch.
     std::size_t begin(std::string_view name, Tag tag) {
-        pod(fnv1a64(name));
+        pod(cysokl::fnv1a64(name));
         pod(static_cast<u8>(tag));
         const std::size_t sizeAt = out_.size();
         pod(u32{0});
@@ -227,7 +227,7 @@ template <class Obj>
 bool readReflected(Obj& obj, const Record& r, bool& matched) {
     bool ok = true;
     Obj::visitFields(obj, [&](std::string_view name, auto& f) {
-        if (!matched && fnv1a64(name) == r.nameHash) {
+        if (!matched && cysokl::fnv1a64(name) == r.nameHash) {
             matched = true;
             ok = readValue(r, f);
         }
@@ -240,7 +240,7 @@ void writeReflected(Writer& w, const Obj& obj) {
     Obj::visitFields(obj, [&](std::string_view name, const auto& f) { w.field(name, f); });
 }
 
-constexpr u64 H(std::string_view s) { return fnv1a64(s); }
+constexpr u64 H(std::string_view s) { return cysokl::fnv1a64(s); }
 
 void writeLod(Writer& w, const EmitterLodSettings& lod) {
     w.block("lod", [&] {
@@ -460,7 +460,7 @@ Status CyNebyrBinaryCodec::encode(const VfxSystem& system, std::vector<u8>& out)
     header.pod(kAssetFormatVersion);
     header.pod(u32{0});
     std::string_view view(reinterpret_cast<const char*>(payload.data()), payload.size());
-    header.pod(fnv1a64(view));
+    header.pod(cysokl::fnv1a64(view));
     header.raw(payload.data(), payload.size());
     return Status::ok();
 }
@@ -478,7 +478,7 @@ Status CyNebyrBinaryCodec::decode(std::span<const u8> bytes, VfxSystem& out) con
     u64 hash = 0;
     std::memcpy(&hash, bytes.data() + 12, 8);
     const std::span<const u8> payload = bytes.subspan(kHeader);
-    if (fnv1a64(std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size())) != hash) {
+    if (cysokl::fnv1a64(std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size())) != hash) {
         return Status::error(StatusCode::ParseError, ".cynebyr payload hash mismatch");
     }
 

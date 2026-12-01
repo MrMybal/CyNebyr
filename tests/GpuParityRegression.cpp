@@ -110,8 +110,8 @@ Stats compareParticles(const CpuParticleSim& cpu, const std::vector<GpuParticleS
             continue;
         }
         ++s.matched;
-        const f64 e = length(g.position - it->second);
-        const f64 ev = length(g.velocity - refV[g.id]);
+        const f64 e = cyskalyr::length(g.position - it->second);
+        const f64 ev = cyskalyr::length(g.velocity - refV[g.id]);
         errs.push_back(std::max(e, ev * 0.1));
         good += (e < 1e-3 && ev < 1e-2) ? 1u : 0u;
     }
@@ -194,8 +194,8 @@ TEST_CASE("Slang layout contract executed on the GPU") {
     CHECK(v[6] == sizeof(gpu::GpuFluidGridDesc));
     CHECK(v[8] == sizeof(gpu::GpuVolumeRenderDesc));
     CHECK(v[9] == sizeof(gpu::GpuRenderConstants));
-    CHECK(v[10] == pcgHash(12345u));
-    CHECK(v[11] == rngU32(42u, 7u, 3u, 2u));
+    CHECK(v[10] == cyskalyr::pcgHash(12345u));
+    CHECK(v[11] == cyskalyr::pcgHash(42u, 7u, 3u, 2u));
     CHECK(v[12] == gpu::CYN_COUNTER_COUNT && v[13] == gpu::CYN_BINDING_COUNT);
 }
 
@@ -340,7 +340,7 @@ TEST_CASE("GPU->GPU events (SpawnFromEvents), GPU->CPU bounded readback ring, li
     }
     cg = cg * (1.0f / static_cast<f32>(std::max<std::size_t>(gp.size(), 1)));
     cc = cc * (1.0f / static_cast<f32>(std::max<u32>(cpuEmbers.aliveCount(), 1)));
-    CHECK_MSG(length(cg - cc) < 0.05f, "centroid delta " + std::to_string(length(cg - cc)));
+    CHECK_MSG(cyskalyr::length(cg - cc) < 0.05f, "centroid delta " + std::to_string(cyskalyr::length(cg - cc)));
 }
 
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {

@@ -34,18 +34,9 @@ namespace {
 constexpr u32 kIndexBits = 20;
 constexpr u32 kIndexMask = (1u << kIndexBits) - 1u;
 
-f64 snap(f64 v, f64 step) noexcept { return step > 0.0 ? std::floor(v / step + 0.5) * step : v; }
-
+// The default frustum contains everything: culling is off until the caller sets planes.
 bool sphereOutside(const Frustum& f, const Vec3& c, f32 r) noexcept {
-    if (!f.enabled) {
-        return false;
-    }
-    for (const Plane& p : f.planes) {
-        if (dot(p.normal, c) + p.d < -r) {
-            return true;
-        }
-    }
-    return false;
+    return !cyskalyr::overlaps(f, cyskalyr::Sphere{c, r});
 }
 
 } // namespace
@@ -186,16 +177,16 @@ VfxSystem* VfxWorld::system(VfxInstanceHandle h) noexcept {
 
 void VfxWorld::setCamera(const VfxCamera& camera) {
     camera_ = camera;
-    if (distance(camera.position, origin_) > config_.rebaseDistance) {
+    if (cyskalyr::distance(camera.position, origin_) > config_.rebaseDistance) {
         rebaseOrigin(camera.position);
     }
 }
 
 void VfxWorld::rebaseOrigin(const WorldPos& newOriginRaw) {
-    const WorldPos newOrigin{snap(newOriginRaw.x, config_.rebaseSnap), snap(newOriginRaw.y, config_.rebaseSnap),
-                             snap(newOriginRaw.z, config_.rebaseSnap)};
+    const WorldPos newOrigin =
+        config_.rebaseSnap > 0.0 ? cyskalyr::snapOrigin(newOriginRaw, config_.rebaseSnap) : newOriginRaw;
     // Both origins are multiples of the snap step -> the float delta is exact.
-    const Vec3 delta = relativeTo(newOrigin, origin_);
+    const Vec3 delta = cyskalyr::toCameraRelative(newOrigin, origin_);
     origin_ = newOrigin;
     ++stats_.rebases;
     for (auto& inst : instances_) {
@@ -289,10 +280,10 @@ void VfxWorld::tick(f32 dt) {
         ++stats_.instances;
         // Fluids first (particles sample the updated velocity field). 3D grids pause beyond the
         // smallest disableFluid3DDistance of the emitters of the system.
-        const f64 d = distance(camera_.position, inst->position);
+        const f64 d = cyskalyr::distance(camera_.position, inst->position);
         f64 fluidLimit = 1e300;
         for (const VfxEmitter& e : inst->system.emitters()) {
-            fluidLimit = std::min(fluidLimit, static_cast<f64>(e.lod.disableFluid3DDistance));
+            fluidLimit = cyskalyr::min(fluidLimit, static_cast<f64>(e.lod.disableFluid3DDistance));
         }
         for (u32 f = 0; f < inst->fluids.size(); ++f) {
             const FluidGridDesc& fd = inst->system.fluids()[f];
@@ -306,7 +297,7 @@ void VfxWorld::tick(f32 dt) {
                 frame.instance = inst->handle;
                 frame.fluidIndex = f;
                 frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f]);
-                frame.gridOriginCamRel = relativeTo(inst->position, camera_.position) + fd.origin;
+                frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + fd.origin;
                 gpuFluidFrames_.push_back(frame);
             }
             inst->fluidTime[f] += dt;
@@ -323,13 +314,13 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     EmitterRuntimeInfo& info = rt.info;
 
     // ---- LOD / culling ----
-    const f64 d = distance(camera_.position, inst.position);
+    const f64 d = cyskalyr::distance(camera_.position, inst.position);
     u32 level = 0;
     for (const f32 threshold : e.lod.distances) {
         level += d > threshold ? 1u : 0u;
     }
     info.lodLevel = level;
-    const Vec3 camRel = relativeTo(inst.position, camera_.position);
+    const Vec3 camRel = cyskalyr::toCameraRelative(inst.position, camera_.position);
     const bool culled = e.lod.cullBehavior != CullBehavior::None &&
                         (d > e.lod.maxDistance ||
                          (e.lod.frustumCulling != 0 && sphereOutside(camera_.frustum, camRel, e.boundsRadius)));
@@ -369,7 +360,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     rt.spawn.nextParticleId += rt.eventReserve;
 
     const Vec3 spawnOrigin =
-        e.space == SimSpace::World ? relativeTo(inst.position, origin_) + e.localOffset : e.localOffset;
+        e.space == SimSpace::World ? cyskalyr::toCameraRelative(inst.position, origin_) + e.localOffset : e.localOffset;
     const Vec3 shift = rt.pendingShift;
     rt.pendingShift = {};
     const u32 tick = info.tick++;
@@ -406,7 +397,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
                     VfxEvent out = ev;
                     out.instance = inst.handle.value;
                     out.system = inst.system.id();
-                    out.worldPosition = info.simOrigin + toWorld(ev.position);
+                    out.worldPosition = cyskalyr::toWorld(ev.position, info.simOrigin);
                     eventStaging_.push_back(out);
                 }
                 config_.events->onVfxEvents(eventStaging_);
@@ -433,7 +424,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         c.emitter = {e.seed, index, flags, eventBufferCapacity(e)};
         c.originShift = {shift.x, shift.y, shift.z, 0.0f};
         c.emitterOrigin = {spawnOrigin.x, spawnOrigin.y, spawnOrigin.z, 0.0f};
-        const Vec3 simToCam = relativeTo(info.simOrigin, camera_.position);
+        const Vec3 simToCam = cyskalyr::toCameraRelative(info.simOrigin, camera_.position);
         c.simToCamera = {simToCam.x, simToCam.y, simToCam.z, 0.0f};
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
             c.eventSpawn = {sfe->countPerEvent, sfe->eventType, sfe->maxSpawnsPerFrame, eventBase};

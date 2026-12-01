@@ -25,7 +25,7 @@ namespace cynebyr {
 
 struct VfxCamera {
     WorldPos position{};
-    Frustum frustum{}; // camera-relative planes (inside = dot(n, p) + d >= 0)
+    Frustum frustum{}; // camera-relative inward planes (inside = dot(n, p) + d >= 0); default: no culling
 };
 
 struct VfxWorldConfig {

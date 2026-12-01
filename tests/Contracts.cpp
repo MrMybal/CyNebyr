@@ -5,6 +5,8 @@
 
 #include "cynebyr/CyNebyr.h"
 
+#include <cysokl/types/Random.h>
+
 #include <atomic>
 #include <cstring>
 #include <filesystem>
@@ -23,8 +25,8 @@ static_assert(sizeof(gpu::GpuFluidGridDesc) == 128);
 static_assert(sizeof(gpu::GpuFluidSource) == 64);
 static_assert(sizeof(gpu::GpuVolumeRenderDesc) == 160);
 static_assert(alignof(gpu::GpuFrameConstants) == 16);
-static_assert(pcgHash(0u) == 0x07bb2fe2u);
-static_assert(rngU32(42u, 7u, 3u, 2u) == 0x0d05afeeu);
+static_assert(cyskalyr::pcgHash(0u) == 0x07bb2fe2u);
+static_assert(cyskalyr::pcgHash(42u, 7u, 3u, 2u) == 0x0d05afeeu);
 static_assert(AttributeLayout().streamCount() == 9u);
 
 TEST_CASE("gpu shared structs are 16-byte multiples with stable offsets") {
@@ -40,39 +42,39 @@ TEST_CASE("gpu shared structs are 16-byte multiples with stable offsets") {
 }
 
 TEST_CASE("PCG32 stateless PRNG golden values (shared with Slang)") {
-    CHECK(pcgHash(0u) == 0x07bb2fe2u);
-    CHECK(pcgHash(1u) == 0xa8beea3cu);
-    CHECK(pcgHash(2u) == 0x7a7ecc88u);
-    CHECK(pcgHash(12345u) == 0xf45ead0eu);
-    CHECK(rngU32(1u, 0u, 0u, 0u) == 0x01443b47u);
-    CHECK(rngU32(42u, 7u, 3u, 2u) == 0x0d05afeeu);
-    CHECK(rngU32(0xDEADBEEFu, 1000u, 60u, 5u) == 0xfa5dc32fu);
+    CHECK(cyskalyr::pcgHash(0u) == 0x07bb2fe2u);
+    CHECK(cyskalyr::pcgHash(1u) == 0xa8beea3cu);
+    CHECK(cyskalyr::pcgHash(2u) == 0x7a7ecc88u);
+    CHECK(cyskalyr::pcgHash(12345u) == 0xf45ead0eu);
+    CHECK(cyskalyr::pcgHash(1u, 0u, 0u, 0u) == 0x01443b47u);
+    CHECK(cyskalyr::pcgHash(42u, 7u, 3u, 2u) == 0x0d05afeeu);
+    CHECK(cyskalyr::pcgHash(0xDEADBEEFu, 1000u, 60u, 5u) == 0xfa5dc32fu);
 
     double sum = 0.0;
     f32 lo = 1.0f;
     f32 hi = 0.0f;
     constexpr u32 kN = 200000;
     for (u32 i = 0; i < kN; ++i) {
-        const f32 v = rngFloat01(7u, i, 0u, 3u);
+        const f32 v = cyskalyr::unitFloat(cyskalyr::pcgHash(7u, i, 0u, 3u));
         sum += v;
-        lo = minf(lo, v);
-        hi = maxf(hi, v);
+        lo = cyskalyr::min(lo, v);
+        hi = cyskalyr::max(hi, v);
     }
     CHECK(lo >= 0.0f && hi < 1.0f);
     CHECK_NEAR(sum / kN, 0.5, 0.005);
     // Streams are decorrelated: same particle, different stream -> different value.
-    CHECK(rngU32(7u, 11u, 0u, 0u) != rngU32(7u, 11u, 0u, 1u));
+    CHECK(cyskalyr::pcgHash(7u, 11u, 0u, 0u) != cyskalyr::pcgHash(7u, 11u, 0u, 1u));
     // Stateful PCG32 reference is deterministic as well.
-    Pcg32 a(1234u);
-    Pcg32 b(1234u);
+    cysokl::Pcg32 a(1234u);
+    cysokl::Pcg32 b(1234u);
     for (int i = 0; i < 100; ++i) {
-        CHECK(a.next() == b.next());
+        CHECK(a.nextU32() == b.nextU32());
     }
 }
 
 TEST_CASE("64-bit ids are stable FNV-1a hashes") {
-    CHECK(fnv1a64("") == 0xcbf29ce484222325ull);
-    CHECK(fnv1a64("a") == 0xaf63dc4c8601ec8cull);
+    CHECK(cysokl::fnv1a64("") == 0xcbf29ce484222325ull);
+    CHECK(cysokl::fnv1a64("a") == 0xaf63dc4c8601ec8cull);
     CHECK(makeEmitterId("Sparks") == makeEmitterId("Sparks"));
     CHECK(!(makeEmitterId("Sparks") == makeEmitterId("Smoke")));
 }
