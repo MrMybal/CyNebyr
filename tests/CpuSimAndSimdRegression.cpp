@@ -294,7 +294,7 @@ TEST_CASE("zero heap allocation inside VfxWorld::tick() with CPU + GPU emitters"
     const VfxInstanceHandle a = world.spawn(sys, {10.0, 0.0, 0.0});
     const VfxInstanceHandle b = world.spawn(sys, {-10.0, 0.0, 5.0});
     CHECK(a.valid() && b.valid() && !(a == b));
-    world.setCamera({{0.0, 2.0, -20.0}, {}});
+    world.setCamera(VfxCamera{.position = {0.0, 2.0, -20.0}});
     for (int i = 0; i < 10; ++i) {
         world.tick(1.0f / 60.0f);
     }
@@ -401,7 +401,7 @@ TEST_CASE("SpawnFromEvents: child emitter spawns from parent death events (CPU p
     VfxWorld world;
     const VfxSystem sys = cyntest::makeFireworkSystem();
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera({{0.0, 0.0, -10.0}, {}});
+    world.setCamera(VfxCamera{.position = {0.0, 0.0, -10.0}});
     u64 childSpawned = 0;
     u64 parentKilled = 0;
     for (int i = 0; i < 90; ++i) {
@@ -428,7 +428,7 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
     VfxWorld world;
     const VfxInstanceHandle hl = world.spawn(localSys, far);
     const VfxInstanceHandle hw = world.spawn(worldSys, far);
-    world.setCamera({far + WorldPos{300.0, 10.0, -40.0}, {}});
+    world.setCamera(VfxCamera{.position = far + WorldPos{300.0, 10.0, -40.0}});
     CHECK(world.stats().rebases == 1u);
     CHECK(distance(world.floatingOrigin(), far) < 400.0);
 
@@ -462,14 +462,14 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
 
     // Camera flies 3 km away: several rebases, particles shifted in float with exact deltas.
     for (int i = 0; i < 60; ++i) {
-        world.setCamera({far + WorldPos{300.0 + 50.0 * i, 10.0, -40.0}, {}});
+        world.setCamera(VfxCamera{.position = far + WorldPos{300.0 + 50.0 * i, 10.0, -40.0}});
         world.tick(1.0f / 60.0f);
     }
     CHECK(world.stats().rebases >= 2u);
     const f64 errFar = maxError();
     CHECK_MSG(errFar < 1e-2, "far LWC error " + std::to_string(errFar) + " m");
     // Coming back near the effect restores millimetre precision for new state.
-    world.setCamera({far + WorldPos{5.0, 0.0, 0.0}, {}});
+    world.setCamera(VfxCamera{.position = far + WorldPos{5.0, 0.0, 0.0}});
     world.tick(1.0f / 60.0f);
     std::printf("    LWC error near = %.3g m, after 3 km flight = %.3g m, rebases = %u\n", errNear, errFar,
                 world.stats().rebases);
@@ -490,7 +490,7 @@ TEST_CASE("LOD distances scale spawn rates; culling Pause / Kill / TickLowRate; 
 
     VfxWorld world;
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera({{200.0, 0.0, 0.0}, {}}); // LOD 2
+    world.setCamera(VfxCamera{.position = {200.0, 0.0, 0.0}}); // LOD 2
     for (int i = 0; i < 60; ++i) {
         world.tick(1.0f / 60.0f);
     }
@@ -499,7 +499,7 @@ TEST_CASE("LOD distances scale spawn rates; culling Pause / Kill / TickLowRate; 
     CHECK(alive >= 245u && alive <= 255u);
     CHECK(!world.emitterInfo(h, 0).collisions); // beyond disableCollisionDistance (150 m)
 
-    world.setCamera({{5000.0, 0.0, 0.0}, {}}); // culled -> Pause
+    world.setCamera(VfxCamera{.position = {5000.0, 0.0, 0.0}}); // culled -> Pause
     for (int i = 0; i < 60; ++i) {
         world.tick(1.0f / 60.0f);
     }

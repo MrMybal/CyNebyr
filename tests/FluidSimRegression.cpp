@@ -236,7 +236,7 @@ TEST_CASE("fluid -> particle coupling: embers are carried up by the plume (VfxWo
         sys.findEmitter("Embers")->graph.find<SampleFluidVelocity>()->strength = couplingStrength;
         VfxWorld world;
         const VfxInstanceHandle h = world.spawn(sys, {500.0, 0.0, 0.0});
-        world.setCamera({{500.0, 1.0, -6.0}, {}});
+        world.setCamera(VfxCamera{.position = {500.0, 1.0, -6.0}});
         for (int f = 0; f < 150; ++f) {
             world.tick(1.0f / 60.0f);
         }

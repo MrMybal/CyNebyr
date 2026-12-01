@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
 
     VfxWorld world;
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera({{0.0, 1.5, -5.0}, {}});
+    world.setCamera(VfxCamera{.position = {0.0, 1.5, -5.0}});
     for (int i = 0; i < 360; ++i) {
         world.tick(1.0f / 60.0f);
     }

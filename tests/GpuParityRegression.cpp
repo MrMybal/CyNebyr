@@ -279,8 +279,8 @@ TEST_CASE("GPU->GPU events (SpawnFromEvents), GPU->CPU bounded readback ring, li
     VfxWorld cpuWorld;
     const VfxInstanceHandle hg = gpuWorld.spawn(gpuSys, {0.0, 0.0, 0.0});
     const VfxInstanceHandle hc = cpuWorld.spawn(cpuSys, {0.0, 0.0, 0.0});
-    gpuWorld.setCamera({{0.0, 5.0, -20.0}, {}});
-    cpuWorld.setCamera({{0.0, 5.0, -20.0}, {}});
+    gpuWorld.setCamera(VfxCamera{.position = {0.0, 5.0, -20.0}});
+    cpuWorld.setCamera(VfxCamera{.position = {0.0, 5.0, -20.0}});
     GpuEmitterSimulation shell;
     GpuEmitterSimulation embers;
     const SlangToolchain tc = toolchain();

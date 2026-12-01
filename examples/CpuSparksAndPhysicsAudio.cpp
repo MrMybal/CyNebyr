@@ -72,7 +72,7 @@ int main() {
     cfg.events = &audio;
     VfxWorld world(cfg);
     const VfxInstanceHandle h = world.spawn(sys, workshop);
-    world.setCamera({workshop + WorldPos{0.0, 1.7, -6.0}, {}});
+    world.setCamera(VfxCamera{.position = workshop + WorldPos{0.0, 1.7, -6.0}});
 
     for (int frame = 0; frame < 240; ++frame) {
         if (frame == 120) {

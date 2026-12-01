@@ -134,7 +134,7 @@ void gpuMeasurements() {
     sys.addEmitter(steadyEmitter(1u << 20, 500000.0f, SimTarget::Gpu));
     VfxWorld world;
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera({{0.0, 2.0, -10.0}, {}});
+    world.setCamera(VfxCamera{.position = {0.0, 2.0, -10.0}});
     vkr::GpuEmitterSimulation sim;
     const Status s = sim.initialize(runner, world.system(h)->emitters()[0], world.system(h), 0, tc);
     if (!s) {
