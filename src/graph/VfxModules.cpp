@@ -1,4 +1,5 @@
 #include "cynebyr/graph/VfxModules.h"
+#include "../core/Prelude.h"
 
 #include <algorithm>
 #include <array>

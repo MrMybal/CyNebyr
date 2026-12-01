@@ -2,6 +2,7 @@
 // job of the host renderer (Cyveyl ShaderSystem); Core only shells out to an existing slangc.
 
 #include "cynebyr/compiler/SlangCodegen.h"
+#include "../core/Prelude.h"
 
 #include <cstdio>
 #include <cstdlib>

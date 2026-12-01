@@ -1,4 +1,5 @@
 #include "cynebyr/cpu/CpuParticleSim.h"
+#include "../core/Prelude.h"
 
 #include "simd/SimdKernels.h"
 
@@ -249,7 +250,7 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
         case ModuleType::InitCone: {
             const auto& im = std::get<InitCone>(m);
             const Vec3 axis = cyskalyr::normalizeOr(im.axis, Vec3{});
-            const f32 cosMax = cyskalyr::cos(im.angleDegrees * cyskalyr::kDegToRad);
+            const f32 cosMax = cyskalyr::cos(im.halfAngle);
             const f32 ct = cyskalyr::lerp(1.0f, cosMax, rnd(seed, id, mi, 0));
             const f32 st = cyskalyr::sqrt(cyskalyr::max(0.0f, 1.0f - ct * ct));
             const cyskalyr::SinCos<f32> sc = cyskalyr::sinCos(rnd(seed, id, mi, 1) * cyskalyr::kTwoPi);

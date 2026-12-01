@@ -2,6 +2,7 @@
 // -mavx512f/-mavx512dq/-mavx512bw/-mavx512vl for this translation unit only.
 
 #include "SimdGeneric.h"
+#include "../core/Prelude.h"
 
 #include <immintrin.h>
 

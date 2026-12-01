@@ -1,4 +1,5 @@
 #include "cynebyr/cpu/PhysicsCollisionHook.h"
+#include "../core/Prelude.h"
 
 #include <cmath>
 

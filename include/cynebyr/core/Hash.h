@@ -14,15 +14,15 @@
 namespace cynebyr {
 
 struct SystemId {
-    u64 value = 0;
+    cysokl::u64 value = 0;
     constexpr bool operator==(const SystemId&) const noexcept = default;
 };
 struct EmitterId {
-    u64 value = 0;
+    cysokl::u64 value = 0;
     constexpr bool operator==(const EmitterId&) const noexcept = default;
 };
 struct AttrId {
-    u64 value = 0;
+    cysokl::u64 value = 0;
     constexpr bool operator==(const AttrId&) const noexcept = default;
 };
 
@@ -33,7 +33,7 @@ struct AttrId {
 // Random streams: each module owns kRngStreamsPerModule consecutive stream ids. A module draws
 // cyskalyr::pcgHash(emitterSeed, particleId, tick, rngStream(moduleIndex, k)): independent of slots,
 // thread count, SIMD level and CPU / GPU.
-inline constexpr u32 kRngStreamsPerModule = 8u;
-[[nodiscard]] constexpr u32 rngStream(u32 moduleIndex, u32 k) noexcept { return moduleIndex * kRngStreamsPerModule + k; }
+inline constexpr cysokl::u32 kRngStreamsPerModule = 8u;
+[[nodiscard]] constexpr cysokl::u32 rngStream(cysokl::u32 moduleIndex, cysokl::u32 k) noexcept { return moduleIndex * kRngStreamsPerModule + k; }
 
 } // namespace cynebyr

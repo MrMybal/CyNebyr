@@ -1,6 +1,7 @@
 // Scalar reference kernels (lanes = 1). Compiled without any ISA flag.
 
 #include "SimdGeneric.h"
+#include "../core/Prelude.h"
 
 namespace cynebyr::simd {
 

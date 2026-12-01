@@ -21,15 +21,15 @@ class IVfxAssetCodec {
 public:
     virtual ~IVfxAssetCodec() = default;
     [[nodiscard]] virtual std::string_view formatName() const noexcept = 0;
-    [[nodiscard]] virtual Status encode(const VfxSystem& system, std::vector<u8>& out) const = 0;
-    [[nodiscard]] virtual Status decode(std::span<const u8> bytes, VfxSystem& out) const = 0;
+    [[nodiscard]] virtual Status encode(const VfxSystem& system, std::vector<cysokl::u8>& out) const = 0;
+    [[nodiscard]] virtual Status decode(std::span<const cysokl::u8> bytes, VfxSystem& out) const = 0;
 };
 
 class CyNebyrBinaryCodec final : public IVfxAssetCodec {
 public:
     [[nodiscard]] std::string_view formatName() const noexcept override { return "cynebyr-binary-v1"; }
-    [[nodiscard]] Status encode(const VfxSystem& system, std::vector<u8>& out) const override;
-    [[nodiscard]] Status decode(std::span<const u8> bytes, VfxSystem& out) const override;
+    [[nodiscard]] Status encode(const VfxSystem& system, std::vector<cysokl::u8>& out) const override;
+    [[nodiscard]] Status decode(std::span<const cysokl::u8> bytes, VfxSystem& out) const override;
 };
 
 [[nodiscard]] Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path,

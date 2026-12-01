@@ -6,6 +6,7 @@
 // Prints a Markdown table (copied into docs/Validation.md). Always exits 0 unless a run fails.
 
 #include "TestScenes.h"
+#include "../src/core/Prelude.h"
 
 #if defined(CYNEBYR_HAS_VULKAN_RUNNER)
 #include "cynebyr/vulkan/GpuSimulation.h"

@@ -9,6 +9,7 @@
 // orFlags(u32*, M, bit).
 
 #include "SimdKernels.h"
+#include "../core/Prelude.h"
 
 #include <cmath>
 

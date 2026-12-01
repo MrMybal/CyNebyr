@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyNebyr VERSION 1.0.0 LANGUAGES CXX)
+project(CyNebyr VERSION 2.0.0 LANGUAGES CXX)
 
 # CyNebyr — GPU Slang + CPU SIMD VFX engine of Cyngine (MIT, (c) 2026 MrMybal CyberAlien).
 # CyNebyr::Core is pure C++20: no Vulkan, no Cyveyl/Cyphys/Cyprisme/CyKive, no network access at
@@ -47,7 +47,7 @@ endif()
 get_filename_component(_cyn_cysokl_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySokl/build/${_cyn_dep_prefix_name}" ABSOLUTE)
 get_filename_component(_cyn_cyskalyr_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySkalyr/build/${_cyn_dep_prefix_name}" ABSOLUTE)
 find_package(CySokl 0.2 CONFIG REQUIRED PATHS "${_cyn_cysokl_hint}")
-find_package(CySkalyr 0.8 CONFIG REQUIRED PATHS "${_cyn_cyskalyr_hint}")
+find_package(CySkalyr 0.10 CONFIG REQUIRED PATHS "${_cyn_cyskalyr_hint}")
 get_target_property(_cyn_cysokl_type CySokl::CySokl TYPE)
 get_target_property(_cyn_cyskalyr_type CySkalyr::CySkalyr TYPE)
 if(NOT _cyn_cysokl_type STREQUAL _cyn_cyskalyr_type)

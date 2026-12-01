@@ -1,4 +1,5 @@
 #include "cynebyr/graph/VfxEmitter.h"
+#include "../core/Prelude.h"
 
 #include <cmath>
 

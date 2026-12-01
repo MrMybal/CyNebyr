@@ -3,6 +3,7 @@
 // of the link, and the shared hashes / generators give the same values as CyNebyr's own copies.
 
 #include "TestHarness.h"
+#include "../src/core/Prelude.h"
 
 #include "cynebyr/CyNebyr.h"
 

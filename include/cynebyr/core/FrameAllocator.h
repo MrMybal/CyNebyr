@@ -134,14 +134,14 @@ public:
     [[nodiscard]] std::size_t used() const noexcept { return used_; }
     [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
     [[nodiscard]] std::size_t highWater() const noexcept { return highWater_; }
-    [[nodiscard]] u64 failedAllocations() const noexcept { return failedAllocations_; }
+    [[nodiscard]] cysokl::u64 failedAllocations() const noexcept { return failedAllocations_; }
 
 private:
     std::byte* base_ = nullptr;
     std::size_t capacity_ = 0;
     std::size_t used_ = 0;
     std::size_t highWater_ = 0;
-    u64 failedAllocations_ = 0;
+    cysokl::u64 failedAllocations_ = 0;
 };
 
 } // namespace cynebyr

@@ -2,6 +2,7 @@
 // module reflection, spawn timeline, gameplay parameters and .cynebyr round-trip.
 
 #include "TestHarness.h"
+#include "../src/core/Prelude.h"
 
 #include "cynebyr/CyNebyr.h"
 
@@ -323,6 +324,12 @@ TEST_CASE(".cynebyr binary round-trip is lossless and byte-stable") {
     std::vector<u8> future = bytes;
     future[4] = 0xFF;
     CHECK(codec.decode(future, tmp).code() == StatusCode::VersionMismatch);
+    CHECK(bytes[4] == 2u); // format version 2: Cyngine's frame and unit
+    std::vector<u8> former = bytes;
+    former[4] = 1u; // a CyNebyr 1.x asset (+Y up, metres): refused with a message, never reinterpreted
+    const Status formerStatus = codec.decode(former, tmp);
+    CHECK(formerStatus.code() == StatusCode::VersionMismatch);
+    CHECK(std::string(formerStatus.message()).find("version 1") != std::string::npos);
     CHECK(!codec.decode(std::span<const u8>(bytes.data(), 10), tmp).isOk());
 
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "cynebyr_contracts_roundtrip.cynebyr";

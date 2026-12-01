@@ -1,5 +1,27 @@
 # CyNebyr Version History
 
+## 2.0.0 — CyNebyr on CySokl / CySkalyr, in Cyngine's frame and unit
+
+- **Dependencies**: CySokl 0.2 and CySkalyr 0.10 (installed packages, static or shared, the same
+  flavour); the Cyveyl extension needs Cyveyl 2.0 (Cyprisme 0.5).
+- **Types**: the public API takes CySokl's and CySkalyr's types, written out (`cysokl::u32`,
+  `cyskalyr::Vec3`, `cyskalyr::Vec4`, `cyskalyr::DVec3` for large-world positions, `cyskalyr::Aabb`,
+  `cyskalyr::Plane`, `cyskalyr::Frustum`). CyNebyr's own `Vec2/3/4`, `WorldPos`, `Aabb`, `Plane`,
+  `Frustum`, scalar helpers and its C++ copy of PCG32 / FNV-1a are gone (`cyskalyr::pcgHash`,
+  `cyskalyr::unitFloat`, `cysokl::fnv1a64`, `cysokl::Pcg32` give the same bits).
+- **Frame and unit**: +X forward, +Y right, +Z up, left-handed, 1 unit = 1 cm, radians
+  ([docs/FrameAndUnits.md](docs/FrameAndUnits.md)): every default, shader constant and test.
+  `InitCone::angleDegrees` becomes `InitCone::halfAngle` (radians). A 2D fluid grid is `dimX == 1`
+  (Y-Z plane). Vortex follows Cyngine's rotation sense. `VfxCamera::frustum` has no `enabled` flag:
+  the default frustum contains everything.
+- **Determinism**: elementary functions are CySkalyr's, so MSVC, GCC, Clang and Android ARM64 give the
+  same bits on every observable (`cynebyr_fingerprints`, `tests/data/fingerprints.txt`).
+- **Formats**: `.cynebyr` format version 2; version 1 files are refused with a message. GPU matrices
+  in the shared structures are stored by columns.
+- **Tests**: `cynebyr_dependency_link`, `cynebyr_frame_unit_invariance` (same trajectories as 1.x,
+  converted), `cynebyr_fingerprints`; `scripts/build_android.py --shared --run-tests`.
+- **Fixes**: GCC compiles the tests; the GPU tests' SPIR-V cache follows the shader library.
+
 ## 1.0.0 — First complete release (Jalons 0 → 5)
 
 - **Jalon 0** — project foundation: CMake package (`find_package(CyNebyr CONFIG)`), C++20 core types,

@@ -12,33 +12,33 @@
 namespace cynebyr {
 
 struct RibbonVertex {
-    Vec3 position{}; // simulation space
-    f32 u = 0.0f;    // along the ribbon (segment index * uvTiling)
-    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
-    f32 v = 0.0f;    // 0 / 1 across the ribbon
-    f32 ribbonId = 0.0f;
-    f32 pad0 = 0.0f;
-    f32 pad1 = 0.0f;
+    cyskalyr::Vec3 position{}; // simulation space
+    cysokl::f32 u = 0.0f;    // along the ribbon (segment index * uvTiling)
+    cyskalyr::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    cysokl::f32 v = 0.0f;    // 0 / 1 across the ribbon
+    cysokl::f32 ribbonId = 0.0f;
+    cysokl::f32 pad0 = 0.0f;
+    cysokl::f32 pad1 = 0.0f;
 };
 static_assert(sizeof(RibbonVertex) == 48);
 
 struct RibbonRange {
-    u32 ribbonId = 0;
-    u32 firstVertex = 0;
-    u32 vertexCount = 0; // triangle strip
+    cysokl::u32 ribbonId = 0;
+    cysokl::u32 firstVertex = 0;
+    cysokl::u32 vertexCount = 0; // triangle strip
 };
 
 class CpuRibbonBuilder {
 public:
-    void reserve(u32 maxParticles);
+    void reserve(cysokl::u32 maxParticles);
     // Returns the number of vertices written (2 per ribbon point). `ranges` receives one strip per
     // ribbon (at most ranges.size()). `cameraPos` in simulation space.
-    u32 build(const CpuParticleSim& sim, const BindRibbon& params, const Vec3& cameraPos, std::span<RibbonVertex> out,
-              std::span<RibbonRange> ranges, u32* rangeCount);
+    cysokl::u32 build(const CpuParticleSim& sim, const BindRibbon& params, const cyskalyr::Vec3& cameraPos, std::span<RibbonVertex> out,
+              std::span<RibbonRange> ranges, cysokl::u32* rangeCount);
 
 private:
-    AlignedArray<u32> order_;
-    AlignedArray<u64> keys_;
+    AlignedArray<cysokl::u32> order_;
+    AlignedArray<cysokl::u64> keys_;
 };
 
 } // namespace cynebyr

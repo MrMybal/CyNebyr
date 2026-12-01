@@ -58,28 +58,28 @@ int main(int argc, char** argv) {
 
     // Image of the Y-Z plane (Y to the right, Z up): smoke grey * density, fire = blackbody(temperature),
     // embers as bright dots. Cell (0, y, z) of the 2D grid is at y + z * dimY.
-    const u32 w = fire.dimY;
-    const u32 hgt = fire.dimZ;
-    std::vector<Vec3> img(static_cast<std::size_t>(w) * hgt);
-    for (u32 z = 0; z < hgt; ++z) {
-        for (u32 y = 0; y < w; ++y) {
-            const Vec4 s = sim->scalars()[y + z * w];
-            const f32 smoke = std::min(1.0f, s.x * 0.15f);
-            const Vec3 emission = fireEmission(s.y, 0.4f);
-            img[y + (hgt - 1 - z) * w] = Vec3{0.08f, 0.08f, 0.1f} * (1.0f - smoke) + Vec3{0.45f, 0.45f, 0.45f} * smoke + emission;
+    const cysokl::u32 w = fire.dimY;
+    const cysokl::u32 hgt = fire.dimZ;
+    std::vector<cyskalyr::Vec3> img(static_cast<std::size_t>(w) * hgt);
+    for (cysokl::u32 z = 0; z < hgt; ++z) {
+        for (cysokl::u32 y = 0; y < w; ++y) {
+            const cyskalyr::Vec4 s = sim->scalars()[y + z * w];
+            const cysokl::f32 smoke = std::min(1.0f, s.x * 0.15f);
+            const cyskalyr::Vec3 emission = fireEmission(s.y, 0.4f);
+            img[y + (hgt - 1 - z) * w] = cyskalyr::Vec3{0.08f, 0.08f, 0.1f} * (1.0f - smoke) + cyskalyr::Vec3{0.45f, 0.45f, 0.45f} * smoke + emission;
         }
     }
-    for (u32 i = 0; i < particles->aliveCount(); ++i) {
-        const Vec3 p = particles->position(i) - fire.origin;
-        const i32 py = static_cast<i32>(p.y / fire.cellSize);
-        const i32 pz = static_cast<i32>(p.z / fire.cellSize);
-        if (py >= 0 && pz >= 0 && py < static_cast<i32>(w) && pz < static_cast<i32>(hgt)) {
-            img[static_cast<u32>(py) + (hgt - 1 - static_cast<u32>(pz)) * w] = {1.0f, 0.8f, 0.3f};
+    for (cysokl::u32 i = 0; i < particles->aliveCount(); ++i) {
+        const cyskalyr::Vec3 p = particles->position(i) - fire.origin;
+        const cysokl::i32 py = static_cast<cysokl::i32>(p.y / fire.cellSize);
+        const cysokl::i32 pz = static_cast<cysokl::i32>(p.z / fire.cellSize);
+        if (py >= 0 && pz >= 0 && py < static_cast<cysokl::i32>(w) && pz < static_cast<cysokl::i32>(hgt)) {
+            img[static_cast<cysokl::u32>(py) + (hgt - 1 - static_cast<cysokl::u32>(pz)) * w] = {1.0f, 0.8f, 0.3f};
         }
     }
     std::ofstream f(out, std::ios::binary);
     f << "P6\n" << w << " " << hgt << "\n255\n";
-    for (const Vec3& c : img) {
+    for (const cyskalyr::Vec3& c : img) {
         const unsigned char rgb[3] = {static_cast<unsigned char>(std::min(1.0f, c.x) * 255.0f),
                                       static_cast<unsigned char>(std::min(1.0f, c.y) * 255.0f),
                                       static_cast<unsigned char>(std::min(1.0f, c.z) * 255.0f)};

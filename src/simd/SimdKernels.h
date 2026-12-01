@@ -9,6 +9,7 @@
 
 #include "cynebyr/core/Cpu.h"
 #include "cynebyr/core/Types.h"
+#include "../core/Prelude.h"
 
 
 namespace cynebyr::simd {

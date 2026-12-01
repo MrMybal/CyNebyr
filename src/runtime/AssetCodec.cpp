@@ -1,4 +1,5 @@
 #include "cynebyr/runtime/AssetCodec.h"
+#include "../core/Prelude.h"
 
 #include "cynebyr/core/Hash.h"
 #include "cynebyr/core/Version.h"
@@ -472,6 +473,11 @@ Status CyNebyrBinaryCodec::decode(std::span<const u8> bytes, VfxSystem& out) con
     }
     u32 version = 0;
     std::memcpy(&version, bytes.data() + 4, 4);
+    if (version == 1) {
+        return Status::error(StatusCode::VersionMismatch,
+                             ".cynebyr format version 1 (CyNebyr 1.x: +Y up, metres) is no longer read; CyNebyr 2.0 "
+                             "reads version 2 (Cyngine's frame and unit: +X forward, +Z up, cm): export the asset again");
+    }
     if (version == 0 || version > kAssetFormatVersion) {
         return Status::error(StatusCode::VersionMismatch, "unsupported .cynebyr format version");
     }

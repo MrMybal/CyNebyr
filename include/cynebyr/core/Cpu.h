@@ -9,7 +9,7 @@
 
 namespace cynebyr {
 
-enum class SimdLevel : u8 {
+enum class SimdLevel : cysokl::u8 {
     Automatic = 0,
     Scalar = 1,
     Sse2 = 2,
@@ -29,7 +29,7 @@ struct CpuFeatures {
     bool avx512vl = false;
     bool neon = false;
     bool sve = false;
-    u32 logicalCores = 1;
+    cysokl::u32 logicalCores = 1;
 };
 
 [[nodiscard]] const CpuFeatures& cpuFeatures() noexcept;
@@ -45,6 +45,6 @@ struct CpuFeatures {
 [[nodiscard]] bool parseSimdLevel(std::string_view text, SimdLevel& out) noexcept;
 
 // Lanes processed per iteration by the kernel of a level (1 for scalar).
-[[nodiscard]] u32 simdLaneCount(SimdLevel level) noexcept;
+[[nodiscard]] cysokl::u32 simdLaneCount(SimdLevel level) noexcept;
 
 } // namespace cynebyr

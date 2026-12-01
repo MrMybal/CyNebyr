@@ -8,7 +8,7 @@
 
 namespace cynebyr {
 
-enum class CullBehavior : u8 {
+enum class CullBehavior : cysokl::u8 {
     None = 0,        // never culled
     Pause = 1,       // simulation frozen while culled
     TickLowRate = 2, // simulated every `lowRateInterval` seconds with accumulated dt
@@ -16,17 +16,17 @@ enum class CullBehavior : u8 {
 };
 
 struct EmitterLodSettings {
-    static constexpr u32 kLevels = 4;
+    static constexpr cysokl::u32 kLevels = 4;
     // Distance thresholds between LOD 0|1, 1|2, 2|3 (cm from the camera).
-    std::array<f32, kLevels - 1> distances{4000.0f, 12000.0f, 40000.0f}; // cm
+    std::array<cysokl::f32, kLevels - 1> distances{4000.0f, 12000.0f, 40000.0f}; // cm
     // Spawn-rate multiplier per LOD level.
-    std::array<f32, kLevels> spawnRateScale{1.0f, 0.5f, 0.25f, 0.0f};
-    f32 maxDistance = 100000.0f;            // beyond: culled (see cullBehavior)
-    f32 disableCollisionDistance = 15000.0f; // collisions (RT / depth / physics) disabled beyond
-    f32 disableFluid3DDistance = 25000.0f;  // 3D fluid coupling / simulation disabled beyond
+    std::array<cysokl::f32, kLevels> spawnRateScale{1.0f, 0.5f, 0.25f, 0.0f};
+    cysokl::f32 maxDistance = 100000.0f;            // beyond: culled (see cullBehavior)
+    cysokl::f32 disableCollisionDistance = 15000.0f; // collisions (RT / depth / physics) disabled beyond
+    cysokl::f32 disableFluid3DDistance = 25000.0f;  // 3D fluid coupling / simulation disabled beyond
     CullBehavior cullBehavior = CullBehavior::Pause;
-    f32 lowRateInterval = 0.25f;
-    u32 frustumCulling = 1;
+    cysokl::f32 lowRateInterval = 0.25f;
+    cysokl::u32 frustumCulling = 1;
     bool operator==(const EmitterLodSettings&) const = default;
 };
 
@@ -36,14 +36,14 @@ struct VfxEmitter {
     std::string name = "Emitter";
     SimTarget target = SimTarget::Cpu;
     SimSpace space = SimSpace::Local;
-    u32 capacity = 1024;
-    u32 seed = 1;
-    f32 duration = 0.0f;   // > 0: emitter stops spawning after `duration` seconds (unless looping)
-    u32 looping = 1;
-    f32 startDelay = 0.0f;
-    Vec3 localOffset{0.0f, 0.0f, 0.0f}; // spawn origin relative to the system instance
-    f32 boundsRadius = 1000.0f;         // conservative culling sphere around the instance (cm)
-    u32 maxEventsPerFrame = 32;          // Hybrid: bounded GPU->CPU readback per frame
+    cysokl::u32 capacity = 1024;
+    cysokl::u32 seed = 1;
+    cysokl::f32 duration = 0.0f;   // > 0: emitter stops spawning after `duration` seconds (unless looping)
+    cysokl::u32 looping = 1;
+    cysokl::f32 startDelay = 0.0f;
+    cyskalyr::Vec3 localOffset{0.0f, 0.0f, 0.0f}; // spawn origin relative to the system instance
+    cysokl::f32 boundsRadius = 1000.0f;         // conservative culling sphere around the instance (cm)
+    cysokl::u32 maxEventsPerFrame = 32;          // Hybrid: bounded GPU->CPU readback per frame
     EmitterLodSettings lod{};
     VfxModuleGraph graph{};
 
@@ -57,11 +57,11 @@ struct VfxEmitter {
 // Deterministic CPU spawn timeline (rate accumulator + bursts). Used for every SimTarget:
 // GPU kernels receive the resulting count + base particle id in GpuFrameConstants.
 struct EmitterSpawnState {
-    static constexpr u32 kMaxBurstModules = 16;
-    f32 time = 0.0f;
-    f32 rateAccumulator = 0.0f;
-    u32 nextParticleId = 0;
-    std::array<u32, kMaxBurstModules> burstsFired{};
+    static constexpr cysokl::u32 kMaxBurstModules = 16;
+    cysokl::f32 time = 0.0f;
+    cysokl::f32 rateAccumulator = 0.0f;
+    cysokl::u32 nextParticleId = 0;
+    std::array<cysokl::u32, kMaxBurstModules> burstsFired{};
     bool finished = false;
 
     void reset() noexcept { *this = EmitterSpawnState{}; }
@@ -69,7 +69,7 @@ struct EmitterSpawnState {
 
 // Advances `state` by dt and returns the number of particles to spawn this frame.
 // `rateScale` = LOD x budget multiplier applied to continuous rates (bursts are scaled too).
-[[nodiscard]] u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, f32 dt,
-                                       f32 rateScale) noexcept;
+[[nodiscard]] cysokl::u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, cysokl::f32 dt,
+                                       cysokl::f32 rateScale) noexcept;
 
 } // namespace cynebyr

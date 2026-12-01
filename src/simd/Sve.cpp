@@ -2,6 +2,7 @@
 // this translation unit only; selected at runtime when HWCAP_SVE is reported by the kernel.
 
 #include "SimdGeneric.h"
+#include "../core/Prelude.h"
 
 #include <arm_sve.h>
 

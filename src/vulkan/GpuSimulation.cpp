@@ -1,4 +1,5 @@
 #include "cynebyr/vulkan/GpuSimulation.h"
+#include "../core/Prelude.h"
 
 #include <cysokl/hash/Hash.h>
 

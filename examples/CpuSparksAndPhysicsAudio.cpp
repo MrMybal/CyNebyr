@@ -28,8 +28,8 @@ public:
             }
         }
     }
-    u64 loudImpacts = 0;
-    u64 deaths = 0;
+    cysokl::u64 loudImpacts = 0;
+    cysokl::u64 deaths = 0;
     int printed = 0;
 };
 
@@ -41,7 +41,7 @@ int main() {
     e.name = "Sparks";
     e.capacity = 50000;
     e.add(SpawnRate{4000.0f});
-    e.add(InitCone{{0.0f, 0.0f, 100.0f}, {0.0f, 0.3f, 1.0f}, 30.0f, 600.0f, 1200.0f});
+    e.add(InitCone{{0.0f, 0.0f, 100.0f}, {0.0f, 0.3f, 1.0f}, 0.52359879f /* 30 deg */, 600.0f, 1200.0f});
     e.add(InitLifetime{1.0f, 2.0f});
     e.add(InitColor{{1.0f, 0.7f, 0.2f, 1.0f}, {1.0f, 0.9f, 0.6f, 1.0f}});
     e.add(Gravity{});
@@ -51,7 +51,7 @@ int main() {
     e.add(EmitEventOnDeath{1024u});
     e.add(BindSprite{});
     sys.addEmitter(e);
-    sys.exposeParam("Intensity", Vec4{4000.0f, 0, 0, 0});
+    sys.exposeParam("Intensity", cyskalyr::Vec4{4000.0f, 0, 0, 0});
     sys.bindParam("Intensity", "Sparks", 0, "rate");
 
     const GraphValidationResult v = validateSystem(sys);
@@ -59,10 +59,10 @@ int main() {
                 v.count(DiagnosticSeverity::Warning), v.format().c_str());
 
     // Physics world in absolute (LWC) coordinates: a workshop 10 000 km away from the origin.
-    const WorldPos workshop{0.0, 1.0e9, 0.0};
+    const cyskalyr::DVec3 workshop{0.0, 1.0e9, 0.0};
     SimpleShapeCollision physics;
     physics.addHalfSpace({0.0f, 0.0f, 1.0f}, 0.0);
-    physics.addSphere(workshop + WorldPos{0.0, 150.0, 150.0}, 80.0f);
+    physics.addSphere(workshop + cyskalyr::DVec3{0.0, 150.0, 150.0}, 80.0f);
 
     AudioCueSink audio;
     ThreadPoolJobSystem jobs;
@@ -72,11 +72,11 @@ int main() {
     cfg.events = &audio;
     VfxWorld world(cfg);
     const VfxInstanceHandle h = world.spawn(sys, workshop);
-    world.setCamera(VfxCamera{.position = workshop + WorldPos{600.0, 0.0, 170.0}});
+    world.setCamera(VfxCamera{.position = workshop + cyskalyr::DVec3{600.0, 0.0, 170.0}});
 
     for (int frame = 0; frame < 240; ++frame) {
         if (frame == 120) {
-            (void)world.setParam(h, "Intensity", Vec4{1000.0f, 0, 0, 0}); // gameplay throttles the grinder
+            (void)world.setParam(h, "Intensity", cyskalyr::Vec4{1000.0f, 0, 0, 0}); // gameplay throttles the grinder
         }
         world.tick(1.0f / 60.0f);
     }

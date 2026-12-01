@@ -1,4 +1,5 @@
 #include "cynebyr/core/Cpu.h"
+#include "../core/Prelude.h"
 
 #include <cstdlib>
 #include <cstring>

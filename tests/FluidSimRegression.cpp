@@ -8,6 +8,7 @@
 
 #include "TestHarness.h"
 #include "TestScenes.h"
+#include "../src/core/Prelude.h"
 
 #include <cysokl/types/Random.h>
 

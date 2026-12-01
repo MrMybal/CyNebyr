@@ -2,6 +2,7 @@
 // the vendored volk meta-loader; never linked into CyNebyr::Core.
 
 #include "cynebyr/vulkan/VulkanRunner.h"
+#include "../core/Prelude.h"
 
 #include <volk.h>
 

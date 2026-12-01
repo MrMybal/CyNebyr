@@ -37,7 +37,7 @@ Licence MIT — Copyright © 2026 MrMybal CyberAlien.
 ## Compilation
 
 Prérequis : CMake ≥ 3.24, compilateur C++20 (MSVC 2022, Clang, GCC), les paquets installés
-**CySokl ≥ 0.2** et **CySkalyr ≥ 0.8**, tous deux statiques ou tous deux partagés :
+**CySokl ≥ 0.2** et **CySkalyr ≥ 0.10**, tous deux statiques ou tous deux partagés :
 `CMAKE_PREFIX_PATH` (ou `CySokl_DIR` / `CySkalyr_DIR`, obligatoires avec le NDK Android) ; à défaut,
 les préfixes statiques des dépôts voisins (`../CySokl/build/install[-linux]`,
 `../CySkalyr/build/install[-linux]`) sont essayés. Optionnel : `slangc`

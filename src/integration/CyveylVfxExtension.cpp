@@ -1,4 +1,5 @@
 #include "cynebyr/integration/CyveylVfxExtension.h"
+#include "../core/Prelude.h"
 
 #include "cynebyr/compiler/GraphValidator.h"
 #include "cynebyr/fluid/CpuFluidSim.h"

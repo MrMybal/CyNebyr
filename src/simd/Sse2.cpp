@@ -1,6 +1,7 @@
 // SSE2 kernels (x86_64 baseline, 4 lanes).
 
 #include "SimdGeneric.h"
+#include "../core/Prelude.h"
 
 #include <emmintrin.h>
 

@@ -10,12 +10,15 @@ All targets build with `/W4 /permissive-` and **zero warnings**.
 
 | Suite | Jalon | Content | Result |
 |---|---|---|---|
+| `cynebyr_dependency_link` | port | CySokl / CySkalyr headers == linked libraries, one CySokl per process, strict float environment, PCG32 / FNV-1a golden values | 4 cases, PASS |
 | `cynebyr_contracts` | 0 | C++ ↔ Slang layouts, PCG32 golden values, attribute layouts, curves / curl noise, module reflection, spawn timeline, gameplay parameters, `.cynebyr` round-trip (byte-stable, corruption / version checks), job system, allocator, SIMD dispatch | 14 cases, PASS |
 | `cynebyr_cpu_sim_simd` | 1 | SSE2 / AVX2 / AVX-512 **bit-exact** vs scalar (streams + events), vectorised curl noise bit-exact with `noise::curl` (10 007 particles, negative / large coordinates, tails), 1 thread == 8 threads, **0 allocation** in `step()` and `VfxWorld::tick()`, event budgets, physics hook (no penetration), SpawnFromEvents, **floating origin at 1.25·10⁸ km** (0.32 mm), LOD / culling / budgets, ribbons, hot reload, readback ring | 13 cases, PASS |
 | `cynebyr_slang_codegen` | 2 | validator diagnostics, minimal layouts, deterministic generation, topology hash vs hot-reload values, complex graphs (events in, ribbons, mesh / TLAS / lights, aux, ray query, fluids), **58 generated entry points compiled to SPIR-V**, Slang side of the layout contract | 6 cases, PASS |
 | `cynebyr_fluid_sim` | 3 | 3D 32×48×32 and 2D 128² fire over 500 frames (no NaN / Inf, bounded speed), projection residual (0.93 → 0.001 s⁻¹ in 3D, 25.5 → 0.20 on a random field), vorticity confinement, combustion, MacCormack, determinism, 0 allocation, fluid → particle coupling through `VfxWorld` | 7 cases, PASS |
-| `cynebyr_gpu_parity` | 4 | Vulkan 1.3 headless, layout contract executed on the GPU, **CPU SIMD == GPU Slang** (4983 / 4983 ids, 100 % within 1 mm, median 5.8·10⁻⁷ m, death events identical every frame, hot reload on both paths), **GPU→GPU events** (300 / 300 embers), GPU→CPU readback ring, light export, **fluid parity** (rel. L2 ≈ 5·10⁻⁶), **0 validation errors, 0 validation warnings** | 6 cases, PASS |
-| `cynebyr_cyveyl_integration` | 5 | real Cyveyl 1.0.0 headless renderer (device owned by Cyveyl) + `CyveylVfxExtension`, 45 RasterPure frames: **GPU sparks alive 4249 == CPU reference 4249**, GPU→GPU firework (300 embers), GPU smoke / fire grid + volume ray-march, 3 sprite emitters drawn into the HDR target, LDR frame captured, **0 Cyveyl validation errors, 0 warnings** | 1 case, PASS |
+| `cynebyr_gpu_parity` | 4 | Vulkan 1.3 headless, layout contract executed on the GPU, **CPU SIMD == GPU Slang** (4983 / 4983 ids, 100 % within 1 mm, median 6.2·10⁻⁵ cm, death events identical every frame, hot reload on both paths), **GPU→GPU events** (300 / 300 embers), GPU→CPU readback ring, light export, **fluid parity** (rel. L2 ≤ 3.2·10⁻⁶, 3D and 2D Y-Z), **0 validation errors, 0 validation warnings** | 6 cases, PASS |
+| `cynebyr_frame_unit_invariance` | port | three emitters and two fire grids simulated by CyNebyr 1.x (+Y up, metres), converted once, follow the same trajectories in Cyngine's frame and cm (worst 0.005 cm, 0.006 cm/s; tolerance 0.1) | 2 cases, PASS |
+| `cynebyr_fingerprints` | port | 77 observables (CPU particles on every SIMD level and 1 / 8 threads, VfxWorld / LWC, fluids, ribbons, generated Slang, packed parameters, `.cynebyr` bytes) == `tests/data/fingerprints.txt`, the same bits on MSVC, GCC, Clang and Android ARM64 | 77 / 77, PASS |
+| `cynebyr_cyveyl_integration` | 5 | real Cyveyl 2.0.0 headless renderer (device owned by Cyveyl) + `CyveylVfxExtension`, 45 RasterPure frames: **GPU sparks alive 4249 == CPU reference 4249**, GPU→GPU firework (300 embers), GPU smoke / fire grid + volume ray-march, 3 sprite emitters drawn into the HDR target, LDR frame captured, **0 Cyveyl validation errors, 0 warnings** | 1 case, PASS |
 
 Build-time shader validation (`CyNebyrShaderValidation`): the whole library (`LibraryValidation.slang`,
 compute + vertex + fragment), `VolumeRaymarch` and the 10 fluid kernels are compiled to SPIR-V in
@@ -27,17 +30,20 @@ Configurations validated on the reference machine:
 
 | Build | Suites | Result |
 |---|---|---|
-| `windows-x64-tests` (default options, extension OFF) | 4 | 100 % |
-| `windows-x64-gpu` (VulkanRunner, validation layers required) | 5 | 100 % |
-| `windows-x64-cyveyl` (`CYNEBYR_ENABLE_CYVEYL=ON`) | 5 | 100 % |
-| `android-arm64` (NDK 27.2, clang, `-Wall -Wextra -Wpedantic`) | build of `CyNebyr::Core` incl. NEON + SVE kernels | 0 warning |
+| MSVC Release, static CySokl / CySkalyr, VulkanRunner + `CYNEBYR_ENABLE_CYVEYL=ON` (Cyveyl 2.0) | 9 | 100 % |
+| MSVC Release, shared CySokl / CySkalyr, VulkanRunner | 8 | 100 % |
+| MSVC Debug, MSVC Debug + ASan (CySokl / CySkalyr built from their last commit) | 7 | 100 % |
+| GCC 13.3 and Clang 18.1 (WSL Ubuntu 24.04), static and shared | 7 | 100 % |
+| Android ARM64, Quest 3 (NDK 27.2, API 28), static and shared: `scripts/build_android.py [--shared] --run-tests` | 7 | 100 % |
 
-Install: `cmake --install build/windows-x64-tests --prefix build/install` installs `CyNebyrCore`,
+Install (2.0.0): `build/install` (Windows), `build/install-cyveyl` (Windows, with the Cyveyl extension),
+`build/install-linux` and `build/install-android-arm64-v8a`, each checked by a consumer that reads the
+version announced to CMake (2.0.0). `cmake --install <build> --prefix build/install` installs `CyNebyrCore`,
 headers, `share/CyNebyr/shaders` and the CMake package; a fresh consumer project
 (`find_package(CyNebyr CONFIG REQUIRED)`, `CyNebyr::CyNebyr`) configures with
 `CyNebyr_SHADERS_DIR = <prefix>/share/CyNebyr/shaders`, builds, generates Slang and simulates
 (`scripts/validate.py`). The Cyveyl-enabled install (`build/install-cyveyl`) additionally exports
-`CyNebyr::CyveylExtension` and `find_dependency(Cyveyl)`.
+`CyNebyr::CyveylExtension` and `find_dependency(Cyveyl 2.0)`.
 
 `scripts/verify_simd.py`: every forced level passes; SSE2 / AVX2 / AVX-512 bit-exact with scalar
 (NEON / SVE compiled for Android ARM64, not executable on this x64 host).

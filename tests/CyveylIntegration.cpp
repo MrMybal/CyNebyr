@@ -5,6 +5,7 @@
 
 #include "TestHarness.h"
 #include "TestScenes.h"
+#include "../src/core/Prelude.h"
 
 #include "cynebyr/integration/CyveylVfxExtension.h"
 

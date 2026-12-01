@@ -1,4 +1,5 @@
 #include "cynebyr/runtime/VfxWorld.h"
+#include "../core/Prelude.h"
 
 #include "cynebyr/compiler/GraphValidator.h"
 

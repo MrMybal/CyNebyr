@@ -29,11 +29,11 @@ struct SlangToolchain {
                                                std::vector<std::filesystem::path>& spirvPerEntry);
 
 struct GpuParticleSample {
-    u32 id = 0;
-    Vec3 position{};
-    Vec3 velocity{};
-    f32 age = 0.0f;
-    f32 lifetime = 0.0f;
+    cysokl::u32 id = 0;
+    cyskalyr::Vec3 position{};
+    cyskalyr::Vec3 velocity{};
+    cysokl::f32 age = 0.0f;
+    cysokl::f32 lifetime = 0.0f;
 };
 
 class GpuEmitterSimulation {
@@ -41,14 +41,14 @@ public:
     // `parent` (optional) provides the GPU->GPU event buffers for SpawnFromEvents.
     // `fluidVelocity` (optional) is the coupled grid velocity buffer (SampleFluidVelocity).
     [[nodiscard]] Status initialize(VulkanRunner& runner, const VfxEmitter& emitter, const VfxSystem* system,
-                                    i32 emitterIndex, const SlangToolchain& toolchain,
+                                    cysokl::i32 emitterIndex, const SlangToolchain& toolchain,
                                     const GpuEmitterSimulation* parent = nullptr, BufferId fluidVelocity = {});
     // Re-packs and uploads module values (hot reload, no recompilation).
     [[nodiscard]] Status updateParams();
     // Records one simulation frame into the runner's open command buffer.
     void recordFrame(const gpu::GpuFrameConstants& constants);
 
-    [[nodiscard]] Status readCounters(std::array<u32, gpu::CYN_COUNTER_COUNT>& out);
+    [[nodiscard]] Status readCounters(std::array<cysokl::u32, gpu::CYN_COUNTER_COUNT>& out);
     [[nodiscard]] Status readParticles(std::vector<GpuParticleSample>& out);
     [[nodiscard]] Status readEvents(std::vector<gpu::GpuVfxEvent>& out); // events of the last frame
     [[nodiscard]] Status readLights(std::vector<gpu::GpuLightParticle>& out);
@@ -56,16 +56,16 @@ public:
     [[nodiscard]] const GeneratedEmitterShader& shader() const noexcept { return shader_; }
     [[nodiscard]] BufferId eventsBuffer() const noexcept { return events_; }
     [[nodiscard]] BufferId countersBuffer() const noexcept { return counters_; }
-    [[nodiscard]] u32 eventCapacity() const noexcept { return shader_.eventCapacity; }
-    [[nodiscard]] u32 capacity() const noexcept { return capacity_; }
+    [[nodiscard]] cysokl::u32 eventCapacity() const noexcept { return shader_.eventCapacity; }
+    [[nodiscard]] cysokl::u32 capacity() const noexcept { return capacity_; }
 
 private:
     VulkanRunner* runner_ = nullptr;
     const VfxEmitter* emitter_ = nullptr;
     const VfxSystem* system_ = nullptr;
     GeneratedEmitterShader shader_{};
-    u32 capacity_ = 0;
-    u32 parity_ = 0;
+    cysokl::u32 capacity_ = 0;
+    cysokl::u32 parity_ = 0;
     LayoutId layout_{};
     PipelineId beginFrame_{};
     PipelineId update_{};
@@ -84,24 +84,24 @@ private:
     BufferId indirect_{};
     BufferId events_{};
     BufferId lights_{};
-    u32 maxLights_ = 0;
+    cysokl::u32 maxLights_ = 0;
 };
 
 class GpuFluidSimulation {
 public:
     [[nodiscard]] Status initialize(VulkanRunner& runner, const FluidGridDesc& desc, const SlangToolchain& toolchain);
     // Records one solver step (writes the uniform block: one step per submission).
-    void recordStep(f32 dt, f32 time);
-    [[nodiscard]] Status readVelocity(std::vector<Vec4>& out);
-    [[nodiscard]] Status readScalars(std::vector<Vec4>& out);
+    void recordStep(cysokl::f32 dt, cysokl::f32 time);
+    [[nodiscard]] Status readVelocity(std::vector<cyskalyr::Vec4>& out);
+    [[nodiscard]] Status readScalars(std::vector<cyskalyr::Vec4>& out);
     [[nodiscard]] BufferId velocityBuffer() const noexcept { return velocity_; }
     [[nodiscard]] BufferId scalarsBuffer() const noexcept { return scalars_; }
-    [[nodiscard]] u32 cellCount() const noexcept { return cells_; }
+    [[nodiscard]] cysokl::u32 cellCount() const noexcept { return cells_; }
 
 private:
     VulkanRunner* runner_ = nullptr;
     FluidGridDesc desc_{};
-    u32 cells_ = 0;
+    cysokl::u32 cells_ = 0;
     LayoutId layout_{};
     BindingSetId set_{};
     PipelineId inject_{};

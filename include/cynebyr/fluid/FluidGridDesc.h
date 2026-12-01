@@ -13,15 +13,15 @@
 namespace cynebyr {
 
 struct FluidSource {
-    Vec3 position{0.0f, 0.0f, 0.0f}; // grid space (cm from the grid min corner)
-    f32 radius = 50.0f;
-    Vec3 velocity{0.0f, 0.0f, 0.0f}; // cm/s
-    f32 velocityRate = 0.0f;   // 1/s blend towards `velocity`
-    f32 densityRate = 1.0f;    // density added per second at the centre
-    f32 temperature = 0.0f;    // target temperature (K above ambient)
-    f32 temperatureRate = 0.0f; // 1/s blend towards `temperature`
-    f32 fuelRate = 0.0f;       // fuel added per second
-    u32 enabled = 1;
+    cyskalyr::Vec3 position{0.0f, 0.0f, 0.0f}; // grid space (cm from the grid min corner)
+    cysokl::f32 radius = 50.0f;
+    cyskalyr::Vec3 velocity{0.0f, 0.0f, 0.0f}; // cm/s
+    cysokl::f32 velocityRate = 0.0f;   // 1/s blend towards `velocity`
+    cysokl::f32 densityRate = 1.0f;    // density added per second at the centre
+    cysokl::f32 temperature = 0.0f;    // target temperature (K above ambient)
+    cysokl::f32 temperatureRate = 0.0f; // 1/s blend towards `temperature`
+    cysokl::f32 fuelRate = 0.0f;       // fuel added per second
+    cysokl::u32 enabled = 1;
 
     template <class Self, class V>
     static void visitFields(Self& self, V&& v) {
@@ -41,34 +41,34 @@ struct FluidSource {
 struct FluidGridDesc {
     std::string name = "Fluid";
     SimTarget target = SimTarget::Cpu;
-    u32 dimX = 32;               // 1 = 2D grid (Y-Z plane)
-    u32 dimY = 32;
-    u32 dimZ = 32;
-    f32 cellSize = 10.0f;        // cm
-    Vec3 origin{-160.0f, -160.0f, 0.0f}; // grid min corner in system/emitter space
-    f32 velocityDissipation = 0.05f;   // 1/s exponential decay
-    f32 densityDissipation = 0.2f;
-    f32 temperatureDissipation = 0.8f;
-    f32 fuelDissipation = 0.5f;
-    f32 densityWeight = 5.0f;    // alpha: smoke weight pulling down (cm/s^2 per unit of density)
-    f32 temperatureLift = 35.0f; // beta: hot gas buoyancy (cm/s^2 per unit of temperature)
-    f32 ambientTemperature = 0.0f;
-    f32 vorticity = 0.25f;       // vorticity confinement epsilon (times the cell size)
-    f32 ignitionTemperature = 0.3f;
-    f32 burnRate = 2.0f;         // fuel consumed per second when ignited
-    f32 heatRelease = 3.0f;      // temperature gained per unit fuel burnt
-    f32 smokePerFuel = 0.6f;     // density produced per unit fuel burnt
-    f32 expansion = 0.5f;        // divergence source per unit fuel burnt (explosions)
-    u32 jacobiIterations = 30;
-    u32 maccormack = 0;
-    f32 maxVelocity = 5000.0f;   // CFL safety clamp (cm/s)
-    Vec3 gravityDir{0.0f, 0.0f, -1.0f};
+    cysokl::u32 dimX = 32;               // 1 = 2D grid (Y-Z plane)
+    cysokl::u32 dimY = 32;
+    cysokl::u32 dimZ = 32;
+    cysokl::f32 cellSize = 10.0f;        // cm
+    cyskalyr::Vec3 origin{-160.0f, -160.0f, 0.0f}; // grid min corner in system/emitter space
+    cysokl::f32 velocityDissipation = 0.05f;   // 1/s exponential decay
+    cysokl::f32 densityDissipation = 0.2f;
+    cysokl::f32 temperatureDissipation = 0.8f;
+    cysokl::f32 fuelDissipation = 0.5f;
+    cysokl::f32 densityWeight = 5.0f;    // alpha: smoke weight pulling down (cm/s^2 per unit of density)
+    cysokl::f32 temperatureLift = 35.0f; // beta: hot gas buoyancy (cm/s^2 per unit of temperature)
+    cysokl::f32 ambientTemperature = 0.0f;
+    cysokl::f32 vorticity = 0.25f;       // vorticity confinement epsilon (times the cell size)
+    cysokl::f32 ignitionTemperature = 0.3f;
+    cysokl::f32 burnRate = 2.0f;         // fuel consumed per second when ignited
+    cysokl::f32 heatRelease = 3.0f;      // temperature gained per unit fuel burnt
+    cysokl::f32 smokePerFuel = 0.6f;     // density produced per unit fuel burnt
+    cysokl::f32 expansion = 0.5f;        // divergence source per unit fuel burnt (explosions)
+    cysokl::u32 jacobiIterations = 30;
+    cysokl::u32 maccormack = 0;
+    cysokl::f32 maxVelocity = 5000.0f;   // CFL safety clamp (cm/s)
+    cyskalyr::Vec3 gravityDir{0.0f, 0.0f, -1.0f};
     std::vector<FluidSource> sources;
 
     [[nodiscard]] bool is3D() const noexcept { return dimX > 1; }
-    [[nodiscard]] u32 cellCount() const noexcept { return dimX * dimY * dimZ; }
-    [[nodiscard]] Vec3 extent() const noexcept {
-        return {static_cast<f32>(dimX) * cellSize, static_cast<f32>(dimY) * cellSize, static_cast<f32>(dimZ) * cellSize};
+    [[nodiscard]] cysokl::u32 cellCount() const noexcept { return dimX * dimY * dimZ; }
+    [[nodiscard]] cyskalyr::Vec3 extent() const noexcept {
+        return {static_cast<cysokl::f32>(dimX) * cellSize, static_cast<cysokl::f32>(dimY) * cellSize, static_cast<cysokl::f32>(dimZ) * cellSize};
     }
 
     template <class Self, class V>

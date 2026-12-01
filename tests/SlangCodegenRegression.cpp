@@ -7,6 +7,7 @@
 
 #include "TestHarness.h"
 #include "TestScenes.h"
+#include "../src/core/Prelude.h"
 
 #include "cynebyr/compiler/GraphValidator.h"
 #include "cynebyr/compiler/SlangCodegen.h"

@@ -75,10 +75,10 @@ int main(int argc, char** argv) {
     options.bindingModel = bindless ? ShaderBindingModel::CyveylBindless : ShaderBindingModel::DescriptorSets;
     const SlangCodegen codegen(options);
     int failures = 0;
-    for (u32 i = 0; i < sys.emitters().size(); ++i) {
+    for (cysokl::u32 i = 0; i < sys.emitters().size(); ++i) {
         const VfxEmitter& e = sys.emitters()[i];
         GeneratedEmitterShader g;
-        const Status s = codegen.generate(e, &sys, static_cast<i32>(i), g);
+        const Status s = codegen.generate(e, &sys, static_cast<cysokl::i32>(i), g);
         std::printf("\n=== %s (%s) ===\n%s", e.name.c_str(), bindless ? "Cyveyl bindless" : "descriptor sets",
                     g.validation.format().c_str());
         if (!s) {

@@ -13,42 +13,42 @@
 
 namespace cynebyr {
 
-inline constexpr u32 kMaxCurveKeys = 8;
+inline constexpr cysokl::u32 kMaxCurveKeys = 8;
 
 // Piecewise-linear curve with up to 8 keys (times strictly increasing in [0, 1]).
 struct FloatCurve {
-    u32 keyCount = 2;
-    std::array<f32, kMaxCurveKeys> times{0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
-    std::array<f32, kMaxCurveKeys> values{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    cysokl::u32 keyCount = 2;
+    std::array<cysokl::f32, kMaxCurveKeys> times{0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<cysokl::f32, kMaxCurveKeys> values{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 
-    [[nodiscard]] static FloatCurve constant(f32 v) noexcept {
+    [[nodiscard]] static FloatCurve constant(cysokl::f32 v) noexcept {
         FloatCurve c;
         c.values.fill(v);
         return c;
     }
-    [[nodiscard]] static FloatCurve linear(f32 from, f32 to) noexcept {
+    [[nodiscard]] static FloatCurve linear(cysokl::f32 from, cysokl::f32 to) noexcept {
         FloatCurve c;
         c.values.fill(to);
         c.values[0] = from;
         return c;
     }
-    FloatCurve& setKey(u32 index, f32 time, f32 value) noexcept {
+    FloatCurve& setKey(cysokl::u32 index, cysokl::f32 time, cysokl::f32 value) noexcept {
         times[index] = time;
         values[index] = value;
         return *this;
     }
 
-    [[nodiscard]] f32 evaluate(f32 t) const noexcept {
+    [[nodiscard]] cysokl::f32 evaluate(cysokl::f32 t) const noexcept {
         if (keyCount == 0) {
             return 1.0f;
         }
         if (t <= times[0] || keyCount == 1) {
             return values[0];
         }
-        for (u32 k = 1; k < keyCount; ++k) {
+        for (cysokl::u32 k = 1; k < keyCount; ++k) {
             if (t <= times[k]) {
-                const f32 span = times[k] - times[k - 1];
-                const f32 f = span > 0.0f ? (t - times[k - 1]) / span : 1.0f;
+                const cysokl::f32 span = times[k] - times[k - 1];
+                const cysokl::f32 f = span > 0.0f ? (t - times[k - 1]) / span : 1.0f;
                 return values[k - 1] + (values[k] - values[k - 1]) * f;
             }
         }
@@ -58,34 +58,34 @@ struct FloatCurve {
 };
 
 struct ColorGradient {
-    u32 keyCount = 2;
-    std::array<f32, kMaxCurveKeys> times{0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
-    std::array<Vec4, kMaxCurveKeys> colors{Vec4{1, 1, 1, 1}, Vec4{1, 1, 1, 1}, Vec4{1, 1, 1, 1}, Vec4{1, 1, 1, 1},
-                                           Vec4{1, 1, 1, 1}, Vec4{1, 1, 1, 1}, Vec4{1, 1, 1, 1}, Vec4{1, 1, 1, 1}};
+    cysokl::u32 keyCount = 2;
+    std::array<cysokl::f32, kMaxCurveKeys> times{0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<cyskalyr::Vec4, kMaxCurveKeys> colors{cyskalyr::Vec4{1, 1, 1, 1}, cyskalyr::Vec4{1, 1, 1, 1}, cyskalyr::Vec4{1, 1, 1, 1}, cyskalyr::Vec4{1, 1, 1, 1},
+                                           cyskalyr::Vec4{1, 1, 1, 1}, cyskalyr::Vec4{1, 1, 1, 1}, cyskalyr::Vec4{1, 1, 1, 1}, cyskalyr::Vec4{1, 1, 1, 1}};
 
-    [[nodiscard]] static ColorGradient twoKeys(const Vec4& from, const Vec4& to) noexcept {
+    [[nodiscard]] static ColorGradient twoKeys(const cyskalyr::Vec4& from, const cyskalyr::Vec4& to) noexcept {
         ColorGradient g;
         g.colors.fill(to);
         g.colors[0] = from;
         return g;
     }
-    ColorGradient& setKey(u32 index, f32 time, const Vec4& color) noexcept {
+    ColorGradient& setKey(cysokl::u32 index, cysokl::f32 time, const cyskalyr::Vec4& color) noexcept {
         times[index] = time;
         colors[index] = color;
         return *this;
     }
 
-    [[nodiscard]] Vec4 evaluate(f32 t) const noexcept {
+    [[nodiscard]] cyskalyr::Vec4 evaluate(cysokl::f32 t) const noexcept {
         if (keyCount == 0) {
-            return Vec4{1, 1, 1, 1};
+            return cyskalyr::Vec4{1, 1, 1, 1};
         }
         if (t <= times[0] || keyCount == 1) {
             return colors[0];
         }
-        for (u32 k = 1; k < keyCount; ++k) {
+        for (cysokl::u32 k = 1; k < keyCount; ++k) {
             if (t <= times[k]) {
-                const f32 span = times[k] - times[k - 1];
-                const f32 f = span > 0.0f ? (t - times[k - 1]) / span : 1.0f;
+                const cysokl::f32 span = times[k] - times[k - 1];
+                const cysokl::f32 f = span > 0.0f ? (t - times[k - 1]) / span : 1.0f;
                 return colors[k - 1] + (colors[k] - colors[k - 1]) * f;
             }
         }
@@ -98,62 +98,62 @@ struct ColorGradient {
 namespace noise {
 
 // Lattice hash in [-1, 1].
-[[nodiscard]] inline f32 latticeValue(i32 x, i32 y, i32 z) noexcept {
-    const u32 h = cyskalyr::pcgHash(static_cast<u32>(x) * 73856093u ^
-                                    cyskalyr::pcgHash(static_cast<u32>(y) * 19349663u ^
-                                                      cyskalyr::pcgHash(static_cast<u32>(z) * 83492791u)));
+[[nodiscard]] inline cysokl::f32 latticeValue(cysokl::i32 x, cysokl::i32 y, cysokl::i32 z) noexcept {
+    const cysokl::u32 h = cyskalyr::pcgHash(static_cast<cysokl::u32>(x) * 73856093u ^
+                                    cyskalyr::pcgHash(static_cast<cysokl::u32>(y) * 19349663u ^
+                                                      cyskalyr::pcgHash(static_cast<cysokl::u32>(z) * 83492791u)));
     return cyskalyr::unitFloat(h) * 2.0f - 1.0f;
 }
 
 // Value noise with analytic derivatives (quintic fade). Returns (value, d/dx, d/dy, d/dz).
-[[nodiscard]] inline Vec4 valueNoiseGrad(const Vec3& p) noexcept {
-    const f32 fx = cyskalyr::floor(p.x);
-    const f32 fy = cyskalyr::floor(p.y);
-    const f32 fz = cyskalyr::floor(p.z);
-    const i32 ix = static_cast<i32>(fx);
-    const i32 iy = static_cast<i32>(fy);
-    const i32 iz = static_cast<i32>(fz);
-    const Vec3 w{p.x - fx, p.y - fy, p.z - fz};
-    const Vec3 u{w.x * w.x * w.x * (w.x * (w.x * 6.0f - 15.0f) + 10.0f),
+[[nodiscard]] inline cyskalyr::Vec4 valueNoiseGrad(const cyskalyr::Vec3& p) noexcept {
+    const cysokl::f32 fx = cyskalyr::floor(p.x);
+    const cysokl::f32 fy = cyskalyr::floor(p.y);
+    const cysokl::f32 fz = cyskalyr::floor(p.z);
+    const cysokl::i32 ix = static_cast<cysokl::i32>(fx);
+    const cysokl::i32 iy = static_cast<cysokl::i32>(fy);
+    const cysokl::i32 iz = static_cast<cysokl::i32>(fz);
+    const cyskalyr::Vec3 w{p.x - fx, p.y - fy, p.z - fz};
+    const cyskalyr::Vec3 u{w.x * w.x * w.x * (w.x * (w.x * 6.0f - 15.0f) + 10.0f),
                  w.y * w.y * w.y * (w.y * (w.y * 6.0f - 15.0f) + 10.0f),
                  w.z * w.z * w.z * (w.z * (w.z * 6.0f - 15.0f) + 10.0f)};
-    const Vec3 du{30.0f * w.x * w.x * (w.x * (w.x - 2.0f) + 1.0f), 30.0f * w.y * w.y * (w.y * (w.y - 2.0f) + 1.0f),
+    const cyskalyr::Vec3 du{30.0f * w.x * w.x * (w.x * (w.x - 2.0f) + 1.0f), 30.0f * w.y * w.y * (w.y * (w.y - 2.0f) + 1.0f),
                   30.0f * w.z * w.z * (w.z * (w.z - 2.0f) + 1.0f)};
 
-    const f32 a = latticeValue(ix, iy, iz);
-    const f32 b = latticeValue(ix + 1, iy, iz);
-    const f32 c = latticeValue(ix, iy + 1, iz);
-    const f32 d = latticeValue(ix + 1, iy + 1, iz);
-    const f32 e = latticeValue(ix, iy, iz + 1);
-    const f32 f = latticeValue(ix + 1, iy, iz + 1);
-    const f32 g = latticeValue(ix, iy + 1, iz + 1);
-    const f32 h = latticeValue(ix + 1, iy + 1, iz + 1);
+    const cysokl::f32 a = latticeValue(ix, iy, iz);
+    const cysokl::f32 b = latticeValue(ix + 1, iy, iz);
+    const cysokl::f32 c = latticeValue(ix, iy + 1, iz);
+    const cysokl::f32 d = latticeValue(ix + 1, iy + 1, iz);
+    const cysokl::f32 e = latticeValue(ix, iy, iz + 1);
+    const cysokl::f32 f = latticeValue(ix + 1, iy, iz + 1);
+    const cysokl::f32 g = latticeValue(ix, iy + 1, iz + 1);
+    const cysokl::f32 h = latticeValue(ix + 1, iy + 1, iz + 1);
 
-    const f32 k0 = a;
-    const f32 k1 = b - a;
-    const f32 k2 = c - a;
-    const f32 k3 = e - a;
-    const f32 k4 = a - b - c + d;
-    const f32 k5 = a - c - e + g;
-    const f32 k6 = a - b - e + f;
-    const f32 k7 = -a + b + c - d + e - f - g + h;
+    const cysokl::f32 k0 = a;
+    const cysokl::f32 k1 = b - a;
+    const cysokl::f32 k2 = c - a;
+    const cysokl::f32 k3 = e - a;
+    const cysokl::f32 k4 = a - b - c + d;
+    const cysokl::f32 k5 = a - c - e + g;
+    const cysokl::f32 k6 = a - b - e + f;
+    const cysokl::f32 k7 = -a + b + c - d + e - f - g + h;
 
-    const f32 value = k0 + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x +
+    const cysokl::f32 value = k0 + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x +
                       k7 * u.x * u.y * u.z;
-    const f32 dx = du.x * (k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z);
-    const f32 dy = du.y * (k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x);
-    const f32 dz = du.z * (k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y);
+    const cysokl::f32 dx = du.x * (k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z);
+    const cysokl::f32 dy = du.y * (k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x);
+    const cysokl::f32 dz = du.z * (k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y);
     return {value, dx, dy, dz};
 }
 
-inline constexpr Vec3 kCurlOffsetY{31.416f, -47.853f, 12.793f};
-inline constexpr Vec3 kCurlOffsetZ{-233.145f, -113.408f, -185.31f};
+inline constexpr cyskalyr::Vec3 kCurlOffsetY{31.416f, -47.853f, 12.793f};
+inline constexpr cyskalyr::Vec3 kCurlOffsetZ{-233.145f, -113.408f, -185.31f};
 
 // Divergence-free curl of the vector potential (N(p), N(p + oY), N(p + oZ)).
-[[nodiscard]] inline Vec3 curl(const Vec3& p) noexcept {
-    const Vec4 nx = valueNoiseGrad(p);
-    const Vec4 ny = valueNoiseGrad(p + kCurlOffsetY);
-    const Vec4 nz = valueNoiseGrad(p + kCurlOffsetZ);
+[[nodiscard]] inline cyskalyr::Vec3 curl(const cyskalyr::Vec3& p) noexcept {
+    const cyskalyr::Vec4 nx = valueNoiseGrad(p);
+    const cyskalyr::Vec4 ny = valueNoiseGrad(p + kCurlOffsetY);
+    const cyskalyr::Vec4 nz = valueNoiseGrad(p + kCurlOffsetZ);
     // (dPz/dy - dPy/dz, dPx/dz - dPz/dx, dPy/dx - dPx/dy)
     return {nz.z - ny.w, nx.w - nz.y, ny.y - nx.z};
 }
@@ -161,8 +161,8 @@ inline constexpr Vec3 kCurlOffsetZ{-233.145f, -113.408f, -185.31f};
 // The curl noise force at q = p * frequency + scroll * time (world axes). The noise lattice keeps the
 // orientation it had in CyNebyr's former frame (docs/FrameAndUnits.md): q is read in noise space
 // (q.y, q.z, -q.x) and the curl is mapped back (-c.z, c.x, c.y), the same field and particles.
-[[nodiscard]] inline Vec3 curlWorld(const Vec3& q) noexcept {
-    const Vec3 c = curl({q.y, q.z, 0.0f - q.x});
+[[nodiscard]] inline cyskalyr::Vec3 curlWorld(const cyskalyr::Vec3& q) noexcept {
+    const cyskalyr::Vec3 c = curl({q.y, q.z, 0.0f - q.x});
     return {0.0f - c.z, c.x, c.y};
 }
 
@@ -170,18 +170,18 @@ inline constexpr Vec3 kCurlOffsetZ{-233.145f, -113.408f, -185.31f};
 
 // Regular 3D grid of velocity vectors sampled trilinearly (clamped to its bounds).
 struct VectorField3D {
-    u32 nx = 0;
-    u32 ny = 0;
-    u32 nz = 0;
-    Vec3 boundsMin{-100.0f, -100.0f, -100.0f}; // cm
-    Vec3 boundsMax{100.0f, 100.0f, 100.0f};
-    std::vector<Vec3> data;
+    cysokl::u32 nx = 0;
+    cysokl::u32 ny = 0;
+    cysokl::u32 nz = 0;
+    cyskalyr::Vec3 boundsMin{-100.0f, -100.0f, -100.0f}; // cm
+    cyskalyr::Vec3 boundsMax{100.0f, 100.0f, 100.0f};
+    std::vector<cyskalyr::Vec3> data;
 
     [[nodiscard]] bool valid() const noexcept {
         return nx >= 2 && ny >= 2 && nz >= 2 && data.size() == static_cast<std::size_t>(nx) * ny * nz;
     }
-    [[nodiscard]] Vec3 at(u32 x, u32 y, u32 z) const noexcept { return data[(static_cast<std::size_t>(z) * ny + y) * nx + x]; }
-    [[nodiscard]] Vec3 sample(const Vec3& p) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 at(cysokl::u32 x, cysokl::u32 y, cysokl::u32 z) const noexcept { return data[(static_cast<std::size_t>(z) * ny + y) * nx + x]; }
+    [[nodiscard]] cyskalyr::Vec3 sample(const cyskalyr::Vec3& p) const noexcept;
     bool operator==(const VectorField3D&) const = default;
 };
 

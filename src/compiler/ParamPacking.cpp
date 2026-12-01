@@ -2,6 +2,7 @@
 // GPU backends (values uploaded each time they change -> hot reload without recompilation).
 
 #include "cynebyr/compiler/SlangCodegen.h"
+#include "../core/Prelude.h"
 
 #include "cynebyr/core/Hash.h"
 

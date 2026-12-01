@@ -28,12 +28,12 @@
 namespace cynebyr {
 
 struct FluidStats {
-    f32 maxDivergenceBefore = 0.0f; // |div v| before projection (gas expansion excluded)
-    f32 maxDivergenceAfter = 0.0f;  // after projection
-    f32 maxSpeed = 0.0f;
-    f32 totalDensity = 0.0f;
-    f32 maxTemperature = 0.0f;
-    f32 totalFuel = 0.0f;
+    cysokl::f32 maxDivergenceBefore = 0.0f; // |div v| before projection (gas expansion excluded)
+    cysokl::f32 maxDivergenceAfter = 0.0f;  // after projection
+    cysokl::f32 maxSpeed = 0.0f;
+    cysokl::f32 totalDensity = 0.0f;
+    cysokl::f32 maxTemperature = 0.0f;
+    cysokl::f32 totalFuel = 0.0f;
     bool finite = true;
 };
 
@@ -42,23 +42,23 @@ public:
     Status initialize(const FluidGridDesc& desc, IJobSystem* jobs = nullptr);
     // Values of `desc` may change between steps (hot reload); dimensions may not.
     void setDesc(const FluidGridDesc& desc) noexcept;
-    void step(f32 dt);
+    void step(cysokl::f32 dt);
     void computeStats() noexcept;
     void reset() noexcept;
 
     // IVfxVelocityField: simPos in the fluid's system space (same space as FluidGridDesc::origin).
-    [[nodiscard]] Vec3 sampleVelocity(const Vec3& simPos) const noexcept override;
-    [[nodiscard]] Vec4 sampleScalars(const Vec3& simPos) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 sampleVelocity(const cyskalyr::Vec3& simPos) const noexcept override;
+    [[nodiscard]] cyskalyr::Vec4 sampleScalars(const cyskalyr::Vec3& simPos) const noexcept;
 
     [[nodiscard]] const FluidGridDesc& desc() const noexcept { return desc_; }
     [[nodiscard]] const FluidStats& stats() const noexcept { return stats_; }
-    [[nodiscard]] f32 time() const noexcept { return time_; }
-    [[nodiscard]] u32 cellCount() const noexcept { return cells_; }
-    [[nodiscard]] std::span<const Vec4> velocity() const noexcept { return {velocity_.data(), cells_}; }
-    [[nodiscard]] std::span<const Vec4> scalars() const noexcept { return {scalars_.data(), cells_}; }
-    [[nodiscard]] std::span<const f32> pressure() const noexcept { return {pressure_.data(), cells_}; }
-    [[nodiscard]] std::span<Vec4> velocityMutable() noexcept { return {velocity_.data(), cells_}; }
-    [[nodiscard]] std::span<Vec4> scalarsMutable() noexcept { return {scalars_.data(), cells_}; }
+    [[nodiscard]] cysokl::f32 time() const noexcept { return time_; }
+    [[nodiscard]] cysokl::u32 cellCount() const noexcept { return cells_; }
+    [[nodiscard]] std::span<const cyskalyr::Vec4> velocity() const noexcept { return {velocity_.data(), cells_}; }
+    [[nodiscard]] std::span<const cyskalyr::Vec4> scalars() const noexcept { return {scalars_.data(), cells_}; }
+    [[nodiscard]] std::span<const cysokl::f32> pressure() const noexcept { return {pressure_.data(), cells_}; }
+    [[nodiscard]] std::span<cyskalyr::Vec4> velocityMutable() noexcept { return {velocity_.data(), cells_}; }
+    [[nodiscard]] std::span<cyskalyr::Vec4> scalarsMutable() noexcept { return {scalars_.data(), cells_}; }
 
 private:
     template <class F>
@@ -67,27 +67,27 @@ private:
     FluidGridDesc desc_{};
     std::vector<FluidSource> sources_; // reserved copy (no allocation in step)
     IJobSystem* jobs_ = nullptr;
-    u32 nx_ = 0;
-    u32 ny_ = 0;
-    u32 nz_ = 0;
-    u32 cells_ = 0;
-    f32 time_ = 0.0f;
-    AlignedArray<Vec4> velocity_;
-    AlignedArray<Vec4> velocityTmp_;
-    AlignedArray<Vec4> scalars_;
-    AlignedArray<Vec4> scalarsTmp_;
-    AlignedArray<f32> pressure_;
-    AlignedArray<f32> pressureTmp_;
-    AlignedArray<Vec4> aux_;
+    cysokl::u32 nx_ = 0;
+    cysokl::u32 ny_ = 0;
+    cysokl::u32 nz_ = 0;
+    cysokl::u32 cells_ = 0;
+    cysokl::f32 time_ = 0.0f;
+    AlignedArray<cyskalyr::Vec4> velocity_;
+    AlignedArray<cyskalyr::Vec4> velocityTmp_;
+    AlignedArray<cyskalyr::Vec4> scalars_;
+    AlignedArray<cyskalyr::Vec4> scalarsTmp_;
+    AlignedArray<cysokl::f32> pressure_;
+    AlignedArray<cysokl::f32> pressureTmp_;
+    AlignedArray<cyskalyr::Vec4> aux_;
     FluidStats stats_{};
 };
 
 // Packs the GPU uniform block of FluidGrid2D3D.slang.
-[[nodiscard]] gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& desc, f32 dt, f32 time) noexcept;
+[[nodiscard]] gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& desc, cysokl::f32 dt, cysokl::f32 time) noexcept;
 void packFluidSources(const FluidGridDesc& desc, std::vector<gpu::GpuFluidSource>& out);
 
 // Blackbody colour (Tanner Helland fit, normalised RGB) and fire emission (== VolumeRaymarch.slang).
-[[nodiscard]] Vec3 blackbodyRGB(f32 kelvin) noexcept;
-[[nodiscard]] Vec3 fireEmission(f32 temperature, f32 scale) noexcept;
+[[nodiscard]] cyskalyr::Vec3 blackbodyRGB(cysokl::f32 kelvin) noexcept;
+[[nodiscard]] cyskalyr::Vec3 fireEmission(cysokl::f32 temperature, cysokl::f32 scale) noexcept;
 
 } // namespace cynebyr

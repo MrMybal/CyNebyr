@@ -2,6 +2,7 @@
 // Built only for arm64 targets (Android ARM64, Apple Silicon, Windows on ARM).
 
 #include "SimdGeneric.h"
+#include "../core/Prelude.h"
 
 #include <arm_neon.h>
 

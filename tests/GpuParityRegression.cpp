@@ -9,6 +9,7 @@
 
 #include "TestHarness.h"
 #include "TestScenes.h"
+#include "../src/core/Prelude.h"
 
 #include "cynebyr/vulkan/GpuSimulation.h"
 #include "cynebyr/vulkan/VulkanRunner.h"

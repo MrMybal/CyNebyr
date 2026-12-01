@@ -1,4 +1,5 @@
 #include "cynebyr/graph/CurvesAndNoise.h"
+#include "../core/Prelude.h"
 
 namespace cynebyr {
 

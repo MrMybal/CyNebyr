@@ -4,6 +4,7 @@
 // formulas, same PRNG streams) so the GPU simulation matches the CPU reference.
 
 #include "cynebyr/compiler/SlangCodegen.h"
+#include "../core/Prelude.h"
 
 #include "cynebyr/core/Hash.h"
 #include "cynebyr/core/Version.h"
@@ -332,7 +333,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             break;
         case ModuleType::InitCone:
             s.line("float3 axis = cynNormalizeSafe(" + P.v3("axis") + ");");
-            s.line("float cosMax = cos(" + P.f("angleDegrees") + " * CYN_DEG_TO_RAD);");
+            s.line("float cosMax = cos(" + P.f("halfAngle") + ");");
             s.line("float ct = cynLerp(1.0, cosMax, " + rng(0) + ");");
             s.line("float st = sqrt(max(0.0, 1.0 - ct * ct));");
             s.line("float phi = " + rng(1) + " * CYN_TWO_PI;");

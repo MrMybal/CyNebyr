@@ -1,4 +1,5 @@
 #include "cynebyr/compiler/GraphValidator.h"
+#include "../core/Prelude.h"
 
 #include <array>
 #include <cmath>

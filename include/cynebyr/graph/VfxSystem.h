@@ -16,7 +16,7 @@ namespace cynebyr {
 // A named float4 parameter gameplay can drive at runtime.
 // The Vec4 (aligned on 16 bytes) comes first: no padding, no MSVC C4324 in any configuration.
 struct ExposedParam {
-    Vec4 value{0.0f, 0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec4 value{0.0f, 0.0f, 0.0f, 0.0f};
     std::string name;
     bool operator==(const ExposedParam&) const = default;
 };
@@ -25,7 +25,7 @@ struct ExposedParam {
 struct ParamBinding {
     std::string param;
     std::string emitter;
-    u32 moduleIndex = 0;
+    cysokl::u32 moduleIndex = 0;
     std::string field;
     bool operator==(const ParamBinding&) const = default;
 };
@@ -44,14 +44,14 @@ public:
     [[nodiscard]] const std::vector<VfxEmitter>& emitters() const noexcept { return emitters_; }
     [[nodiscard]] VfxEmitter* findEmitter(std::string_view name) noexcept;
     [[nodiscard]] const VfxEmitter* findEmitter(std::string_view name) const noexcept;
-    [[nodiscard]] i32 emitterIndex(std::string_view name) const noexcept;
+    [[nodiscard]] cysokl::i32 emitterIndex(std::string_view name) const noexcept;
 
     // Exposed gameplay parameters.
-    void exposeParam(std::string name, Vec4 defaultValue);
-    void bindParam(std::string param, std::string emitter, u32 moduleIndex, std::string field);
+    void exposeParam(std::string name, cyskalyr::Vec4 defaultValue);
+    void bindParam(std::string param, std::string emitter, cysokl::u32 moduleIndex, std::string field);
     // Sets the value and applies every binding to the module fields (hot path for gameplay:
     // only touches values, never topology -> no Slang recompile).
-    Status setParam(std::string_view name, Vec4 value);
+    Status setParam(std::string_view name, cyskalyr::Vec4 value);
     [[nodiscard]] const std::vector<ExposedParam>& params() const noexcept { return params_; }
     [[nodiscard]] const std::vector<ParamBinding>& bindings() const noexcept { return bindings_; }
     std::vector<ExposedParam>& params() noexcept { return params_; }
@@ -64,7 +64,7 @@ public:
     [[nodiscard]] const std::vector<FluidGridDesc>& fluids() const noexcept { return fluids_; }
     [[nodiscard]] std::vector<FluidGridDesc>& fluids() noexcept { return fluids_; }
     [[nodiscard]] const FluidGridDesc* findFluid(std::string_view name) const noexcept;
-    [[nodiscard]] i32 fluidIndex(std::string_view name) const noexcept;
+    [[nodiscard]] cysokl::i32 fluidIndex(std::string_view name) const noexcept;
 
 private:
     std::string name_ = "System";
@@ -75,8 +75,8 @@ private:
 };
 
 // Writes `value` into module field `field` (by reflection). Returns false if no such numeric field.
-bool setModuleField(VfxModule& module, std::string_view field, const Vec4& value);
+bool setModuleField(VfxModule& module, std::string_view field, const cyskalyr::Vec4& value);
 // Reads a numeric field (f32/u32 -> x, Vec3 -> xyz, Vec4). Returns false if absent / not numeric.
-bool getModuleField(const VfxModule& module, std::string_view field, Vec4& out);
+bool getModuleField(const VfxModule& module, std::string_view field, cyskalyr::Vec4& out);
 
 } // namespace cynebyr

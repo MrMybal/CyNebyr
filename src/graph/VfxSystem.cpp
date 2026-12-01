@@ -1,4 +1,5 @@
 #include "cynebyr/graph/VfxSystem.h"
+#include "../core/Prelude.h"
 
 #include <cmath>
 #include <type_traits>

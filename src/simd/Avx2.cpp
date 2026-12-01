@@ -2,6 +2,7 @@
 // selected at runtime after CPUID + XGETBV checks (never -march=native).
 
 #include "SimdGeneric.h"
+#include "../core/Prelude.h"
 
 #include <immintrin.h>
 

@@ -8,7 +8,7 @@
 
 namespace cynebyr {
 
-enum class StatusCode : u32 {
+enum class StatusCode : cysokl::u32 {
     Ok = 0,
     InvalidArgument,
     OutOfMemory,

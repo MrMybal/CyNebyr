@@ -1,8 +1,7 @@
 # Frame and units
 
 CyNebyr works in Cyngine's frame and unit, CySkalyr's convention: **+X forward, +Y right, +Z up,
-left-handed, 1 unit = 1 cm**, seconds, radians (the public `InitCone::angleDegrees` stays in degrees
-until phase 3 of the port). Every library of Cyngine uses the same, so nothing converts at their
+left-handed, 1 unit = 1 cm**, seconds, radians (`InitCone::halfAngle`, formerly `angleDegrees`). Every library of Cyngine uses the same, so nothing converts at their
 boundaries. Matrices are CySkalyr's: column vectors, stored by columns, `clip = M * v`.
 
 ## From the former frame

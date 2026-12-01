@@ -11,6 +11,7 @@
 // changed which line (migration phase 2 attributed every line this way).
 
 #include "TestScenes.h"
+#include "../src/core/Prelude.h"
 
 #include <cyskalyr/random/Sequences.h>
 

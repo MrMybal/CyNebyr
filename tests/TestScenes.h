@@ -4,6 +4,7 @@
 // VfxEmitter is exercised on every execution path.
 
 #include "cynebyr/CyNebyr.h"
+#include "../src/core/Prelude.h"
 
 namespace cyntest {
 
@@ -99,7 +100,7 @@ inline VfxEmitter makeTrailEmitter(SimTarget target = SimTarget::Gpu) {
     e.target = target;
     e.capacity = 4096;
     e.add(SpawnRate{240.0f});
-    e.add(InitCone{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 35.0f, 300.0f, 600.0f});
+    e.add(InitCone{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.610865235f /* 35 deg */, 300.0f, 600.0f});
     e.add(InitLifetime{1.5f, 2.0f});
     e.add(InitRibbon{4u});
     e.add(InitColor{{0.2f, 0.6f, 1.0f, 1.0f}, {0.6f, 0.9f, 1.0f, 1.0f}});
@@ -116,7 +117,7 @@ inline VfxEmitter makeDebrisEmitter(SimTarget target = SimTarget::Gpu) {
     e.target = target;
     e.capacity = 8192;
     e.add(SpawnBurst{0.0f, 400u, 2.0f, 0u});
-    e.add(InitCone{{0.0f, 0.0f, 50.0f}, {0.0f, 0.0f, 1.0f}, 60.0f, 400.0f, 1200.0f});
+    e.add(InitCone{{0.0f, 0.0f, 50.0f}, {0.0f, 0.0f, 1.0f}, 1.04719758f /* 60 deg */, 400.0f, 1200.0f});
     e.add(InitLifetime{3.0f, 5.0f});
     e.add(InitSize{5.0f, 20.0f});
     e.add(InitRotation{0.0f, 6.28f, -8.0f, 8.0f});

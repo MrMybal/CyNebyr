@@ -1,4 +1,5 @@
 #include "cynebyr/cpu/CpuRibbonBuilder.h"
+#include "../core/Prelude.h"
 
 #include <algorithm>
 #include <bit>

@@ -31,42 +31,42 @@ class IVfxVelocityField {
 public:
     virtual ~IVfxVelocityField() = default;
     // `simPos` in the emitter's simulation space. Must be thread-safe (read-only) and allocation-free.
-    [[nodiscard]] virtual Vec3 sampleVelocity(const Vec3& simPos) const noexcept = 0;
+    [[nodiscard]] virtual cyskalyr::Vec3 sampleVelocity(const cyskalyr::Vec3& simPos) const noexcept = 0;
 };
 
 struct CpuSimConfig {
     SimdLevel simd = SimdLevel::Automatic;
     IJobSystem* jobs = nullptr;            // nullptr -> serial
-    u32 grain = 2048;                      // particles per job chunk (rounded to 64)
+    cysokl::u32 grain = 2048;                      // particles per job chunk (rounded to 64)
     IVfxPhysicsCollision* physics = nullptr; // DepthCollision / RayQueryCollision / PhysicsCollision
     IVfxEventSink* events = nullptr;       // receives the events of each step (optional)
-    u32 emitterIndex = 0;
+    cysokl::u32 emitterIndex = 0;
 };
 
 struct CpuStepContext {
-    f32 dt = 1.0f / 60.0f;
-    f32 time = 0.0f;
-    u32 tick = 0;
-    u32 spawnCount = 0;           // timeline spawns this frame
-    u32 spawnBaseId = 0;          // first particle id of the timeline spawns
-    u32 eventSpawnBaseId = 0;     // first particle id of event spawns (SpawnFromEvents)
-    Vec3 spawnOrigin{};           // emitter origin in simulation space
-    Vec3 originShift{};           // floating-origin delta subtracted from every particle
-    WorldPos simOrigin{};         // absolute position of the simulation-space origin (physics hook)
+    cysokl::f32 dt = 1.0f / 60.0f;
+    cysokl::f32 time = 0.0f;
+    cysokl::u32 tick = 0;
+    cysokl::u32 spawnCount = 0;           // timeline spawns this frame
+    cysokl::u32 spawnBaseId = 0;          // first particle id of the timeline spawns
+    cysokl::u32 eventSpawnBaseId = 0;     // first particle id of event spawns (SpawnFromEvents)
+    cyskalyr::Vec3 spawnOrigin{};           // emitter origin in simulation space
+    cyskalyr::Vec3 originShift{};           // floating-origin delta subtracted from every particle
+    cyskalyr::DVec3 simOrigin{};         // absolute position of the simulation-space origin (physics hook)
     bool collisionsEnabled = true;
     bool fluidEnabled = true;
     std::span<const VfxEvent> parentEvents{}; // events of the SpawnFromEvents source emitter
 };
 
 struct CpuSimStats {
-    u32 alive = 0;
-    u32 spawned = 0;
-    u32 eventSpawned = 0;
-    u32 killed = 0;
-    u32 collisions = 0;
-    u32 events = 0;
-    u32 eventsDropped = 0;
-    u32 spawnDropped = 0; // capacity overflow
+    cysokl::u32 alive = 0;
+    cysokl::u32 spawned = 0;
+    cysokl::u32 eventSpawned = 0;
+    cysokl::u32 killed = 0;
+    cysokl::u32 collisions = 0;
+    cysokl::u32 events = 0;
+    cysokl::u32 eventsDropped = 0;
+    cysokl::u32 spawnDropped = 0; // capacity overflow
 };
 
 class CpuParticleSim {
@@ -88,12 +88,12 @@ public:
     // Zero heap allocation.
     void step(const CpuStepContext& ctx);
     // Floating-origin rebase outside step() (SIMD).
-    void applyOriginShift(const Vec3& delta) noexcept;
+    void applyOriginShift(const cyskalyr::Vec3& delta) noexcept;
     void clear() noexcept;
 
     [[nodiscard]] bool initialized() const noexcept { return emitter_ != nullptr; }
-    [[nodiscard]] u32 aliveCount() const noexcept { return alive_; }
-    [[nodiscard]] u32 capacity() const noexcept { return capacity_; }
+    [[nodiscard]] cysokl::u32 aliveCount() const noexcept { return alive_; }
+    [[nodiscard]] cysokl::u32 capacity() const noexcept { return capacity_; }
     [[nodiscard]] const AttributeLayout& layout() const noexcept { return layout_; }
     [[nodiscard]] SimdLevel simdLevel() const noexcept { return level_; }
     [[nodiscard]] const CpuSimStats& stats() const noexcept { return stats_; }
@@ -101,30 +101,30 @@ public:
     [[nodiscard]] const VfxEmitter* emitter() const noexcept { return emitter_; }
 
     // Raw SoA stream (component c of attribute id); empty span if the attribute is absent.
-    [[nodiscard]] std::span<const f32> stream(AttributeId id, u32 component = 0) const noexcept;
-    [[nodiscard]] u32 particleId(u32 index) const noexcept;
-    [[nodiscard]] Vec3 position(u32 index) const noexcept;
-    [[nodiscard]] Vec3 velocity(u32 index) const noexcept;
-    [[nodiscard]] Aabb computeBounds() const noexcept;
+    [[nodiscard]] std::span<const cysokl::f32> stream(AttributeId id, cysokl::u32 component = 0) const noexcept;
+    [[nodiscard]] cysokl::u32 particleId(cysokl::u32 index) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 position(cysokl::u32 index) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 velocity(cysokl::u32 index) const noexcept;
+    [[nodiscard]] cyskalyr::Aabb computeBounds() const noexcept;
 
 private:
     struct Op {
         ModuleType type;
-        u32 moduleIndex;
-        u32 aux; // InitMeshSurface: offset of its area CDF in meshCdf_
+        cysokl::u32 moduleIndex;
+        cysokl::u32 aux; // InitMeshSurface: offset of its area CDF in meshCdf_
     };
 
-    [[nodiscard]] f32* s(u32 streamIndex) noexcept { return streams_.data() + static_cast<std::size_t>(streamIndex) * paddedCapacity_; }
-    [[nodiscard]] const f32* s(u32 streamIndex) const noexcept {
+    [[nodiscard]] cysokl::f32* s(cysokl::u32 streamIndex) noexcept { return streams_.data() + static_cast<std::size_t>(streamIndex) * paddedCapacity_; }
+    [[nodiscard]] const cysokl::f32* s(cysokl::u32 streamIndex) const noexcept {
         return streams_.data() + static_cast<std::size_t>(streamIndex) * paddedCapacity_;
     }
-    [[nodiscard]] f32* attr(AttributeId id, u32 c = 0) noexcept { return s(layout_.stream(id) + c); }
+    [[nodiscard]] cysokl::f32* attr(AttributeId id, cysokl::u32 c = 0) noexcept { return s(layout_.stream(id) + c); }
 
-    void updateRange(const CpuStepContext& ctx, u32 begin, u32 end, u32 worker) noexcept;
-    void physicsRange(const CpuStepContext& ctx, const VfxModule& module, u32 begin, u32 end, u32 worker) noexcept;
-    void emitEvent(VfxEventType type, u32 index, const CpuStepContext& ctx, u32& budget) noexcept;
-    void copyParticle(u32 dst, u32 src) noexcept;
-    void initParticle(u32 index, u32 id, const Vec3& origin, const Vec3& inheritVelocity, const CpuStepContext& ctx) noexcept;
+    void updateRange(const CpuStepContext& ctx, cysokl::u32 begin, cysokl::u32 end, cysokl::u32 worker) noexcept;
+    void physicsRange(const CpuStepContext& ctx, const VfxModule& module, cysokl::u32 begin, cysokl::u32 end, cysokl::u32 worker) noexcept;
+    void emitEvent(VfxEventType type, cysokl::u32 index, const CpuStepContext& ctx, cysokl::u32& budget) noexcept;
+    void copyParticle(cysokl::u32 dst, cysokl::u32 src) noexcept;
+    void initParticle(cysokl::u32 index, cysokl::u32 id, const cyskalyr::Vec3& origin, const cyskalyr::Vec3& inheritVelocity, const CpuStepContext& ctx) noexcept;
 
     const VfxEmitter* emitter_ = nullptr;
     CpuSimConfig config_{};
@@ -132,9 +132,9 @@ private:
     const void* kernels_ = nullptr; // simd::Kernels
     const IVfxVelocityField* velocityField_ = nullptr;
     AttributeLayout layout_{};
-    u32 capacity_ = 0;
-    u32 paddedCapacity_ = 0;
-    u32 alive_ = 0;
+    cysokl::u32 capacity_ = 0;
+    cysokl::u32 paddedCapacity_ = 0;
+    cysokl::u32 alive_ = 0;
     std::size_t moduleCount_ = 0;
     std::vector<Op> spawnOps_;
     std::vector<Op> initOps_;
@@ -144,18 +144,18 @@ private:
     const EmitEventOnDeath* onDeath_ = nullptr;
     const EmitEventOnCollision* onCollision_ = nullptr;
     const SpawnFromEvents* spawnFromEvents_ = nullptr;
-    std::vector<f32> meshCdf_; // InitMeshSurface area CDF (built in initialize)
+    std::vector<cysokl::f32> meshCdf_; // InitMeshSurface area CDF (built in initialize)
 
-    AlignedArray<f32> streams_;
-    AlignedArray<u32> flags_;
-    AlignedArray<f32> colSpeed_;
-    AlignedArray<f32> colNx_;
-    AlignedArray<f32> colNy_;
-    AlignedArray<f32> colNz_;
+    AlignedArray<cysokl::f32> streams_;
+    AlignedArray<cysokl::u32> flags_;
+    AlignedArray<cysokl::f32> colSpeed_;
+    AlignedArray<cysokl::f32> colNx_;
+    AlignedArray<cysokl::f32> colNy_;
+    AlignedArray<cysokl::f32> colNz_;
     AlignedArray<VfxCollisionQuery> queries_;
     AlignedArray<VfxCollisionHit> hits_;
     AlignedArray<VfxEvent> events_;
-    u32 eventCount_ = 0;
+    cysokl::u32 eventCount_ = 0;
     CpuSimStats stats_{};
 };
 

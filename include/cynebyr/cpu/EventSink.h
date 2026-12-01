@@ -13,7 +13,7 @@
 
 namespace cynebyr {
 
-enum class VfxEventType : u32 {
+enum class VfxEventType : cysokl::u32 {
     Spawn = gpu::CYN_EVENT_SPAWN,
     Death = gpu::CYN_EVENT_DEATH,
     Collision = gpu::CYN_EVENT_COLLISION,
@@ -22,19 +22,19 @@ enum class VfxEventType : u32 {
 
 struct VfxEvent {
     VfxEventType type = VfxEventType::Spawn;
-    u32 emitterIndex = 0;
-    u32 particleId = 0;
-    u32 tick = 0;
-    Vec3 position{};    // simulation space
-    f32 age = 0.0f;
-    Vec3 velocity{};
-    f32 impactSpeed = 0.0f;
-    Vec3 normal{};
-    f32 lifetime = 0.0f;
-    u32 instance = 0;   // VfxWorld instance handle (0 for standalone simulators)
-    u32 reserved = 0;
+    cysokl::u32 emitterIndex = 0;
+    cysokl::u32 particleId = 0;
+    cysokl::u32 tick = 0;
+    cyskalyr::Vec3 position{};    // simulation space
+    cysokl::f32 age = 0.0f;
+    cyskalyr::Vec3 velocity{};
+    cysokl::f32 impactSpeed = 0.0f;
+    cyskalyr::Vec3 normal{};
+    cysokl::f32 lifetime = 0.0f;
+    cysokl::u32 instance = 0;   // VfxWorld instance handle (0 for standalone simulators)
+    cysokl::u32 reserved = 0;
     SystemId system{};
-    WorldPos worldPosition{}; // absolute LWC position (filled by VfxWorld)
+    cyskalyr::DVec3 worldPosition{}; // absolute LWC position (filled by VfxWorld)
 };
 
 class IVfxEventSink {
@@ -59,7 +59,7 @@ public:
     void setFixedCapacity(bool fixed) noexcept { fixedCapacity_ = fixed; }
     void clear() noexcept { events_.clear(); }
     [[nodiscard]] const std::vector<VfxEvent>& events() const noexcept { return events_; }
-    [[nodiscard]] u64 overflow() const noexcept { return overflow_; }
+    [[nodiscard]] cysokl::u64 overflow() const noexcept { return overflow_; }
     [[nodiscard]] std::size_t count(VfxEventType t) const noexcept {
         std::size_t n = 0;
         for (const VfxEvent& e : events_) {
@@ -70,7 +70,7 @@ public:
 
 private:
     std::vector<VfxEvent> events_;
-    u64 overflow_ = 0;
+    cysokl::u64 overflow_ = 0;
     bool fixedCapacity_ = false;
 };
 
@@ -81,7 +81,7 @@ private:
     g.normalLifetime = {e.normal.x, e.normal.y, e.normal.z, e.lifetime};
     g.emitterIndex = e.emitterIndex;
     g.particleId = e.particleId;
-    g.type = static_cast<u32>(e.type);
+    g.type = static_cast<cysokl::u32>(e.type);
     g.tick = e.tick;
     return g;
 }

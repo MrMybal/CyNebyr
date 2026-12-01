@@ -1,4 +1,5 @@
 #include "cynebyr/fluid/CpuFluidSim.h"
+#include "../core/Prelude.h"
 
 #include <algorithm>
 #include <cmath>

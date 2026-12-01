@@ -19,35 +19,35 @@
 namespace cynebyr::vkr {
 
 struct BufferId {
-    u32 value = 0xFFFFFFFFu;
+    cysokl::u32 value = 0xFFFFFFFFu;
     [[nodiscard]] bool valid() const noexcept { return value != 0xFFFFFFFFu; }
 };
 struct LayoutId {
-    u32 value = 0xFFFFFFFFu;
+    cysokl::u32 value = 0xFFFFFFFFu;
     [[nodiscard]] bool valid() const noexcept { return value != 0xFFFFFFFFu; }
 };
 struct PipelineId {
-    u32 value = 0xFFFFFFFFu;
+    cysokl::u32 value = 0xFFFFFFFFu;
     [[nodiscard]] bool valid() const noexcept { return value != 0xFFFFFFFFu; }
 };
 struct BindingSetId {
-    u32 value = 0xFFFFFFFFu;
+    cysokl::u32 value = 0xFFFFFFFFu;
     [[nodiscard]] bool valid() const noexcept { return value != 0xFFFFFFFFu; }
 };
 
-enum class BufferKind : u8 {
+enum class BufferKind : cysokl::u8 {
     Storage = 0,           // device local, storage + transfer + indirect
     Uniform = 1,           // host visible, persistently mapped
     StorageHostVisible = 2, // host visible storage (readback rings)
 };
 
 struct LayoutBinding {
-    u32 binding = 0;
+    cysokl::u32 binding = 0;
     bool uniform = false;
 };
 
 struct BufferBinding {
-    u32 binding = 0;
+    cysokl::u32 binding = 0;
     BufferId buffer{};
 };
 
@@ -55,17 +55,17 @@ struct RunnerConfig {
     bool enableValidation = true;
     bool requireValidation = false;
     bool synchronizationValidation = true;
-    u32 maxTimestamps = 64;
+    cysokl::u32 maxTimestamps = 64;
 };
 
 struct RunnerInfo {
     std::string deviceName;
-    u32 apiVersion = 0;
-    u32 vendorId = 0;
+    cysokl::u32 apiVersion = 0;
+    cysokl::u32 vendorId = 0;
     bool validation = false;
     bool synchronizationValidation = false;
     bool rayQuery = false;
-    f64 timestampPeriodNs = 1.0;
+    cysokl::f64 timestampPeriodNs = 1.0;
 };
 
 class VulkanRunner {
@@ -81,17 +81,17 @@ public:
     [[nodiscard]] const RunnerInfo& info() const noexcept;
 
     // Validation layer statistics (debug utils messenger).
-    [[nodiscard]] u32 validationErrors() const noexcept;
-    [[nodiscard]] u32 validationWarnings() const noexcept;
-    [[nodiscard]] u32 loaderWarnings() const noexcept; // non-layer (loader) warnings, informational
+    [[nodiscard]] cysokl::u32 validationErrors() const noexcept;
+    [[nodiscard]] cysokl::u32 validationWarnings() const noexcept;
+    [[nodiscard]] cysokl::u32 loaderWarnings() const noexcept; // non-layer (loader) warnings, informational
     [[nodiscard]] const std::vector<std::string>& validationMessages() const noexcept;
 
     // Resources.
-    [[nodiscard]] BufferId createBuffer(u64 bytes, BufferKind kind, const char* debugName = nullptr);
+    [[nodiscard]] BufferId createBuffer(cysokl::u64 bytes, BufferKind kind, const char* debugName = nullptr);
     [[nodiscard]] void* mapped(BufferId id) noexcept; // Uniform / StorageHostVisible only
-    [[nodiscard]] u64 bufferSize(BufferId id) const noexcept;
-    [[nodiscard]] Status upload(BufferId id, const void* data, u64 bytes, u64 offset = 0);
-    [[nodiscard]] Status download(BufferId id, void* data, u64 bytes, u64 offset = 0);
+    [[nodiscard]] cysokl::u64 bufferSize(BufferId id) const noexcept;
+    [[nodiscard]] Status upload(BufferId id, const void* data, cysokl::u64 bytes, cysokl::u64 offset = 0);
+    [[nodiscard]] Status download(BufferId id, void* data, cysokl::u64 bytes, cysokl::u64 offset = 0);
 
     [[nodiscard]] LayoutId createLayout(const std::vector<LayoutBinding>& bindings);
     [[nodiscard]] Status createComputePipeline(LayoutId layout, const std::filesystem::path& spirv,
@@ -100,15 +100,15 @@ public:
 
     // Command recording (one primary command buffer, submitted synchronously).
     void begin();
-    void dispatch(PipelineId pipeline, BindingSetId set, u32 x, u32 y = 1, u32 z = 1);
-    void dispatchIndirect(PipelineId pipeline, BindingSetId set, BufferId args, u64 offset);
+    void dispatch(PipelineId pipeline, BindingSetId set, cysokl::u32 x, cysokl::u32 y = 1, cysokl::u32 z = 1);
+    void dispatchIndirect(PipelineId pipeline, BindingSetId set, BufferId args, cysokl::u64 offset);
     void barrier();
-    void copyBuffer(BufferId src, BufferId dst, u64 bytes, u64 srcOffset = 0, u64 dstOffset = 0);
-    void fillBuffer(BufferId dst, u32 value);
-    void timestamp(u32 index);
+    void copyBuffer(BufferId src, BufferId dst, cysokl::u64 bytes, cysokl::u64 srcOffset = 0, cysokl::u64 dstOffset = 0);
+    void fillBuffer(BufferId dst, cysokl::u32 value);
+    void timestamp(cysokl::u32 index);
     [[nodiscard]] Status submitAndWait();
     // Milliseconds between two timestamps of the last submission.
-    [[nodiscard]] f64 elapsedMs(u32 beginIndex, u32 endIndex) const;
+    [[nodiscard]] cysokl::f64 elapsedMs(cysokl::u32 beginIndex, cysokl::u32 endIndex) const;
 
 private:
     struct Impl;

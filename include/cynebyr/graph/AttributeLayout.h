@@ -10,7 +10,7 @@
 namespace cynebyr {
 // Size of a particle that no InitSize module sets: 100 cm (the former 1 m). Sprites and lights use the
 // size as a length; ribbons multiply it by BindRibbon::width, meshes by BindMesh::scale.
-inline constexpr f32 kDefaultParticleSize = 100.0f;
+inline constexpr cysokl::f32 kDefaultParticleSize = 100.0f;
 } // namespace cynebyr
 
 #include <array>
@@ -18,7 +18,7 @@ inline constexpr f32 kDefaultParticleSize = 100.0f;
 
 namespace cynebyr {
 
-enum class AttributeId : u8 {
+enum class AttributeId : cysokl::u8 {
     Position = 0,     // float3
     Velocity = 1,     // float3
     Age = 2,          // float
@@ -33,14 +33,14 @@ enum class AttributeId : u8 {
     Count = 11,
 };
 
-using AttributeMask = u32;
+using AttributeMask = cysokl::u32;
 
-[[nodiscard]] constexpr AttributeMask attrBit(AttributeId id) noexcept { return 1u << static_cast<u32>(id); }
+[[nodiscard]] constexpr AttributeMask attrBit(AttributeId id) noexcept { return 1u << static_cast<cysokl::u32>(id); }
 
 struct AttributeInfo {
     AttributeId id;
     std::string_view name;
-    u8 components;
+    cysokl::u8 components;
     bool isUint;
 };
 
@@ -67,7 +67,7 @@ inline constexpr AttributeMask kMandatoryAttributes = attrBit(AttributeId::Posit
                                                      attrBit(AttributeId::Age) | attrBit(AttributeId::Lifetime) |
                                                      attrBit(AttributeId::ParticleId);
 
-inline constexpr u32 kInvalidStream = 0xFFFFFFFFu;
+inline constexpr cysokl::u32 kInvalidStream = 0xFFFFFFFFu;
 
 class AttributeLayout {
 public:
@@ -77,13 +77,13 @@ public:
     [[nodiscard]] constexpr AttributeMask mask() const noexcept { return mask_; }
     [[nodiscard]] constexpr bool has(AttributeId id) const noexcept { return (mask_ & attrBit(id)) != 0; }
     // First stream of an attribute (component c lives at stream(id) + c), kInvalidStream if absent.
-    [[nodiscard]] constexpr u32 stream(AttributeId id) const noexcept { return firstStream_[static_cast<std::size_t>(id)]; }
-    [[nodiscard]] constexpr u32 streamCount() const noexcept { return streamCount_; }
-    [[nodiscard]] constexpr u32 bytesPerParticle() const noexcept { return streamCount_ * 4u; }
+    [[nodiscard]] constexpr cysokl::u32 stream(AttributeId id) const noexcept { return firstStream_[static_cast<std::size_t>(id)]; }
+    [[nodiscard]] constexpr cysokl::u32 streamCount() const noexcept { return streamCount_; }
+    [[nodiscard]] constexpr cysokl::u32 bytesPerParticle() const noexcept { return streamCount_ * 4u; }
     [[nodiscard]] constexpr bool operator==(const AttributeLayout& o) const noexcept { return mask_ == o.mask_; }
 
     // Capacity rounded so every stream starts 64-byte aligned (16 floats).
-    [[nodiscard]] static constexpr u32 paddedCapacity(u32 capacity) noexcept { return (capacity + 15u) / 16u * 16u; }
+    [[nodiscard]] static constexpr cysokl::u32 paddedCapacity(cysokl::u32 capacity) noexcept { return (capacity + 15u) / 16u * 16u; }
 
 private:
     constexpr void build(AttributeMask mask) noexcept {
@@ -100,8 +100,8 @@ private:
     }
 
     AttributeMask mask_ = 0;
-    u32 streamCount_ = 0;
-    std::array<u32, static_cast<std::size_t>(AttributeId::Count)> firstStream_{};
+    cysokl::u32 streamCount_ = 0;
+    std::array<cysokl::u32, static_cast<std::size_t>(AttributeId::Count)> firstStream_{};
 };
 
 } // namespace cynebyr
