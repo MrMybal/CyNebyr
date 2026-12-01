@@ -13,23 +13,24 @@
 #define CYN_USE_LIGHTS 0
 #endif
 
-// Orthonormal basis oriented along the velocity, rolled by `rotation`, scaled uniformly.
+// Orthonormal basis that puts the mesh's local up (+Z) along the velocity, rolled by `rotation`, scaled
+// uniformly (docs/FrameAndUnits.md: same physical orientation as before the change of frame).
 float3x3 cynParticleBasis(float3 velocity, float rotation, float scale)
 {
     float3 f = cynNormalizeSafe(velocity);
     if (dot(f, f) < 0.5)
-        f = float3(0.0, 1.0, 0.0);
-    float3 helper = abs(f.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    float3 t = cynNormalizeSafe(cross(helper, f));
-    float3 b = cross(f, t);
+        f = CYN_WORLD_UP;
+    float3 helper = abs(f.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+    float3 t = cynNormalizeSafe(cross(f, helper));
+    float3 b = cross(t, f);
     float s = sin(rotation);
     float c = cos(rotation);
     float3 t2 = t * c + b * s;
     float3 b2 = b * c - t * s;
-    // Columns: x = t2, y = f, z = b2.
-    return float3x3(t2.x * scale, f.x * scale, b2.x * scale,
-                    t2.y * scale, f.y * scale, b2.y * scale,
-                    t2.z * scale, f.z * scale, b2.z * scale);
+    // Columns: x = -b2, y = t2, z = f.
+    return float3x3(-b2.x * scale, t2.x * scale, f.x * scale,
+                    -b2.y * scale, t2.y * scale, f.y * scale,
+                    -b2.z * scale, t2.z * scale, f.z * scale);
 }
 
 #if CYN_USE_MESH
@@ -60,8 +61,8 @@ CynMeshVaryings cynBuildMeshVertex(uint vertexId, float3 simPos, float3 velocity
     float3 camPos = simPos + gRender.simToCamera.xyz + world;
     float3 prevCamPos = simPos - velocity * gRender.cameraUp.w + gRender.prevSimToCamera.xyz + world;
     CynMeshVaryings o;
-    o.currClip = cynTransformRows(gRender.viewProj[0], gRender.viewProj[1], gRender.viewProj[2], gRender.viewProj[3], camPos);
-    o.prevClip = cynTransformRows(gRender.prevViewProj[0], gRender.prevViewProj[1], gRender.prevViewProj[2],
+    o.currClip = cynTransformColumns(gRender.viewProj[0], gRender.viewProj[1], gRender.viewProj[2], gRender.viewProj[3], camPos);
+    o.prevClip = cynTransformColumns(gRender.prevViewProj[0], gRender.prevViewProj[1], gRender.prevViewProj[2],
                                   gRender.prevViewProj[3], prevCamPos);
     o.position = o.currClip;
     o.normal = cynNormalizeSafe(mul(m, n));

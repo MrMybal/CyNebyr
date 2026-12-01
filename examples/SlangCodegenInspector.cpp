@@ -23,11 +23,11 @@ VfxSystem demoSystem() {
     e.target = SimTarget::Gpu;
     e.capacity = 100000;
     e.add(SpawnRate{2000.0f});
-    e.add(InitSphere{{0.0f, 0.0f, 0.0f}, 0.3f, 0u, 0.5f, 1.5f});
+    e.add(InitSphere{{0.0f, 0.0f, 0.0f}, 30.0f, 0u, 50.0f, 150.0f});
     e.add(InitLifetime{1.0f, 3.0f});
-    e.add(InitSize{0.01f, 0.03f});
-    e.add(Gravity{{0.0f, 1.0f, 0.0f}});
-    e.add(CurlNoise3D{1.5f, 0.8f, {0.0f, 0.5f, 0.0f}});
+    e.add(InitSize{1.0f, 3.0f});
+    e.add(Gravity{{0.0f, 0.0f, 100.0f}});
+    e.add(CurlNoise3D{150.0f, 0.008f, {0.0f, 0.0f, 0.5f}});
     e.add(CurveSizeOverLife{FloatCurve::linear(1.0f, 0.0f)});
     e.add(GradientColorOverLife{ColorGradient::twoKeys({1.0f, 0.8f, 0.3f, 1.0f}, {0.8f, 0.1f, 0.0f, 0.0f}), {4, 4, 4, 1}});
     e.add(EmitEventOnDeath{64u});

@@ -68,7 +68,7 @@ struct GpuFrameConstants {
     float4 originShift;   // xyz = floating-origin delta subtracted from WorldSpace particles this frame
     float4 emitterOrigin; // xyz = emitter spawn origin in simulation space
     float4 simToCamera;   // xyz = offset simulation space -> camera-relative render space
-    float4 viewProj[4];   // camera-relative view-projection rows (clip = dot(row_i, float4(p,1)))
+    float4 viewProj[4];   // camera-relative view-projection columns (clip = sum_i col_i * float4(p,1)[i])
     float4 depthParams;   // x = width, y = height, z = Hi-Z mip count, w = near plane (reversed-Z infinite projection)
     uint4 eventSpawn;     // x = particles per parent event, y = event type filter, z = max event spawns, w = first event-spawn particle id
     float4 eventSpawnParams; // x = velocity inheritance, y = parent event buffer capacity, zw = reserved
@@ -144,7 +144,7 @@ CYN_CONST(uint, CYN_TABLE_VOLUME_GRID, 4u);
 
 // Per-view uniform block of the render entry points (sprites, ribbons, meshes). 256 bytes.
 struct GpuRenderConstants {
-    float4 viewProj[4];      // camera-relative view-projection rows (current frame, jittered)
+    float4 viewProj[4];      // camera-relative view-projection columns (current frame, jittered)
     float4 prevViewProj[4];  // previous frame (motion vectors)
     float4 cameraRight;      // xyz = camera right (world orientation), w = time
     float4 cameraUp;         // xyz = camera up, w = dt

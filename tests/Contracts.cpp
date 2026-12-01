@@ -139,16 +139,17 @@ TEST_CASE("value noise derivatives and curl noise are consistent / divergence-fr
 }
 
 TEST_CASE("vector field samples trilinearly and clamps") {
+    // A 1 m cube (100 cm); the field direction grows along +Y (cell index y), sampled along +Y.
     VectorField3D f;
     f.nx = f.ny = f.nz = 2;
-    f.boundsMin = {0, 0, 0};
-    f.boundsMax = {1, 1, 1};
+    f.boundsMin = {-100, 0, 0};
+    f.boundsMax = {0, 100, 100};
     f.data.assign(8, Vec3{0, 0, 0});
     for (u32 i = 0; i < 8; ++i) {
-        f.data[i] = Vec3{static_cast<f32>(i & 1u), 0.0f, 0.0f};
+        f.data[i] = Vec3{0.0f, static_cast<f32>((i >> 1) & 1u), 0.0f};
     }
-    CHECK_NEAR(f.sample({0.25f, 0.5f, 0.5f}).x, 0.25f, 1e-6);
-    CHECK_NEAR(f.sample({5.0f, 0.5f, 0.5f}).x, 1.0f, 1e-6);
+    CHECK_NEAR(f.sample({-50.0f, 25.0f, 50.0f}).y, 0.25f, 1e-6);
+    CHECK_NEAR(f.sample({-50.0f, 500.0f, 50.0f}).y, 1.0f, 1e-6);
 }
 
 TEST_CASE("module reflection tables are complete") {
@@ -242,31 +243,32 @@ VfxSystem makeEverythingSystem() {
     sparks.capacity = 4096;
     sparks.seed = 99;
     sparks.lod.cullBehavior = CullBehavior::TickLowRate;
-    sparks.lod.distances = {10.0f, 20.0f, 30.0f};
+    sparks.lod.distances = {1000.0f, 2000.0f, 3000.0f}; // cm
     for (u32 i = 0; i < static_cast<u32>(ModuleType::Count); ++i) {
         sparks.graph.addModule(makeModule(static_cast<ModuleType>(i)));
     }
     // Non-default payloads for every special field type.
     std::get<InitMeshSurface>(sparks.graph[static_cast<u32>(ModuleType::InitMeshSurface)]).triangles = {
-        {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
+        {0, 0, 0}, {0, 0, 100}, {0, 100, 0}, {-100, 0, 0}, {-100, 0, 100}, {-100, 100, 0}}; // cm, clockwise
     VectorField3D& vf = std::get<VectorField>(sparks.graph[static_cast<u32>(ModuleType::VectorField)]).field;
     vf.nx = vf.ny = vf.nz = 2;
-    vf.data.assign(8, Vec3{0.5f, -1.0f, 2.0f});
+    vf.data.assign(8, Vec3{-2.0f, 0.5f, -1.0f}); // unit-free directions
     FloatCurve& curve = std::get<CurveSizeOverLife>(sparks.graph[static_cast<u32>(ModuleType::CurveSizeOverLife)]).curve;
     curve.keyCount = 3;
     curve.setKey(1, 0.3f, 4.0f);
     std::get<SpawnFromEvents>(sparks.graph[static_cast<u32>(ModuleType::SpawnFromEvents)]).sourceEmitter = "Parent";
-    std::get<Gravity>(sparks.graph[static_cast<u32>(ModuleType::Gravity)]).acceleration = {1.0f, 2.0f, 3.0f};
+    std::get<Gravity>(sparks.graph[static_cast<u32>(ModuleType::Gravity)]).acceleration = {-300.0f, 100.0f, 200.0f};
 
     VfxEmitter& smoke = sys.addEmitter(VfxEmitter{});
     smoke.name = "Smoke";
-    smoke.add(SpawnRate{3.0f}).add(InitBox{}).add(BindVolume{"Plume", 2.0f, 0.5f, 1.5f});
+    smoke.add(SpawnRate{3.0f}).add(InitBox{}).add(BindVolume{"Plume", 0.02f, 0.5f, 0.015f});
 
     FluidGridDesc fluid;
     fluid.name = "Plume";
     fluid.target = SimTarget::Gpu;
-    fluid.dimZ = 1;
+    fluid.dimX = 1; // 2D grid (Y-Z plane)
     fluid.sources.push_back(FluidSource{});
+    fluid.sources.back().position.x = fluid.cellSize * 0.5f; // 2D: x of a source is the cell centre
     fluid.sources.back().fuelRate = 3.0f;
     sys.addFluid(fluid);
 
@@ -338,10 +340,10 @@ TEST_CASE("gameplay parameters drive module fields without topology change") {
     CHECK(sys.setParam("Missing", Vec4{}).code() == StatusCode::NotFound);
     Vec4 v;
     CHECK(getModuleField(sys.findEmitter("Sparks")->graph[static_cast<u32>(ModuleType::Gravity)], "acceleration", v));
-    CHECK(v.x == 1.0f && v.y == 2.0f && v.z == 3.0f);
+    CHECK(v.x == -300.0f && v.y == 100.0f && v.z == 200.0f);
     VfxModule m = Drag{};
-    CHECK(setModuleField(m, "wind", Vec4{1, 2, 3, 0}));
-    CHECK(std::get<Drag>(m).wind == (Vec3{1, 2, 3}));
+    CHECK(setModuleField(m, "wind", Vec4{-300, 100, 200, 0}));
+    CHECK(std::get<Drag>(m).wind == (Vec3{-300, 100, 200}));
     CHECK(!setModuleField(m, "nope", Vec4{}));
 }
 

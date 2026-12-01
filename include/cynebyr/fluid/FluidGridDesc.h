@@ -1,6 +1,7 @@
 #pragma once
 
-// Eulerian smoke / fire grid configuration (2D when dimZ == 1, 3D otherwise).
+// Eulerian smoke / fire grid configuration (2D when dimX == 1: the vertical Y-Z plane; 3D otherwise).
+// Lengths in cm (docs/FrameAndUnits.md).
 // Simulated by CpuFluidSim (reference) and FluidGrid2D3D.slang (GPU); packed into
 // gpu::GpuFluidGridDesc by packFluidGridDesc().
 
@@ -12,9 +13,9 @@
 namespace cynebyr {
 
 struct FluidSource {
-    Vec3 position{0.0f, 0.0f, 0.0f}; // grid space (metres from the grid min corner)
-    f32 radius = 0.5f;
-    Vec3 velocity{0.0f, 0.0f, 0.0f};
+    Vec3 position{0.0f, 0.0f, 0.0f}; // grid space (cm from the grid min corner)
+    f32 radius = 50.0f;
+    Vec3 velocity{0.0f, 0.0f, 0.0f}; // cm/s
     f32 velocityRate = 0.0f;   // 1/s blend towards `velocity`
     f32 densityRate = 1.0f;    // density added per second at the centre
     f32 temperature = 0.0f;    // target temperature (K above ambient)
@@ -40,19 +41,19 @@ struct FluidSource {
 struct FluidGridDesc {
     std::string name = "Fluid";
     SimTarget target = SimTarget::Cpu;
-    u32 dimX = 32;
+    u32 dimX = 32;               // 1 = 2D grid (Y-Z plane)
     u32 dimY = 32;
-    u32 dimZ = 32;               // 1 = 2D grid
-    f32 cellSize = 0.1f;         // metres
-    Vec3 origin{-1.6f, 0.0f, -1.6f}; // grid min corner in system/emitter space
+    u32 dimZ = 32;
+    f32 cellSize = 10.0f;        // cm
+    Vec3 origin{-160.0f, -160.0f, 0.0f}; // grid min corner in system/emitter space
     f32 velocityDissipation = 0.05f;   // 1/s exponential decay
     f32 densityDissipation = 0.2f;
     f32 temperatureDissipation = 0.8f;
     f32 fuelDissipation = 0.5f;
-    f32 densityWeight = 0.05f;   // alpha: smoke weight pulling down
-    f32 temperatureLift = 0.35f; // beta: hot gas buoyancy
+    f32 densityWeight = 5.0f;    // alpha: smoke weight pulling down (cm/s^2 per unit of density)
+    f32 temperatureLift = 35.0f; // beta: hot gas buoyancy (cm/s^2 per unit of temperature)
     f32 ambientTemperature = 0.0f;
-    f32 vorticity = 0.25f;       // vorticity confinement epsilon
+    f32 vorticity = 0.25f;       // vorticity confinement epsilon (times the cell size)
     f32 ignitionTemperature = 0.3f;
     f32 burnRate = 2.0f;         // fuel consumed per second when ignited
     f32 heatRelease = 3.0f;      // temperature gained per unit fuel burnt
@@ -60,11 +61,11 @@ struct FluidGridDesc {
     f32 expansion = 0.5f;        // divergence source per unit fuel burnt (explosions)
     u32 jacobiIterations = 30;
     u32 maccormack = 0;
-    f32 maxVelocity = 50.0f;     // CFL safety clamp (m/s)
-    Vec3 gravityDir{0.0f, -1.0f, 0.0f};
+    f32 maxVelocity = 5000.0f;   // CFL safety clamp (cm/s)
+    Vec3 gravityDir{0.0f, 0.0f, -1.0f};
     std::vector<FluidSource> sources;
 
-    [[nodiscard]] bool is3D() const noexcept { return dimZ > 1; }
+    [[nodiscard]] bool is3D() const noexcept { return dimX > 1; }
     [[nodiscard]] u32 cellCount() const noexcept { return dimX * dimY * dimZ; }
     [[nodiscard]] Vec3 extent() const noexcept {
         return {static_cast<f32>(dimX) * cellSize, static_cast<f32>(dimY) * cellSize, static_cast<f32>(dimZ) * cellSize};

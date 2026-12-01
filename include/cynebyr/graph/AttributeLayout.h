@@ -7,6 +7,12 @@
 
 #include "cynebyr/core/Types.h"
 
+namespace cynebyr {
+// Size of a particle that no InitSize module sets: 100 cm (the former 1 m). Sprites and lights use the
+// size as a length; ribbons multiply it by BindRibbon::width, meshes by BindMesh::scale.
+inline constexpr f32 kDefaultParticleSize = 100.0f;
+} // namespace cynebyr
+
 #include <array>
 #include <string_view>
 

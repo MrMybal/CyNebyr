@@ -31,7 +31,7 @@ VfxEmitter steadyEmitter(u32 capacity, f32 rate, SimTarget target) {
     std::get<SpawnBurst>(e.graph[1]).count = 0;
     // Long-lived particles, generous kill box -> alive count dominated by rate * lifetime.
     *e.graph.find<InitLifetime>() = InitLifetime{1.5f, 2.5f};
-    *e.graph.find<KillBox>() = KillBox{{-1e4f, -1e4f, -1e4f}, {1e4f, 1e4f, 1e4f}, 0u};
+    *e.graph.find<KillBox>() = KillBox{{-1e6f, -1e6f, -1e6f}, {1e6f, 1e6f, 1e6f}, 0u};
     for (VfxModule& m : e.graph.modules()) {
         if (auto* d = std::get_if<EmitEventOnDeath>(&m)) {
             d->maxPerFrame = 256;
@@ -93,7 +93,7 @@ void cpuFluid() {
     std::printf("| threads | ms / step |\n|---|---|\n");
     const VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 64);
     FluidGridDesc d = sys.fluids()[0];
-    d.dimY = 64;
+    d.dimZ = 64; // cube: trim the 1.5x height (Z) of the scene grid
     ThreadPoolJobSystem pool(0);
     for (IJobSystem* jobs : {static_cast<IJobSystem*>(nullptr), static_cast<IJobSystem*>(&pool)}) {
         CpuFluidSim sim;
@@ -134,7 +134,7 @@ void gpuMeasurements() {
     sys.addEmitter(steadyEmitter(1u << 20, 500000.0f, SimTarget::Gpu));
     VfxWorld world;
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera(VfxCamera{.position = {0.0, 2.0, -10.0}});
+    world.setCamera(VfxCamera{.position = {1000.0, 0.0, 200.0}});
     vkr::GpuEmitterSimulation sim;
     const Status s = sim.initialize(runner, world.system(h)->emitters()[0], world.system(h), 0, tc);
     if (!s) {
@@ -166,7 +166,7 @@ void gpuMeasurements() {
 
     const VfxSystem smoke = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 64);
     FluidGridDesc d = smoke.fluids()[0];
-    d.dimY = 64;
+    d.dimZ = 64; // cube: trim the 1.5x height (Z) of the scene grid
     vkr::GpuFluidSimulation fluid;
     if (!fluid.initialize(runner, d, tc)) {
         std::exit(1);

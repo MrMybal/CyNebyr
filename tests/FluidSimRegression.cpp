@@ -37,19 +37,21 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
+// dimX == 1: 2D grid (Y-Z plane). Lengths in cm, Z up.
 FluidGridDesc fireGrid(u32 nx, u32 ny, u32 nz) {
     FluidGridDesc d;
     d.name = "Fire";
     d.dimX = nx;
     d.dimY = ny;
     d.dimZ = nz;
-    d.cellSize = 0.1f;
-    d.origin = {0.0f, 0.0f, 0.0f};
+    d.cellSize = 10.0f;
+    d.origin = {-10.0f * static_cast<f32>(nx), 0.0f, 0.0f}; // min corner: the grid spans x in [-nx * h, 0]
     d.jacobiIterations = 40;
     FluidSource s;
-    s.position = {0.05f * static_cast<f32>(nx), 0.3f, nz > 1 ? 0.05f * static_cast<f32>(nz) : 0.05f};
-    s.radius = 0.35f;
-    s.velocity = {0.0f, 1.0f, 0.0f};
+    // Centred in x (half a cell on a 2D grid) and in y, 30 cm above the floor.
+    s.position = {nx > 1 ? 5.0f * static_cast<f32>(nx) : 5.0f, 5.0f * static_cast<f32>(ny), 30.0f};
+    s.radius = 35.0f;
+    s.velocity = {0.0f, 0.0f, 100.0f};
     s.velocityRate = 3.0f;
     s.densityRate = 3.0f;
     s.temperature = 2.0f;
@@ -59,30 +61,30 @@ FluidGridDesc fireGrid(u32 nx, u32 ny, u32 nz) {
     return d;
 }
 
-// Density-weighted mean height of the smoke.
+// Density-weighted mean height (z, cm) of the smoke.
 f32 smokeHeight(const CpuFluidSim& sim) {
     const FluidGridDesc& d = sim.desc();
     f64 wsum = 0.0;
-    f64 ysum = 0.0;
+    f64 zsum = 0.0;
     for (u32 c = 0; c < sim.cellCount(); ++c) {
-        const u32 y = (c / d.dimX) % d.dimY;
+        const u32 z = c / (d.dimX * d.dimY);
         const f32 rho = sim.scalars()[c].x;
         wsum += rho;
-        ysum += rho * (static_cast<f64>(y) + 0.5) * d.cellSize;
+        zsum += rho * (static_cast<f64>(z) + 0.5) * d.cellSize;
     }
-    return wsum > 0.0 ? static_cast<f32>(ysum / wsum) : 0.0f;
+    return wsum > 0.0 ? static_cast<f32>(zsum / wsum) : 0.0f;
 }
 
 f64 totalVorticity(const CpuFluidSim& sim) {
-    // |curl| in 2D from central differences of the velocity field.
+    // |curl| in 2D (Y-Z plane, dimX == 1) from central differences of the velocity field.
     const FluidGridDesc& d = sim.desc();
     f64 sum = 0.0;
-    for (u32 y = 1; y + 1 < d.dimY; ++y) {
-        for (u32 x = 1; x + 1 < d.dimX; ++x) {
+    for (u32 z = 1; z + 1 < d.dimZ; ++z) {
+        for (u32 y = 1; y + 1 < d.dimY; ++y) {
             const auto v = sim.velocity();
-            const f32 dvy = v[y * d.dimX + x + 1].y - v[y * d.dimX + x - 1].y;
-            const f32 dvx = v[(y + 1) * d.dimX + x].x - v[(y - 1) * d.dimX + x].x;
-            sum += std::fabs(dvy - dvx);
+            const f32 dvz = v[z * d.dimY + y + 1].z - v[z * d.dimY + y - 1].z;
+            const f32 dvy = v[(z + 1) * d.dimY + y].y - v[(z - 1) * d.dimY + y].y;
+            sum += std::fabs(dvz - dvy);
         }
     }
     return sum;
@@ -93,7 +95,7 @@ f64 totalVorticity(const CpuFluidSim& sim) {
 TEST_CASE("3D smoke + fire: 500 stable frames, bounded fields, controlled divergence") {
     CpuFluidSim sim;
     ThreadPoolJobSystem pool(8);
-    CHECK(sim.initialize(fireGrid(32, 48, 32), &pool).isOk());
+    CHECK(sim.initialize(fireGrid(32, 32, 48), &pool).isOk());
     CHECK(sim.desc().is3D());
     f32 worstResidualRatio = 0.0f;
     f32 maxT = 0.0f;
@@ -104,7 +106,7 @@ TEST_CASE("3D smoke + fire: 500 stable frames, bounded fields, controlled diverg
             sim.computeStats();
             const FluidStats& s = sim.stats();
             CHECK_MSG(s.finite, "NaN/Inf at frame " + std::to_string(f));
-            CHECK(s.maxSpeed <= sim.desc().maxVelocity + 1e-3f);
+            CHECK(s.maxSpeed <= sim.desc().maxVelocity + 0.1f);
             CHECK(s.totalDensity > 0.0f && s.totalDensity < 1.0e6f);
             if (s.maxDivergenceBefore > 1e-3f) {
                 worstResidualRatio = cyskalyr::max(worstResidualRatio, s.maxDivergenceAfter / s.maxDivergenceBefore);
@@ -114,20 +116,21 @@ TEST_CASE("3D smoke + fire: 500 stable frames, bounded fields, controlled diverg
         }
     }
     sim.computeStats();
-    std::printf("    3D 32x48x32: density %.1f, max T %.2f, max |v| %.2f m/s, div before %.3f after %.3f (worst ratio %.3f)\n",
+    std::printf("    3D 32x32x48: density %.1f, max T %.2f, max |v| %.2f cm/s, div before %.3f after %.3f (worst ratio %.3f)\n",
                 sim.stats().totalDensity, maxT, sim.stats().maxSpeed, sim.stats().maxDivergenceBefore,
                 sim.stats().maxDivergenceAfter, worstResidualRatio);
     CHECK(worstResidualRatio < 0.5f);
     CHECK(burned);
-    CHECK(smokeHeight(sim) > 1.2f); // buoyant plume rose well above the burner (0.3 m)
+    CHECK(smokeHeight(sim) > 120.0f); // buoyant plume rose well above the burner (30 cm)
 }
 
 TEST_CASE("2D smoke 128x128: 500 stable frames, rising plume, MacCormack variant stable") {
     for (const u32 mc : {0u, 1u}) {
         CpuFluidSim sim;
-        FluidGridDesc d = fireGrid(128, 128, 1);
-        d.cellSize = 0.05f;
-        d.sources[0].position = {3.2f, 0.4f, 0.025f};
+        FluidGridDesc d = fireGrid(1, 128, 128);
+        d.cellSize = 5.0f;
+        d.origin = {-5.0f, 0.0f, 0.0f};
+        d.sources[0].position = {2.5f, 320.0f, 40.0f};
         d.maccormack = mc;
         CHECK(sim.initialize(d).isOk());
         CHECK(!sim.desc().is3D());
@@ -136,16 +139,16 @@ TEST_CASE("2D smoke 128x128: 500 stable frames, rising plume, MacCormack variant
         }
         sim.computeStats();
         CHECK(sim.stats().finite);
-        CHECK(sim.stats().maxSpeed <= d.maxVelocity + 1e-3f);
+        CHECK(sim.stats().maxSpeed <= d.maxVelocity + 0.1f);
         CHECK(sim.stats().maxDivergenceAfter < sim.stats().maxDivergenceBefore);
-        CHECK(smokeHeight(sim) > 1.0f);
+        CHECK(smokeHeight(sim) > 100.0f);
         for (const Vec4& v : sim.velocity()) {
-            CHECK(v.z == 0.0f);
-            if (v.z != 0.0f) {
+            CHECK(v.x == 0.0f);
+            if (v.x != 0.0f) {
                 break;
             }
         }
-        std::printf("    2D 128x128 %s: height %.2f m, max |v| %.2f, div after %.4f\n",
+        std::printf("    2D 128x128 %s: height %.2f cm, max |v| %.2f, div after %.4f\n",
                     mc != 0 ? "MacCormack" : "semi-Lagrangian", smokeHeight(sim), sim.stats().maxSpeed,
                     sim.stats().maxDivergenceAfter);
     }
@@ -156,15 +159,26 @@ TEST_CASE("pressure projection removes the divergence of an arbitrary velocity f
     d.dimX = 32;
     d.dimY = 32;
     d.dimZ = 32;
-    d.cellSize = 0.1f;
+    d.cellSize = 10.0f;
     d.velocityDissipation = d.densityDissipation = d.temperatureDissipation = d.fuelDissipation = 0.0f;
     d.temperatureLift = d.densityWeight = d.vorticity = 0.0f;
     d.jacobiIterations = 80;
     CpuFluidSim sim;
     CHECK(sim.initialize(d).isOk());
     cysokl::Pcg32 rng(9);
-    for (Vec4& v : sim.velocityMutable()) {
-        v = {rng.nextFloat() * 2.0f - 1.0f, rng.nextFloat() * 2.0f - 1.0f, rng.nextFloat() * 2.0f - 1.0f, 0.0f};
+    // The same random field as before the change of frame: the former cells (a, b, c) are visited in
+    // the former memory order and drawn (u, v, w) in m/s; the former cell (a, b, c) is the cell
+    // (31 - c, a, b) and the former velocity (u, v, w) is (-w, u, v) * 100 cm/s.
+    auto field = sim.velocityMutable();
+    for (u32 c = 0; c < 32; ++c) {
+        for (u32 b = 0; b < 32; ++b) {
+            for (u32 a = 0; a < 32; ++a) {
+                const f32 u = rng.nextFloat() * 2.0f - 1.0f;
+                const f32 v = rng.nextFloat() * 2.0f - 1.0f;
+                const f32 w = rng.nextFloat() * 2.0f - 1.0f;
+                field[(31u - c) + a * 32u + b * 32u * 32u] = {-w * 100.0f, u * 100.0f, v * 100.0f, 0.0f};
+            }
+        }
     }
     sim.step(1e-4f); // negligible advection, one full projection
     sim.computeStats();
@@ -173,8 +187,8 @@ TEST_CASE("pressure projection removes the divergence of an arbitrary velocity f
 }
 
 TEST_CASE("vorticity confinement adds swirl; combustion converts fuel into heat and smoke") {
-    FluidGridDesc base = fireGrid(64, 64, 1);
-    base.sources[0].position = {3.2f, 0.4f, 0.05f};
+    FluidGridDesc base = fireGrid(1, 64, 64);
+    base.sources[0].position = {5.0f, 320.0f, 40.0f};
     FluidGridDesc noVort = base;
     noVort.vorticity = 0.0f;
     base.vorticity = 2.0f;
@@ -209,7 +223,7 @@ TEST_CASE("determinism (1 thread == N threads) and zero allocation in step()") {
     ThreadPoolJobSystem pool(6);
     CpuFluidSim s1;
     CpuFluidSim s2;
-    const FluidGridDesc d = fireGrid(20, 30, 20);
+    const FluidGridDesc d = fireGrid(20, 20, 30);
     CHECK(s1.initialize(d).isOk());
     CHECK(s2.initialize(d, &pool).isOk());
     for (int f = 0; f < 30; ++f) {
@@ -237,23 +251,23 @@ TEST_CASE("fluid -> particle coupling: embers are carried up by the plume (VfxWo
         VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 20);
         sys.findEmitter("Embers")->graph.find<SampleFluidVelocity>()->strength = couplingStrength;
         VfxWorld world;
-        const VfxInstanceHandle h = world.spawn(sys, {500.0, 0.0, 0.0});
-        world.setCamera(VfxCamera{.position = {500.0, 1.0, -6.0}});
+        const VfxInstanceHandle h = world.spawn(sys, {0.0, 50000.0, 0.0});
+        world.setCamera(VfxCamera{.position = {600.0, 50000.0, 100.0}});
         for (int f = 0; f < 150; ++f) {
             world.tick(1.0f / 60.0f);
         }
         const CpuParticleSim* sim = world.cpuSimulator(h, 0);
-        f64 y = 0.0;
+        f64 z = 0.0;
         for (u32 i = 0; i < sim->aliveCount(); ++i) {
-            y += sim->position(i).y;
+            z += sim->position(i).z;
         }
         CHECK(world.cpuFluid(h, 0) != nullptr);
-        return sim->aliveCount() > 0 ? y / sim->aliveCount() : 0.0;
+        return sim->aliveCount() > 0 ? z / sim->aliveCount() : 0.0;
     };
     const f64 coupled = runEmbers(3.0f);
     const f64 uncoupled = runEmbers(0.0f);
-    std::printf("    mean ember height: coupled %.2f m, uncoupled %.2f m\n", coupled, uncoupled);
-    CHECK(coupled > uncoupled + 0.1);
+    std::printf("    mean ember height: coupled %.2f cm, uncoupled %.2f cm\n", coupled, uncoupled);
+    CHECK(coupled > uncoupled + 10.0);
 }
 
 TEST_CASE("blackbody emission and GPU descriptor packing") {
@@ -266,14 +280,14 @@ TEST_CASE("blackbody emission and GPU descriptor packing") {
     CHECK(fireEmission(0.0f, 1.0f).x == 0.0f);
     CHECK(fireEmission(2.0f, 1.0f).x > fireEmission(1.0f, 1.0f).x);
 
-    const FluidGridDesc d = fireGrid(16, 24, 8);
+    const FluidGridDesc d = fireGrid(8, 16, 24);
     const gpu::GpuFluidGridDesc g = packFluidGridDesc(d, 0.016f, 1.5f);
-    CHECK(g.dims.x == 16u && g.dims.y == 24u && g.dims.z == 8u && g.dims.w == 1u);
-    CHECK(g.cellDt.z == 1.0f / 0.1f && g.cellDt.y == 0.016f && g.cellDt.w == 1.5f);
+    CHECK(g.dims.x == 8u && g.dims.y == 16u && g.dims.z == 24u && g.dims.w == 1u);
+    CHECK(g.cellDt.z == 1.0f / 10.0f &&g.cellDt.y == 0.016f && g.cellDt.w == 1.5f);
     CHECK(g.solver.x == 40u && g.solver.z == 1u);
     std::vector<gpu::GpuFluidSource> src;
     packFluidSources(d, src);
-    CHECK(src.size() == 1 && src[0].positionRadius.w == 0.35f && src[0].pulse.x == 1.0f);
+    CHECK(src.size() == 1 && src[0].positionRadius.w == 35.0f && src[0].pulse.x == 1.0f);
 }
 
 CYN_TEST_MAIN("cynebyr_fluid_sim")

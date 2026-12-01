@@ -14,9 +14,10 @@
 namespace cynebyr {
 
 // A named float4 parameter gameplay can drive at runtime.
+// The Vec4 (aligned on 16 bytes) comes first: no padding, no MSVC C4324 in any configuration.
 struct ExposedParam {
-    std::string name;
     Vec4 value{0.0f, 0.0f, 0.0f, 0.0f};
+    std::string name;
     bool operator==(const ExposedParam&) const = default;
 };
 

@@ -83,7 +83,7 @@ void csVolumeRaymarch(uint3 tid : SV_DispatchThreadID)
         return;
     float2 ndc = (float2(px) + 0.5) / float2(float(gVolume.params.x), float(gVolume.params.y)) * 2.0 - 1.0;
     // Reversed-Z: device depth 1 = near plane, 0 = infinity.
-    float4 hNear = cynTransformRows(gVolume.invViewProj[0], gVolume.invViewProj[1], gVolume.invViewProj[2],
+    float4 hNear = cynTransformColumns(gVolume.invViewProj[0], gVolume.invViewProj[1], gVolume.invViewProj[2],
                                     gVolume.invViewProj[3], float3(ndc, 1.0));
     float3 pNear = hNear.xyz / hNear.w;
     float3 dir = cynNormalizeSafe(pNear);
@@ -97,11 +97,11 @@ void csVolumeRaymarch(uint3 tid : SV_DispatchThreadID)
     float scene = gVolumeDepth.Load(int3(int2(px), 0));
     if (scene > 0.0)
     {
-        float4 hs = cynTransformRows(gVolume.invViewProj[0], gVolume.invViewProj[1], gVolume.invViewProj[2],
+        float4 hs = cynTransformColumns(gVolume.invViewProj[0], gVolume.invViewProj[1], gVolume.invViewProj[2],
                                      gVolume.invViewProj[3], float3(ndc, scene));
         t1 = min(t1, length(hs.xyz / hs.w));
     }
-    float stepSize = max(gVolume.gridMaxCamRel.w, 1e-3);
+    float stepSize = max(gVolume.gridMaxCamRel.w, CYN_VOLUME_MIN_STEP);
     uint maxSteps = gVolume.params.z;
     float sigma = gVolume.extinction.x;
     float albedo = gVolume.extinction.y;

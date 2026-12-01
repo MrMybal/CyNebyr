@@ -36,7 +36,7 @@ using cyskalyr::Plane;
 using cyskalyr::Vec2;
 using cyskalyr::Vec3;
 using cyskalyr::Vec4;
-// Large World Coordinate absolute position (double precision, metres until the unit changes).
+// Large World Coordinate absolute position (double precision, cm).
 using WorldPos = cyskalyr::DVec3;
 
 

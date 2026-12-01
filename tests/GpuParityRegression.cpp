@@ -112,8 +112,8 @@ Stats compareParticles(const CpuParticleSim& cpu, const std::vector<GpuParticleS
         ++s.matched;
         const f64 e = cyskalyr::length(g.position - it->second);
         const f64 ev = cyskalyr::length(g.velocity - refV[g.id]);
-        errs.push_back(std::max(e, ev * 0.1));
-        good += (e < 1e-3 && ev < 1e-2) ? 1u : 0u;
+        errs.push_back(std::max(e, ev * 0.1)); // cm, cm/s x 0.1 s
+        good += (e < 0.1 && ev < 1.0) ? 1u : 0u; // 1 mm, 1 cm/s
     }
     if (!errs.empty()) {
         std::sort(errs.begin(), errs.end());
@@ -211,7 +211,7 @@ TEST_CASE("one graph, two targets: CPU SIMD == GPU Slang (positions, velocities,
     VfxWorld gpuWorld;
     const VfxInstanceHandle hc = cpuWorld.spawn(cpuSys, {0.0, 0.0, 0.0});
     const VfxInstanceHandle hg = gpuWorld.spawn(gpuSys, {0.0, 0.0, 0.0});
-    const VfxCamera cam{{0.0, 2.0, -10.0}, {}};
+    const VfxCamera cam{{1000.0, 0.0, 200.0}, {}};
     cpuWorld.setCamera(cam);
     gpuWorld.setCamera(cam);
 
@@ -227,8 +227,8 @@ TEST_CASE("one graph, two targets: CPU SIMD == GPU Slang (positions, velocities,
     std::vector<gpu::GpuVfxEvent> events;
     for (int f = 0; f < 150; ++f) {
         if (f == 75) { // hot reload of a module value on both paths (no recompilation)
-            cpuWorld.system(hc)->emitters()[0].graph.find<Gravity>()->acceleration = {2.0f, -3.0f, 0.0f};
-            gpuWorld.system(hg)->emitters()[0].graph.find<Gravity>()->acceleration = {2.0f, -3.0f, 0.0f};
+            cpuWorld.system(hc)->emitters()[0].graph.find<Gravity>()->acceleration = {0.0f, 200.0f, -300.0f};
+            gpuWorld.system(hg)->emitters()[0].graph.find<Gravity>()->acceleration = {0.0f, 200.0f, -300.0f};
             CHECK(sim.updateParams().isOk());
         }
         cpuWorld.tick(1.0f / 60.0f);
@@ -256,7 +256,7 @@ TEST_CASE("one graph, two targets: CPU SIMD == GPU Slang (positions, velocities,
     CHECK(sim.readParticles(gp).isOk());
     const CpuParticleSim& cpu = *cpuWorld.cpuSimulator(hc, 0);
     const Stats st = compareParticles(cpu, gp);
-    std::printf("    CPU %u / GPU %zu particles, %u matched ids, within 1 mm: %.4f %%, median %.2e m, max %.2e m\n",
+    std::printf("    CPU %u / GPU %zu particles, %u matched ids, within 1 mm: %.4f %%, median %.2e cm, max %.2e cm\n",
                 cpu.aliveCount(), gp.size(), st.matched, st.within1mm * 100.0, st.medianErr, st.maxErr);
     std::printf("    death events CPU %llu / GPU %llu (frames with a different count: %u)\n",
                 static_cast<unsigned long long>(cpuDeaths), static_cast<unsigned long long>(gpuDeaths), deathFrameMismatch);
@@ -264,7 +264,7 @@ TEST_CASE("one graph, two targets: CPU SIMD == GPU Slang (positions, velocities,
     CHECK(gp.size() >= cpu.aliveCount() * 999 / 1000 && gp.size() <= cpu.aliveCount() * 1001 / 1000 + 1);
     CHECK(st.matched >= cpu.aliveCount() * 999 / 1000);
     CHECK(st.within1mm >= 0.99);
-    CHECK(st.medianErr < 1e-4);
+    CHECK(st.medianErr < 1e-2); // 0.1 mm
     CHECK(gpuDeaths >= cpuDeaths * 999 / 1000 && gpuDeaths <= cpuDeaths * 1001 / 1000 + 1);
 }
 
@@ -279,8 +279,8 @@ TEST_CASE("GPU->GPU events (SpawnFromEvents), GPU->CPU bounded readback ring, li
     VfxWorld cpuWorld;
     const VfxInstanceHandle hg = gpuWorld.spawn(gpuSys, {0.0, 0.0, 0.0});
     const VfxInstanceHandle hc = cpuWorld.spawn(cpuSys, {0.0, 0.0, 0.0});
-    gpuWorld.setCamera(VfxCamera{.position = {0.0, 5.0, -20.0}});
-    cpuWorld.setCamera(VfxCamera{.position = {0.0, 5.0, -20.0}});
+    gpuWorld.setCamera(VfxCamera{.position = {2000.0, 0.0, 500.0}});
+    cpuWorld.setCamera(VfxCamera{.position = {2000.0, 0.0, 500.0}});
     GpuEmitterSimulation shell;
     GpuEmitterSimulation embers;
     const SlangToolchain tc = toolchain();
@@ -340,7 +340,7 @@ TEST_CASE("GPU->GPU events (SpawnFromEvents), GPU->CPU bounded readback ring, li
     }
     cg = cg * (1.0f / static_cast<f32>(std::max<std::size_t>(gp.size(), 1)));
     cc = cc * (1.0f / static_cast<f32>(std::max<u32>(cpuEmbers.aliveCount(), 1)));
-    CHECK_MSG(cyskalyr::length(cg - cc) < 0.05f, "centroid delta " + std::to_string(cyskalyr::length(cg - cc)));
+    CHECK_MSG(cyskalyr::length(cg - cc) < 5.0f,"centroid delta " + std::to_string(cyskalyr::length(cg - cc)));
 }
 
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {
@@ -352,14 +352,14 @@ TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2
         u32 nx, ny, nz;
         int steps;
     };
-    for (const Case& c : {Case{"3D 24x36x24", 24, 36, 24, 60}, Case{"2D 64x64", 64, 64, 1, 120}}) {
+    for (const Case& c : {Case{"3D 24x24x36", 24, 24, 36, 60}, Case{"2D 64x64 (Y-Z)", 1, 64, 64, 120}}) {
         const VfxSystem smoke = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 24);
         FluidGridDesc d = smoke.fluids()[0];
         d.dimX = c.nx;
         d.dimY = c.ny;
         d.dimZ = c.nz;
-        if (c.nz == 1) {
-            d.sources[0].position = {1.6f, 0.4f, 0.05f};
+        if (c.nx == 1) {
+            d.sources[0].position = {5.0f, 160.0f, 40.0f}; // x: half a cell (ignored by a 2D grid)
             d.maccormack = 1;
         }
         CpuFluidSim cpu;

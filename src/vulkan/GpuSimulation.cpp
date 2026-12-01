@@ -1,5 +1,8 @@
 #include "cynebyr/vulkan/GpuSimulation.h"
 
+#include <cysokl/hash/Hash.h>
+
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <fstream>
@@ -22,6 +25,34 @@ std::string hexName(u64 v) {
     return buf;
 }
 
+// Digest of the shader library the generated sources include (every .slang file and the shared C++/Slang
+// headers under the include directories): a cached SPIR-V is reused only when neither its own source nor
+// the library changed. Computed once per process.
+u64 libraryDigest(const std::vector<std::filesystem::path>& includeDirs) {
+    static const u64 digest = [&] {
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (const std::filesystem::path& dir : includeDirs) {
+            for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+                 !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+                const std::filesystem::path& p = it->path();
+                const bool shared = p.extension() == ".h" && p.parent_path().filename() == "shared";
+                if (it->is_regular_file(ec) && (p.extension() == ".slang" || shared)) {
+                    files.push_back(p);
+                }
+            }
+        }
+        std::sort(files.begin(), files.end());
+        u64 h = cysokl::kFnv1a64Offset;
+        for (const std::filesystem::path& p : files) {
+            const std::string text = p.generic_string() + "\n" + readText(p);
+            h = cysokl::fnv1a64(text.data(), text.size(), h);
+        }
+        return h;
+    }();
+    return digest;
+}
+
 // Compiles `entries` of `source` into `cacheDir/<stem>.<entry>.spv` concurrently (skips up-to-date).
 Status compileEntries(const std::string& stem, const std::string& source, const std::vector<std::string>& entries,
                       const std::vector<std::string>& capabilities, const SlangToolchain& tc,
@@ -29,10 +60,11 @@ Status compileEntries(const std::string& stem, const std::string& source, const 
     std::error_code ec;
     std::filesystem::create_directories(tc.cacheDir, ec);
     const std::filesystem::path src = tc.cacheDir / (stem + ".slang");
-    const bool sameSource = std::filesystem::exists(src, ec) && readText(src) == source;
+    const std::string keyed = "// shader library " + hexName(libraryDigest(tc.includeDirs)) + "\n" + source;
+    const bool sameSource = std::filesystem::exists(src, ec) && readText(src) == keyed;
     if (!sameSource) {
         std::ofstream f(src, std::ios::binary | std::ios::trunc);
-        f << source;
+        f << keyed;
     }
     outputs.clear();
     struct Job {

@@ -115,7 +115,7 @@ TEST_CASE("validator: dead writes, default reads, values and renderer info") {
     bad.curve.keyCount = 3;
     bad.curve.times = {0.0f, 0.8f, 0.2f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     e.add(bad);
-    e.add(Vortex{{}, {0.0f, 2.0f, 0.0f}, 1.0f, 0.0f});
+    e.add(Vortex{{}, {0.0f, 0.0f, 2.0f}, -1.0f, 0.0f});
     const GraphValidationResult r2 = validateEmitter(e);
     CHECK(!r2.ok());
     CHECK(r2.has("default-read"));   // RotationRate never written
@@ -199,7 +199,7 @@ TEST_CASE("codegen: minimal layout, deterministic output, topology hash vs hot-r
     CHECK(contains(a.source, "static const uint CYN_STREAM_POSITION = 0u;"));
     CHECK(!contains(a.source, "CYN_STREAM_RIBBON_ID"));
     CHECK(contains(a.source, "// CurlNoise3D#10"));
-    CHECK(contains(a.source, "cynCurl(q)"));
+    CHECK(contains(a.source, "cynCurlWorld(q)"));
     CHECK(contains(a.source, "cynPlaneCollide("));
     CHECK(contains(a.source, "#define CYN_USE_EVENTS 1"));
     CHECK(contains(a.source, "#define CYN_USE_RAYQUERY 0"));
@@ -215,7 +215,7 @@ TEST_CASE("codegen: minimal layout, deterministic output, topology hash vs hot-r
     std::vector<gpu::float4> p0;
     std::vector<gpu::float4> aux0;
     packParams(e, a.params, nullptr, p0, aux0);
-    e.graph.find<Gravity>()->acceleration = {0.0f, -1.62f, 0.0f}; // Moon gravity
+    e.graph.find<Gravity>()->acceleration = {0.0f, 0.0f, -162.0f}; // Moon gravity (cm/s^2)
     const GeneratedEmitterShader c = gen(e);
     CHECK(c.source == a.source);
     CHECK(c.topologyHash == a.topologyHash);
@@ -224,7 +224,7 @@ TEST_CASE("codegen: minimal layout, deterministic output, topology hash vs hot-r
     packParams(e, c.params, nullptr, p1, aux1);
     const ParamSlot* gs = c.params.find(8, "acceleration");
     CHECK(gs != nullptr && gs->kind == ParamKind::Vec3);
-    CHECK(gs != nullptr && p0[gs->slot].y == -9.81f && p1[gs->slot].y == -1.62f);
+    CHECK(gs != nullptr && p0[gs->slot].z == -981.0f && p1[gs->slot].z == -162.0f);
     const ParamSlot* budget = c.params.find(19, "maxPerFrame");
     CHECK(budget != nullptr && std::bit_cast<u32>(p1[budget->slot].x) == 100000u);
 
@@ -284,7 +284,8 @@ TEST_CASE("codegen: complex graphs (events in, ribbons, mesh/TLAS/lights, aux, r
     std::vector<gpu::float4> sp;
     std::vector<gpu::float4> sa;
     packParams(smoke.emitters()[0], emb.params, &smoke, sp, sa);
-    CHECK(fs != nullptr && std::bit_cast<u32>(sp[fs->slot].x) == 24u && sp[fs->slot + 1].w == 1.0f / 0.1f);
+    // dimX (former dimZ) = 24 cells; 1 / cellSize with cellSize 10 cm.
+    CHECK(fs != nullptr && std::bit_cast<u32>(sp[fs->slot].x) == 24u && sp[fs->slot + 1].w == 1.0f / 10.0f);
 
     // Write every generated source next to the build for inspection.
     for (const GeneratedEmitterShader* g : {&shell, &embers, &trails, &debris, &aux, &emb}) {

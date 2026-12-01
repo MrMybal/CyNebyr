@@ -304,7 +304,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.line("p.lifetime = 1.0;");
     s.line("p.id = id;");
     if (hasColor) s.line("p.color = float4(1.0, 1.0, 1.0, 1.0);");
-    if (hasSize) s.line("p.size = 1.0;");
+    if (hasSize) s.line("p.size = CYN_DEFAULT_PARTICLE_SIZE;");
     if (hasScale) s.line("p.sizeScale = 1.0;");
     if (hasRot) s.line("p.rotation = 0.0;");
     if (hasRate) s.line("p.rotationRate = 0.0;");
@@ -323,7 +323,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float u = " + rng(0) + " * 2.0 - 1.0;");
             s.line("float phi = " + rng(1) + " * CYN_TWO_PI;");
             s.line("float sq = sqrt(max(0.0, 1.0 - u * u));");
-            s.line("float3 dir = float3(sq * cos(phi), sq * sin(phi), u);");
+            s.line("float3 dir = float3(0.0 - u, sq * cos(phi), sq * sin(phi));");
             s.line("float r = " + P.ui("surfaceOnly") + " != 0u ? " + P.f("radius") + " : " + P.f("radius") +
                    " * pow(" + rng(2) + ", 1.0 / 3.0);");
             s.line("p.position = origin + " + P.v3("center") + " + dir * r;");
@@ -336,16 +336,16 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float ct = cynLerp(1.0, cosMax, " + rng(0) + ");");
             s.line("float st = sqrt(max(0.0, 1.0 - ct * ct));");
             s.line("float phi = " + rng(1) + " * CYN_TWO_PI;");
-            s.line("float3 up = abs(axis.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);");
-            s.line("float3 t = cynNormalizeSafe(cynCross(up, axis));");
-            s.line("float3 b = cynCross(axis, t);");
+            s.line("float3 up = abs(axis.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);");
+            s.line("float3 t = cynNormalizeSafe(cynCross(axis, up));");
+            s.line("float3 b = cynCross(t, axis);");
             s.line("float3 dir = t * (st * cos(phi)) + axis * ct + b * (st * sin(phi));");
             s.line("p.position = origin + " + P.v3("apex") + ";");
             s.line("p.velocity = p.velocity + dir * cynLerp(" + P.f("speedMin") + ", " + P.f("speedMax") + ", " +
                    rng(2) + ");");
             break;
         case ModuleType::InitBox:
-            s.line("float3 r = float3(" + rng(0) + " * 2.0 - 1.0, " + rng(1) + " * 2.0 - 1.0, " + rng(2) +
+            s.line("float3 r = float3(0.0 - (" + rng(2) + " * 2.0 - 1.0), " + rng(0) + " * 2.0 - 1.0, " + rng(1) +
                    " * 2.0 - 1.0);");
             s.line("p.position = origin + " + P.v3("center") + " + r * " + P.v3("extents") + ";");
             break;
@@ -367,13 +367,13 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float3 a = gAux[auxBase + lo * 3u].xyz;");
             s.line("float3 b = gAux[auxBase + lo * 3u + 1u].xyz;");
             s.line("float3 c = gAux[auxBase + lo * 3u + 2u].xyz;");
-            s.line("p.position = origin + a + (b - a) * r1 + (c - a) * r2;");
+            s.line("p.position = origin + a + (c - a) * r1 + (b - a) * r2;");
             s.line("p.velocity = p.velocity + cynNormalizeSafe(cynCross(b - a, c - a)) * " + P.f("normalSpeed") + ";");
             s.close();
             break;
         }
         case ModuleType::InitVelocity:
-            s.line("float3 r = float3(" + rng(0) + " * 2.0 - 1.0, " + rng(1) + " * 2.0 - 1.0, " + rng(2) +
+            s.line("float3 r = float3(0.0 - (" + rng(2) + " * 2.0 - 1.0), " + rng(0) + " * 2.0 - 1.0, " + rng(1) +
                    " * 2.0 - 1.0);");
             s.line("p.velocity = p.velocity + " + P.v3("velocity") + " + r * " + P.v3("randomness") + ";");
             break;
@@ -427,7 +427,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float3 sc = " + P.v3("scroll") + " * time;");
             s.line("float fq = " + P.f("frequency") + ";");
             s.line("float3 q = float3(p.position.x * fq + sc.x, p.position.y * fq + sc.y, p.position.z * fq + sc.z);");
-            s.line("float3 cv = cynCurl(q);");
+            s.line("float3 cv = cynCurlWorld(q);");
             s.line("p.velocity = float3(p.velocity.x + cv.x * sdt, p.velocity.y + cv.y * sdt, p.velocity.z + cv.z * sdt);");
             break;
         case ModuleType::Vortex:
@@ -628,7 +628,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.line();
 
     // ---- Entry points: renderers ----
-    const std::string sizeExpr = std::string(hasSize ? "p.size" : "1.0") + " * " + (hasScale ? "p.sizeScale" : "1.0");
+    const std::string sizeExpr = std::string(hasSize ? "p.size" : "CYN_DEFAULT_PARTICLE_SIZE") + " * " + (hasScale ? "p.sizeScale" : "1.0");
     const std::string colorExpr = hasColor ? "p.color" : "float4(1.0, 1.0, 1.0, 1.0)";
     const std::string rotExpr = hasRot ? "p.rotation" : "0.0";
     for (u32 i = 0; i < e.graph.size(); ++i) {

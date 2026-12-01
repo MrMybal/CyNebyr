@@ -1,4 +1,4 @@
-// CyNebyr Eulerian fluid solver (2D when dims.z == 1, 3D otherwise): smoke, fire, explosions,
+// CyNebyr Eulerian fluid solver (2D when dims.x == 1: the Y-Z plane; 3D otherwise): smoke, fire, explosions,
 // plasma. One thread per cell (64 threads per group, linear cell index), fixed bindings, fixed
 // dispatch sequence (barriers between dispatches):
 //   csFluidInject -> csFluidAdvectVelocity + csFluidAdvectScalars -> csFluidCombustion
@@ -150,10 +150,10 @@ void csFluidInject(uint3 tid : SV_DispatchThreadID)
         GpuFluidSource src = gFluidSources[i];
         if (src.pulse.x == 0.0)
             continue;
-        float dx = center.x - src.positionRadius.x;
+        float dx = is3D ? center.x - src.positionRadius.x : 0.0;
         float dy = center.y - src.positionRadius.y;
-        float dz = is3D ? center.z - src.positionRadius.z : 0.0;
-        float dist = sqrt(dx * dx + dy * dy + dz * dz);
+        float dz = center.z - src.positionRadius.z;
+        float dist = sqrt(dy * dy + dz * dz + dx * dx);
         if (dist < src.positionRadius.w)
         {
             float w = 1.0 - dist / src.positionRadius.w;
@@ -177,7 +177,7 @@ float3 cynFluidBacktrace(uint c)
     float dt = gFluid.cellDt.y;
     float3 center = cynFluidCenter(cynFluidCoord(c));
     float4 v = gVel[c];
-    return float3(center.x - v.x * dt, center.y - v.y * dt, cynFluidIs3D() ? center.z - v.z * dt : center.z);
+    return float3(cynFluidIs3D() ? center.x - v.x * dt : center.x, center.y - v.y * dt, center.z - v.z * dt);
 }
 
 [shader("compute")]
@@ -205,7 +205,7 @@ void csFluidAdvectScalars(uint3 tid : SV_DispatchThreadID)
         float4 mx;
         float4 hat = cynFluidSample(1u, back, mn, mx);
         float4 vb = cynFluidSample(0u, back);
-        float3 fwd = float3(back.x + vb.x * dt, back.y + vb.y * dt, cynFluidIs3D() ? back.z + vb.z * dt : back.z);
+        float3 fwd = float3(cynFluidIs3D() ? back.x + vb.x * dt : back.x, back.y + vb.y * dt, back.z + vb.z * dt);
         float4 again = cynFluidSample(1u, fwd);
         float4 cur = gScal[c];
         float4 r = float4(hat.x + (cur.x - again.x) * 0.5, hat.y + (cur.y - again.y) * 0.5, hat.z + (cur.z - again.z) * 0.5,
@@ -247,9 +247,9 @@ void csFluidCombustion(uint3 tid : SV_DispatchThreadID)
     float divSrc = gFluid.gridOrigin.w * burn / dt;
     float b = (gFluid.buoyancy.y * (s.y - ambient) - gFluid.buoyancy.x * s.x) * dt;
     float3 gdir = gFluid.gravity.xyz;
-    v.x = v.x - gdir.x * b;
+    v.x = is3D ? v.x - gdir.x * b : 0.0;
     v.y = v.y - gdir.y * b;
-    v.z = is3D ? v.z - gdir.z * b : 0.0;
+    v.z = v.z - gdir.z * b;
     float fv = 1.0 / (1.0 + gFluid.dissipation.x * dt);
     float fd = 1.0 / (1.0 + gFluid.dissipation.y * dt);
     float ft = 1.0 / (1.0 + gFluid.dissipation.z * dt);
@@ -260,7 +260,7 @@ void csFluidCombustion(uint3 tid : SV_DispatchThreadID)
     s.x = s.x * fd;
     s.y = ambient + (s.y - ambient) * ft;
     s.z = s.z * ff;
-    float len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    float len = sqrt(v.y * v.y + v.z * v.z + v.x * v.x);
     float maxV = gFluid.gravity.w;
     if (len > maxV)
     {
@@ -292,20 +292,20 @@ void csFluidCurl(uint3 tid : SV_DispatchThreadID)
     uint yp = p.y + 1u < ny ? p.y + 1u : p.y;
     uint zm = p.z > 0u ? p.z - 1u : p.z;
     uint zp = p.z + 1u < nz ? p.z + 1u : p.z;
-    float4 vxm = gVel[cynFluidIndex(xm, p.y, p.z)];
-    float4 vxp = gVel[cynFluidIndex(xp, p.y, p.z)];
     float4 vym = gVel[cynFluidIndex(p.x, ym, p.z)];
     float4 vyp = gVel[cynFluidIndex(p.x, yp, p.z)];
+    float4 vzm = gVel[cynFluidIndex(p.x, p.y, zm)];
+    float4 vzp = gVel[cynFluidIndex(p.x, p.y, zp)];
     float3 w = float3(0.0, 0.0, 0.0);
     if (cynFluidIs3D())
     {
-        float4 vzm = gVel[cynFluidIndex(p.x, p.y, zm)];
-        float4 vzp = gVel[cynFluidIndex(p.x, p.y, zp)];
-        w.x = ((vyp.z - vym.z) - (vzp.y - vzm.y)) * k;
+        float4 vxm = gVel[cynFluidIndex(xm, p.y, p.z)];
+        float4 vxp = gVel[cynFluidIndex(xp, p.y, p.z)];
         w.y = ((vzp.x - vzm.x) - (vxp.z - vxm.z)) * k;
+        w.z = ((vxp.y - vxm.y) - (vyp.x - vym.x)) * k;
     }
-    w.z = ((vxp.y - vxm.y) - (vyp.x - vym.x)) * k;
-    gFluidAux[c] = float4(w, sqrt(w.x * w.x + w.y * w.y + w.z * w.z));
+    w.x = ((vyp.z - vym.z) - (vzp.y - vzm.y)) * k;
+    gFluidAux[c] = float4(w, sqrt(w.y * w.y + w.z * w.z + w.x * w.x));
 }
 
 // ---- 5. vorticity confinement ----------------------------------------------------------------
@@ -330,11 +330,11 @@ void csFluidVorticity(uint3 tid : SV_DispatchThreadID)
     uint yp = p.y + 1u < ny ? p.y + 1u : p.y;
     uint zm = p.z > 0u ? p.z - 1u : p.z;
     uint zp = p.z + 1u < nz ? p.z + 1u : p.z;
-    float gx = (gFluidAux[cynFluidIndex(xp, p.y, p.z)].w - gFluidAux[cynFluidIndex(xm, p.y, p.z)].w) * k;
+    float gx = is3D ? (gFluidAux[cynFluidIndex(xp, p.y, p.z)].w - gFluidAux[cynFluidIndex(xm, p.y, p.z)].w) * k : 0.0;
     float gy = (gFluidAux[cynFluidIndex(p.x, yp, p.z)].w - gFluidAux[cynFluidIndex(p.x, ym, p.z)].w) * k;
-    float gz = is3D ? (gFluidAux[cynFluidIndex(p.x, p.y, zp)].w - gFluidAux[cynFluidIndex(p.x, p.y, zm)].w) * k : 0.0;
-    float len = sqrt(gx * gx + gy * gy + gz * gz);
-    float inv = 1.0 / (len + 1e-5);
+    float gz = (gFluidAux[cynFluidIndex(p.x, p.y, zp)].w - gFluidAux[cynFluidIndex(p.x, p.y, zm)].w) * k;
+    float len = sqrt(gy * gy + gz * gz + gx * gx);
+    float inv = 1.0 / (len + CYN_FLUID_VORTICITY_EPSILON);
     float nxv = gx * inv;
     float nyv = gy * inv;
     float nzv = gz * inv;
@@ -343,9 +343,9 @@ void csFluidVorticity(uint3 tid : SV_DispatchThreadID)
     float fyv = (nzv * w.x - nxv * w.z) * eps;
     float fzv = (nxv * w.y - nyv * w.x) * eps;
     float4 v = gVel[c];
-    v.x = v.x + fxv * dt;
+    v.x = is3D ? v.x + fxv * dt : 0.0;
     v.y = v.y + fyv * dt;
-    v.z = is3D ? v.z + fzv * dt : 0.0;
+    v.z = v.z + fzv * dt;
     gVel[c] = v;
 }
 
@@ -361,16 +361,16 @@ void csFluidDivergence(uint3 tid : SV_DispatchThreadID)
     uint nx = gFluid.dims.x;
     uint ny = gFluid.dims.y;
     uint nz = gFluid.dims.z;
-    float uR = p.x + 1u < nx ? gVel[cynFluidIndex(p.x + 1u, p.y, p.z)].x : 0.0;
-    float uL = p.x > 0u ? gVel[cynFluidIndex(p.x - 1u, p.y, p.z)].x : 0.0;
-    float vU = p.y + 1u < ny ? gVel[cynFluidIndex(p.x, p.y + 1u, p.z)].y : 0.0;
-    float vD = p.y > 0u ? gVel[cynFluidIndex(p.x, p.y - 1u, p.z)].y : 0.0;
-    float sum = (uR - uL) + (vU - vD);
+    float vR = p.y + 1u < ny ? gVel[cynFluidIndex(p.x, p.y + 1u, p.z)].y : 0.0;
+    float vL = p.y > 0u ? gVel[cynFluidIndex(p.x, p.y - 1u, p.z)].y : 0.0;
+    float wU = p.z + 1u < nz ? gVel[cynFluidIndex(p.x, p.y, p.z + 1u)].z : 0.0;
+    float wD = p.z > 0u ? gVel[cynFluidIndex(p.x, p.y, p.z - 1u)].z : 0.0;
+    float sum = (vR - vL) + (wU - wD);
     if (cynFluidIs3D())
     {
-        float wF = p.z + 1u < nz ? gVel[cynFluidIndex(p.x, p.y, p.z + 1u)].z : 0.0;
-        float wB = p.z > 0u ? gVel[cynFluidIndex(p.x, p.y, p.z - 1u)].z : 0.0;
-        sum = sum + (wF - wB);
+        float uF = p.x + 1u < nx ? gVel[cynFluidIndex(p.x + 1u, p.y, p.z)].x : 0.0;
+        float uB = p.x > 0u ? gVel[cynFluidIndex(p.x - 1u, p.y, p.z)].x : 0.0;
+        sum = sum + (uF - uB);
     }
     float4 s = gScal[c];
     float src = s.w;
@@ -389,23 +389,23 @@ float cynJacobi(uint c, bool fromTmp)
     float pc = fromTmp ? gPressureTmp[c] : gPressure[c];
     // Wide Laplacian (neighbours at +-2 cells): consistent with the central-difference divergence
     // and gradient of the collocated grid (see CpuFluidSim.cpp).
-    uint iL = cynFluidIndex(p.x >= 2u ? p.x - 2u : p.x, p.y, p.z);
-    uint iR = cynFluidIndex(p.x + 2u < nx ? p.x + 2u : p.x, p.y, p.z);
-    uint iD = cynFluidIndex(p.x, p.y >= 2u ? p.y - 2u : p.y, p.z);
-    uint iU = cynFluidIndex(p.x, p.y + 2u < ny ? p.y + 2u : p.y, p.z);
-    float pL = p.x >= 2u ? (fromTmp ? gPressureTmp[iL] : gPressure[iL]) : pc;
-    float pR = p.x + 2u < nx ? (fromTmp ? gPressureTmp[iR] : gPressure[iR]) : pc;
-    float pD = p.y >= 2u ? (fromTmp ? gPressureTmp[iD] : gPressure[iD]) : pc;
-    float pU = p.y + 2u < ny ? (fromTmp ? gPressureTmp[iU] : gPressure[iU]) : pc;
+    uint iL = cynFluidIndex(p.x, p.y >= 2u ? p.y - 2u : p.y, p.z);
+    uint iR = cynFluidIndex(p.x, p.y + 2u < ny ? p.y + 2u : p.y, p.z);
+    uint iD = cynFluidIndex(p.x, p.y, p.z >= 2u ? p.z - 2u : p.z);
+    uint iU = cynFluidIndex(p.x, p.y, p.z + 2u < nz ? p.z + 2u : p.z);
+    float pL = p.y >= 2u ? (fromTmp ? gPressureTmp[iL] : gPressure[iL]) : pc;
+    float pR = p.y + 2u < ny ? (fromTmp ? gPressureTmp[iR] : gPressure[iR]) : pc;
+    float pD = p.z >= 2u ? (fromTmp ? gPressureTmp[iD] : gPressure[iD]) : pc;
+    float pU = p.z + 2u < nz ? (fromTmp ? gPressureTmp[iU] : gPressure[iU]) : pc;
     float sum = pL + pR + pD + pU;
     float invDiag = 0.25;
     if (cynFluidIs3D())
     {
-        uint iB = cynFluidIndex(p.x, p.y, p.z >= 2u ? p.z - 2u : p.z);
-        uint iF = cynFluidIndex(p.x, p.y, p.z + 2u < nz ? p.z + 2u : p.z);
-        float pB = p.z >= 2u ? (fromTmp ? gPressureTmp[iB] : gPressure[iB]) : pc;
-        float pF = p.z + 2u < nz ? (fromTmp ? gPressureTmp[iF] : gPressure[iF]) : pc;
-        sum = sum + pB + pF;
+        uint iF = cynFluidIndex(p.x + 2u < nx ? p.x + 2u : p.x, p.y, p.z);
+        uint iB = cynFluidIndex(p.x >= 2u ? p.x - 2u : p.x, p.y, p.z);
+        float pF = p.x + 2u < nx ? (fromTmp ? gPressureTmp[iF] : gPressure[iF]) : pc;
+        float pB = p.x >= 2u ? (fromTmp ? gPressureTmp[iB] : gPressure[iB]) : pc;
+        sum = sum + pF + pB;
         invDiag = 1.0 / 6.0;
     }
     float h = gFluid.cellDt.x;
@@ -446,29 +446,29 @@ void csFluidProject(uint3 tid : SV_DispatchThreadID)
     uint nz = gFluid.dims.z;
     float k = 0.5 * gFluid.cellDt.z;
     float pc = gPressure[c];
-    float pL = p.x > 0u ? gPressure[cynFluidIndex(p.x - 1u, p.y, p.z)] : pc;
-    float pR = p.x + 1u < nx ? gPressure[cynFluidIndex(p.x + 1u, p.y, p.z)] : pc;
-    float pD = p.y > 0u ? gPressure[cynFluidIndex(p.x, p.y - 1u, p.z)] : pc;
-    float pU = p.y + 1u < ny ? gPressure[cynFluidIndex(p.x, p.y + 1u, p.z)] : pc;
+    float pL = p.y > 0u ? gPressure[cynFluidIndex(p.x, p.y - 1u, p.z)] : pc;
+    float pR = p.y + 1u < ny ? gPressure[cynFluidIndex(p.x, p.y + 1u, p.z)] : pc;
+    float pD = p.z > 0u ? gPressure[cynFluidIndex(p.x, p.y, p.z - 1u)] : pc;
+    float pU = p.z + 1u < nz ? gPressure[cynFluidIndex(p.x, p.y, p.z + 1u)] : pc;
     float4 v = gVel[c];
-    v.x = v.x - (pR - pL) * k;
-    v.y = v.y - (pU - pD) * k;
+    v.y = v.y - (pR - pL) * k;
+    v.z = v.z - (pU - pD) * k;
     bool is3D = cynFluidIs3D();
     if (is3D)
     {
-        float pB = p.z > 0u ? gPressure[cynFluidIndex(p.x, p.y, p.z - 1u)] : pc;
-        float pF = p.z + 1u < nz ? gPressure[cynFluidIndex(p.x, p.y, p.z + 1u)] : pc;
-        v.z = v.z - (pF - pB) * k;
+        float pB = p.x > 0u ? gPressure[cynFluidIndex(p.x - 1u, p.y, p.z)] : pc;
+        float pF = p.x + 1u < nx ? gPressure[cynFluidIndex(p.x + 1u, p.y, p.z)] : pc;
+        v.x = v.x - (pF - pB) * k;
     }
     else
     {
-        v.z = 0.0;
-    }
-    if (p.x == 0u || p.x + 1u == nx)
         v.x = 0.0;
+    }
     if (p.y == 0u || p.y + 1u == ny)
         v.y = 0.0;
-    if (is3D && (p.z == 0u || p.z + 1u == nz))
+    if (p.z == 0u || p.z + 1u == nz)
         v.z = 0.0;
+    if (is3D && (p.x == 0u || p.x + 1u == nx))
+        v.x = 0.0;
     gVel[c] = v;
 }

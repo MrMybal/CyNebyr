@@ -139,9 +139,11 @@ struct CurlOps {
     static void block(const f32* px, const f32* py, const f32* pz, Vec3Streams v, f32 freq, f32 sx, f32 sy, f32 sz,
                       f32 sdt, u32 i) {
         const F fq = V::set1(freq);
-        const F qx = V::add(V::mul(V::load(px + i), fq), V::set1(sx));
-        const F qy = V::add(V::mul(V::load(py + i), fq), V::set1(sy));
-        const F qz = V::add(V::mul(V::load(pz + i), fq), V::set1(sz));
+        // World q = p * freq + scroll, read in noise space (q.y, q.z, -q.x) (== noise::curlWorld).
+        const F wx = V::add(V::mul(V::load(px + i), fq), V::set1(sx));
+        const F qx = V::add(V::mul(V::load(py + i), fq), V::set1(sy));
+        const F qy = V::add(V::mul(V::load(pz + i), fq), V::set1(sz));
+        const F qz = V::sub(V::set1(0.0f), wx);
         F ax, ay, az; // potential x: derivatives at q
         F bx, by, bz; // potential y: at q + (31.416, -47.853, 12.793)
         F cx, cy, cz; // potential z: at q + (-233.145, -113.408, -185.31)
@@ -153,10 +155,11 @@ struct CurlOps {
         const F curlX = V::sub(cy, bz);
         const F curlY = V::sub(az, cx);
         const F curlZ = V::sub(bx, ay);
+        // Back to world axes: (-curlZ, curlX, curlY).
         const F s = V::set1(sdt);
-        V::store(v.x + i, V::add(V::load(v.x + i), V::mul(curlX, s)));
-        V::store(v.y + i, V::add(V::load(v.y + i), V::mul(curlY, s)));
-        V::store(v.z + i, V::add(V::load(v.z + i), V::mul(curlZ, s)));
+        V::store(v.x + i, V::add(V::load(v.x + i), V::mul(V::sub(V::set1(0.0f), curlZ), s)));
+        V::store(v.y + i, V::add(V::load(v.y + i), V::mul(curlX, s)));
+        V::store(v.z + i, V::add(V::load(v.z + i), V::mul(curlY, s)));
     }
 };
 

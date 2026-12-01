@@ -127,6 +127,7 @@ cynebyr_apply_sanitizer(CyNebyrCore)
 # ---------------------------------------------------------------------------
 set(CYNEBYR_SHADER_LIBRARY
     shaders/cynebyr/CyNebyrShared.slang
+    shaders/cynebyr/Units.slang
     shaders/cynebyr/ParticleRuntime.slang
     shaders/cynebyr/ForcesAndNoise.slang
     shaders/cynebyr/GpuCollisions.slang
@@ -306,6 +307,7 @@ if(CYNEBYR_BUILD_TESTS)
     cynebyr_add_test(cynebyr_cpu_sim_simd tests/CpuSimAndSimdRegression.cpp)
     cynebyr_add_test(cynebyr_slang_codegen tests/SlangCodegenRegression.cpp CyNebyr::GpuShaders)
     cynebyr_add_test(cynebyr_fluid_sim tests/FluidSimRegression.cpp)
+    cynebyr_add_test(cynebyr_frame_unit_invariance tests/FrameUnitInvariance.cpp)
     if(CYNEBYR_BUILD_GPU_TESTS)
         cynebyr_add_test(cynebyr_gpu_parity tests/GpuParityRegression.cpp CyNebyr::VulkanRunner)
         set(_cyn_gpu_env "CYNEBYR_GPU_CACHE=${CMAKE_CURRENT_BINARY_DIR}/gpu_cache")

@@ -6,6 +6,7 @@
 #include "cynebyr/shared/GpuEmitterDesc.h"
 #include "cynebyr/shared/GpuEventDesc.h"
 #include "cynebyr/shared/GpuFluidDesc.h"
+#include "cynebyr/Units.slang"
 
 // ---- Binding models ---------------------------------------------------------------------------
 // CYN_BINDLESS = 0 : classic descriptor set 0 (headless VulkanRunner, custom engines).
@@ -167,9 +168,8 @@ float cynClamp01(float v)
     return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
 }
 
-// clip = rows . float4(p, 1)
-float4 cynTransformRows(float4 r0, float4 r1, float4 r2, float4 r3, float3 p)
+// clip = M * float4(p, 1), M given by its four columns (a cyskalyr::Mat4 copied as is).
+float4 cynTransformColumns(float4 c0, float4 c1, float4 c2, float4 c3, float3 p)
 {
-    float4 h = float4(p, 1.0);
-    return float4(dot(r0, h), dot(r1, h), dot(r2, h), dot(r3, h));
+    return c0 * p.x + c1 * p.y + c2 * p.z + c3;
 }

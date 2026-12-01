@@ -18,17 +18,17 @@ int main(int argc, char** argv) {
     VfxSystem sys("Campfire");
     FluidGridDesc fire;
     fire.name = "Fire";
-    fire.dimX = 160;
-    fire.dimY = 200;
-    fire.dimZ = 1; // 2D
-    fire.cellSize = 0.02f;
-    fire.origin = {-1.6f, 0.0f, 0.0f};
+    fire.dimX = 1; // 2D (vertical Y-Z plane)
+    fire.dimY = 160;
+    fire.dimZ = 200;
+    fire.cellSize = 2.0f;
+    fire.origin = {-2.0f, -160.0f, 0.0f};
     fire.vorticity = 0.6f;
     fire.maccormack = 1;
     FluidSource burner;
-    burner.position = {1.6f, 0.15f, 0.01f};
-    burner.radius = 0.25f;
-    burner.velocity = {0.0f, 1.0f, 0.0f};
+    burner.position = {1.0f, 160.0f, 15.0f};
+    burner.radius = 25.0f;
+    burner.velocity = {0.0f, 0.0f, 100.0f};
     burner.velocityRate = 2.0f;
     burner.densityRate = 1.5f;
     burner.temperature = 1.0f;
@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
     embers.name = "Embers";
     embers.capacity = 2000;
     embers.add(SpawnRate{120.0f});
-    embers.add(InitBox{{0.0f, 0.2f, 0.0f}, {0.2f, 0.05f, 0.0f}});
+    embers.add(InitBox{{0.0f, 0.0f, 20.0f}, {0.0f, 20.0f, 5.0f}});
     embers.add(InitLifetime{2.0f, 4.0f});
     embers.add(SampleFluidVelocity{"Fire", 4.0f});
     embers.add(BindSprite{});
@@ -49,31 +49,32 @@ int main(int argc, char** argv) {
 
     VfxWorld world;
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera(VfxCamera{.position = {0.0, 1.5, -5.0}});
+    world.setCamera(VfxCamera{.position = {500.0, 0.0, 150.0}});
     for (int i = 0; i < 360; ++i) {
         world.tick(1.0f / 60.0f);
     }
     const CpuFluidSim* sim = world.cpuFluid(h, 0);
     const CpuParticleSim* particles = world.cpuSimulator(h, 0);
 
-    // Image: y up, smoke grey * density, fire = blackbody(temperature), embers as bright dots.
-    const u32 w = fire.dimX;
-    const u32 hgt = fire.dimY;
+    // Image of the Y-Z plane (Y to the right, Z up): smoke grey * density, fire = blackbody(temperature),
+    // embers as bright dots. Cell (0, y, z) of the 2D grid is at y + z * dimY.
+    const u32 w = fire.dimY;
+    const u32 hgt = fire.dimZ;
     std::vector<Vec3> img(static_cast<std::size_t>(w) * hgt);
-    for (u32 y = 0; y < hgt; ++y) {
-        for (u32 x = 0; x < w; ++x) {
-            const Vec4 s = sim->scalars()[x + y * w];
+    for (u32 z = 0; z < hgt; ++z) {
+        for (u32 y = 0; y < w; ++y) {
+            const Vec4 s = sim->scalars()[y + z * w];
             const f32 smoke = std::min(1.0f, s.x * 0.15f);
             const Vec3 emission = fireEmission(s.y, 0.4f);
-            img[x + (hgt - 1 - y) * w] = Vec3{0.08f, 0.08f, 0.1f} * (1.0f - smoke) + Vec3{0.45f, 0.45f, 0.45f} * smoke + emission;
+            img[y + (hgt - 1 - z) * w] = Vec3{0.08f, 0.08f, 0.1f} * (1.0f - smoke) + Vec3{0.45f, 0.45f, 0.45f} * smoke + emission;
         }
     }
     for (u32 i = 0; i < particles->aliveCount(); ++i) {
         const Vec3 p = particles->position(i) - fire.origin;
-        const i32 px = static_cast<i32>(p.x / fire.cellSize);
         const i32 py = static_cast<i32>(p.y / fire.cellSize);
-        if (px >= 0 && py >= 0 && px < static_cast<i32>(w) && py < static_cast<i32>(hgt)) {
-            img[static_cast<u32>(px) + (hgt - 1 - static_cast<u32>(py)) * w] = {1.0f, 0.8f, 0.3f};
+        const i32 pz = static_cast<i32>(p.z / fire.cellSize);
+        if (py >= 0 && pz >= 0 && py < static_cast<i32>(w) && pz < static_cast<i32>(hgt)) {
+            img[static_cast<u32>(py) + (hgt - 1 - static_cast<u32>(pz)) * w] = {1.0f, 0.8f, 0.3f};
         }
     }
     std::ofstream f(out, std::ios::binary);

@@ -29,8 +29,8 @@ struct VfxCamera {
 };
 
 struct VfxWorldConfig {
-    f64 rebaseDistance = 2048.0; // rebase the floating origin when the camera is farther (m)
-    f64 rebaseSnap = 64.0;       // origin snapped to multiples of this (power of two -> exact deltas)
+    f64 rebaseDistance = 204800.0; // rebase the floating origin when the camera is farther (cm)
+    f64 rebaseSnap = 6400.0;       // origin snapped to multiples of this (cm; integers -> exact deltas)
     u32 maxCpuParticles = 2000000;
     u32 maxGpuParticles = 16000000;
     SimdLevel simd = SimdLevel::Automatic;
@@ -46,7 +46,7 @@ struct VfxInstanceHandle {
     bool operator==(const VfxInstanceHandle&) const = default;
 };
 
-// One GPU dispatch worth of data for a Gpu / Hybrid emitter (backend fills the camera rows).
+// One GPU dispatch worth of data for a Gpu / Hybrid emitter (backend fills the camera matrix).
 struct GpuEmitterFrame {
     VfxInstanceHandle instance{};
     u32 emitterIndex = 0;

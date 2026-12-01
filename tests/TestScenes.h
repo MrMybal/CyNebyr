@@ -18,26 +18,26 @@ inline VfxEmitter makeSparksEmitter(u32 capacity = 20000, SimTarget target = Sim
     e.seed = 1234;
     e.add(SpawnRate{3000.0f});
     e.add(SpawnBurst{0.0f, 2000u, 0.0f, 1u});
-    e.add(InitSphere{{0.0f, 1.0f, 0.0f}, 0.5f, 0u, 2.0f, 6.0f});
-    e.add(InitVelocity{{0.0f, 4.0f, 0.0f}, {1.0f, 1.0f, 1.0f}});
+    e.add(InitSphere{{0.0f, 0.0f, 100.0f}, 50.0f, 0u, 200.0f, 600.0f});
+    e.add(InitVelocity{{0.0f, 0.0f, 400.0f}, {100.0f, 100.0f, 100.0f}});
     e.add(InitLifetime{0.8f, 2.5f});
     e.add(InitColor{{1.0f, 0.6f, 0.2f, 1.0f}, {1.0f, 0.9f, 0.5f, 1.0f}});
-    e.add(InitSize{0.02f, 0.06f});
+    e.add(InitSize{2.0f, 6.0f});
     e.add(InitRotation{0.0f, 6.2831853f, -3.0f, 3.0f});
-    e.add(Gravity{{0.0f, -9.81f, 0.0f}});
-    e.add(Drag{0.3f, {1.0f, 0.0f, 0.0f}});
-    e.add(CurlNoise3D{2.0f, 0.7f, {0.0f, 0.3f, 0.0f}});
-    e.add(Vortex{{0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 1.5f, 0.3f});
-    e.add(PointAttractor{{0.0f, 3.0f, 0.0f}, 4.0f, 3.0f, 0.1f});
+    e.add(Gravity{{0.0f, 0.0f, -981.0f}});
+    e.add(Drag{0.3f, {0.0f, 100.0f, 0.0f}});
+    e.add(CurlNoise3D{200.0f, 0.007f, {0.0f, 0.0f, 0.3f}});
+    e.add(Vortex{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, -1.5f, 0.3f});
+    e.add(PointAttractor{{0.0f, 0.0f, 300.0f}, 400.0f, 300.0f, 10.0f});
     e.add(UpdateRotation{});
     e.add(CurveSizeOverLife{FloatCurve::linear(1.0f, 0.2f)});
     e.add(GradientColorOverLife{ColorGradient::twoKeys({1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 0.2f, 0.0f, 0.0f}),
                                 {2.0f, 2.0f, 2.0f, 1.0f}});
-    e.add(KillBox{{-50.0f, -50.0f, -50.0f}, {50.0f, 50.0f, 50.0f}, 0u});
-    e.add(PlaneCollision{{0.0f, 1.0f, 0.0f}, 0.0f, 0.5f, 0.2f, 0.0f});
+    e.add(KillBox{{-5000.0f, -5000.0f, -5000.0f}, {5000.0f, 5000.0f, 5000.0f}, 0u});
+    e.add(PlaneCollision{{0.0f, 0.0f, 1.0f}, 0.0f, 0.5f, 0.2f, 0.0f});
     e.add(EmitEventOnSpawn{100000u});
     e.add(EmitEventOnDeath{100000u});
-    e.add(EmitEventOnCollision{0.5f, 100000u});
+    e.add(EmitEventOnCollision{50.0f, 100000u});
     e.add(BindSprite{});
     return e;
 }
@@ -50,14 +50,14 @@ inline VfxEmitter makeBallisticEmitter(SimSpace space) {
     e.space = space;
     e.capacity = 2048;
     e.seed = 77;
-    e.lod.maxDistance = 1.0e9f;
-    e.lod.disableCollisionDistance = 1.0e9f;
-    e.lod.distances = {1.0e9f, 1.0e9f, 1.0e9f};
+    e.lod.maxDistance = 1.0e11f;
+    e.lod.disableCollisionDistance = 1.0e11f;
+    e.lod.distances = {1.0e11f, 1.0e11f, 1.0e11f};
     e.add(SpawnBurst{0.0f, 500u, 0.0f, 1u});
-    e.add(InitSphere{{0.0f, 0.0f, 0.0f}, 2.0f, 0u, 1.0f, 3.0f});
+    e.add(InitSphere{{0.0f, 0.0f, 0.0f}, 200.0f, 0u, 100.0f, 300.0f});
     e.add(InitLifetime{100.0f, 100.0f});
-    e.add(Gravity{{0.0f, -2.0f, 0.0f}});
-    e.add(Drag{0.2f, {0.5f, 0.0f, 0.0f}});
+    e.add(Gravity{{0.0f, 0.0f, -200.0f}});
+    e.add(Drag{0.2f, {0.0f, 50.0f, 0.0f}});
     return e;
 }
 
@@ -70,7 +70,7 @@ inline VfxSystem makeFireworkSystem(SimTarget target = SimTarget::Cpu) {
     parent.capacity = 1024;
     parent.seed = 5;
     parent.add(SpawnBurst{0.0f, 100u, 0.0f, 1u});
-    parent.add(InitSphere{{0.0f, 10.0f, 0.0f}, 0.2f, 0u, 3.0f, 5.0f});
+    parent.add(InitSphere{{0.0f, 0.0f, 1000.0f}, 20.0f, 0u, 300.0f, 500.0f});
     parent.add(InitLifetime{0.4f, 0.6f});
     parent.add(Gravity{});
     parent.add(EmitEventOnDeath{4096u});
@@ -83,7 +83,7 @@ inline VfxSystem makeFireworkSystem(SimTarget target = SimTarget::Cpu) {
     child.capacity = 4096;
     child.seed = 6;
     child.add(SpawnFromEvents{"Shell", gpu::CYN_EVENT_DEATH, 3u, 4096u, 0.5f});
-    child.add(InitSphere{{0.0f, 0.0f, 0.0f}, 0.05f, 0u, 0.5f, 1.0f});
+    child.add(InitSphere{{0.0f, 0.0f, 0.0f}, 5.0f, 0u, 50.0f, 100.0f});
     child.add(InitLifetime{5.0f, 5.0f});
     child.add(Gravity{});
     child.add(Drag{0.5f, {}});
@@ -99,11 +99,11 @@ inline VfxEmitter makeTrailEmitter(SimTarget target = SimTarget::Gpu) {
     e.target = target;
     e.capacity = 4096;
     e.add(SpawnRate{240.0f});
-    e.add(InitCone{{0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 35.0f, 3.0f, 6.0f});
+    e.add(InitCone{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 35.0f, 300.0f, 600.0f});
     e.add(InitLifetime{1.5f, 2.0f});
     e.add(InitRibbon{4u});
     e.add(InitColor{{0.2f, 0.6f, 1.0f, 1.0f}, {0.6f, 0.9f, 1.0f, 1.0f}});
-    e.add(Gravity{{0.0f, -3.0f, 0.0f}});
+    e.add(Gravity{{0.0f, 0.0f, -300.0f}});
     e.add(CurveSizeOverLife{FloatCurve::linear(1.0f, 0.0f)});
     e.add(BindRibbon{1u, 0.15f, 2.0f, 48u});
     return e;
@@ -116,17 +116,17 @@ inline VfxEmitter makeDebrisEmitter(SimTarget target = SimTarget::Gpu) {
     e.target = target;
     e.capacity = 8192;
     e.add(SpawnBurst{0.0f, 400u, 2.0f, 0u});
-    e.add(InitCone{{0.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f}, 60.0f, 4.0f, 12.0f});
+    e.add(InitCone{{0.0f, 0.0f, 50.0f}, {0.0f, 0.0f, 1.0f}, 60.0f, 400.0f, 1200.0f});
     e.add(InitLifetime{3.0f, 5.0f});
-    e.add(InitSize{0.05f, 0.2f});
+    e.add(InitSize{5.0f, 20.0f});
     e.add(InitRotation{0.0f, 6.28f, -8.0f, 8.0f});
     e.add(InitColor{{1.0f, 0.5f, 0.1f, 1.0f}, {1.0f, 0.8f, 0.3f, 1.0f}});
     e.add(Gravity{});
     e.add(UpdateRotation{});
-    e.add(DepthCollision{0.35f, 0.3f, 0.5f});
-    e.add(RayQueryCollision{0.35f, 0.3f, 0.05f});
-    e.add(EmitEventOnCollision{3.0f, 32u});
-    e.add(BindMesh{7u, 1.0f, 1u, 0u, 0u});
+    e.add(DepthCollision{0.35f, 0.3f, 50.0f});
+    e.add(RayQueryCollision{0.35f, 0.3f, 5.0f});
+    e.add(EmitEventOnCollision{300.0f, 32u});
+    e.add(BindMesh{7u, 0.01f, 1u, 0u, 0u});
     e.add(BindLight{3.0f, 25.0f, 512u});
     return e;
 }
@@ -140,26 +140,27 @@ inline VfxEmitter makeAuxEmitter(SimTarget target = SimTarget::Gpu) {
     e.seed = 31;
     e.add(SpawnRate{600.0f});
     InitMeshSurface mesh;
-    mesh.triangles = {{-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, -1.0f}, {-1.0f, 0.0f, 1.0f},
-                      {1.0f, 0.0f, -1.0f},  {1.0f, 0.0f, 1.0f},  {-1.0f, 0.0f, 1.0f},
-                      {0.0f, 2.0f, 0.0f},   {0.5f, 2.0f, 0.0f},  {0.0f, 2.5f, 0.0f}};
-    mesh.normalSpeed = 1.5f;
+    // Front faces clockwise: the first two triangles face -Z (down), the third +Y.
+    mesh.triangles = {{100.0f, -100.0f, 0.0f}, {-100.0f, -100.0f, 0.0f}, {100.0f, 100.0f, 0.0f},
+                      {100.0f, 100.0f, 0.0f},  {-100.0f, -100.0f, 0.0f}, {-100.0f, 100.0f, 0.0f},
+                      {0.0f, 0.0f, 200.0f},    {0.0f, 0.0f, 250.0f},     {0.0f, 50.0f, 200.0f}};
+    mesh.normalSpeed = 150.0f;
     e.add(mesh);
     e.add(InitLifetime{1.0f, 2.0f});
     VectorField vf;
     vf.field.nx = 4;
     vf.field.ny = 4;
     vf.field.nz = 4;
-    vf.field.boundsMin = {-2.0f, -1.0f, -2.0f};
-    vf.field.boundsMax = {2.0f, 3.0f, 2.0f};
+    vf.field.boundsMin = {-200.0f, -200.0f, -100.0f};
+    vf.field.boundsMax = {200.0f, 200.0f, 300.0f};
     for (u32 z = 0; z < 4; ++z) {
         for (u32 y = 0; y < 4; ++y) {
             for (u32 x = 0; x < 4; ++x) {
-                vf.field.data.push_back({static_cast<f32>(z) - 1.5f, 0.5f, 1.5f - static_cast<f32>(x)});
+                vf.field.data.push_back({static_cast<f32>(y) - 1.5f, 1.5f - static_cast<f32>(x), 0.5f});
             }
         }
     }
-    vf.strength = 2.0f;
+    vf.strength = 200.0f;
     e.add(vf);
     e.add(BindSprite{});
     return e;
@@ -172,14 +173,14 @@ inline VfxSystem makeSmokeAndFireSystem(SimTarget target = SimTarget::Cpu, u32 d
     fluid.name = "Plume";
     fluid.target = target;
     fluid.dimX = dim;
-    fluid.dimY = dim + dim / 2;
-    fluid.dimZ = dim;
-    fluid.cellSize = 0.1f;
-    fluid.origin = {-0.05f * static_cast<f32>(dim), 0.0f, -0.05f * static_cast<f32>(dim)};
+    fluid.dimY = dim;
+    fluid.dimZ = dim + dim / 2;
+    fluid.cellSize = 10.0f;
+    fluid.origin = {-5.0f * static_cast<f32>(dim), -5.0f * static_cast<f32>(dim), 0.0f};
     FluidSource burner;
-    burner.position = {0.05f * static_cast<f32>(dim), 0.25f, 0.05f * static_cast<f32>(dim)};
-    burner.radius = 0.25f;
-    burner.velocity = {0.0f, 1.5f, 0.0f};
+    burner.position = {5.0f * static_cast<f32>(dim), 5.0f * static_cast<f32>(dim), 25.0f};
+    burner.radius = 25.0f;
+    burner.velocity = {0.0f, 0.0f, 150.0f};
     burner.velocityRate = 4.0f;
     burner.densityRate = 2.0f;
     burner.temperature = 2.0f;
@@ -193,19 +194,19 @@ inline VfxSystem makeSmokeAndFireSystem(SimTarget target = SimTarget::Cpu, u32 d
     embers.target = target;
     embers.capacity = 4096;
     embers.add(SpawnRate{300.0f});
-    embers.add(InitSphere{{0.0f, 0.3f, 0.0f}, 0.2f, 0u, 0.2f, 0.6f});
+    embers.add(InitSphere{{0.0f, 0.0f, 30.0f}, 20.0f, 0u, 20.0f, 60.0f});
     embers.add(InitLifetime{2.0f, 3.0f});
     embers.add(SampleFluidVelocity{"Plume", 3.0f});
     embers.add(Drag{0.1f, {}});
     embers.add(BindSprite{});
-    embers.add(InitSize{0.015f, 0.04f});
+    embers.add(InitSize{1.5f, 4.0f});
     sys.addEmitter(embers);
 
     VfxEmitter volume;
     volume.name = "Volume";
     volume.target = target;
     volume.capacity = 1;
-    volume.add(BindVolume{"Plume", 4.0f, 0.7f, 1.0f});
+    volume.add(BindVolume{"Plume", 0.04f, 0.7f, 0.01f});
     sys.addEmitter(volume);
     return sys;
 }

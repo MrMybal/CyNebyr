@@ -175,14 +175,14 @@ TEST_CASE("every available SIMD level is bit-exact with the scalar reference") {
     CHECK(tested >= 1);
 }
 
-TEST_CASE("vectorised curl noise is bit-exact with noise::curl on every SIMD level") {
+TEST_CASE("vectorised curl noise is bit-exact with noise::curlWorld on every SIMD level") {
     VfxEmitter e;
     e.capacity = 10007; // not a multiple of any lane count -> exercises the scalar tails
     e.seed = 3;
     e.add(SpawnBurst{0.0f, 10007u, 0.0f, 1u});
-    e.add(InitBox{{-37.0f, 5.0f, 120.0f}, {900.0f, 700.0f, 1500.0f}}); // negative & large coordinates
+    e.add(InitBox{{-12000.0f, -3700.0f, 500.0f}, {150000.0f, 90000.0f, 70000.0f}}); // negative & large coordinates (cm)
     e.add(InitLifetime{100.0f, 100.0f});
-    e.add(CurlNoise3D{1.7f, 1.3f, {0.2f, -0.45f, 0.1f}});
+    e.add(CurlNoise3D{170.0f, 0.013f, {-0.1f, 0.2f, -0.45f}});
     const SimdLevel levels[] = {SimdLevel::Scalar, SimdLevel::Sse2, SimdLevel::Avx2, SimdLevel::Avx512,
                                 SimdLevel::Neon, SimdLevel::Sve};
     for (const SimdLevel l : levels) {
@@ -205,7 +205,7 @@ TEST_CASE("vectorised curl noise is bit-exact with noise::curl on every SIMD lev
         const Vec3 scroll = c.scroll * ctx.time;
         u32 mismatches = 0;
         // Exact reference: spawn positions from an emitter without the curl module (same seed and
-        // init modules -> same positions), then noise::curl evaluated on them.
+        // init modules -> same positions), then noise::curlWorld evaluated on them.
         CpuParticleSim ref;
         VfxEmitter noUpdate = e;
         noUpdate.graph.modules().pop_back(); // drop CurlNoise3D: positions stay at spawn
@@ -219,8 +219,8 @@ TEST_CASE("vectorised curl noise is bit-exact with noise::curl on every SIMD lev
         }
         for (u32 i = 0; i < sim.aliveCount(); ++i) {
             const Vec3 p = spawnPos[sim.particleId(i)];
-            const Vec3 cv = noise::curl({p.x * c.frequency + scroll.x, p.y * c.frequency + scroll.y,
-                                         p.z * c.frequency + scroll.z});
+            const Vec3 cv = noise::curlWorld({p.x * c.frequency + scroll.x, p.y * c.frequency + scroll.y,
+                                              p.z * c.frequency + scroll.z});
             const Vec3 expected{0.0f + cv.x * sdt, 0.0f + cv.y * sdt, 0.0f + cv.z * sdt};
             const Vec3 got = sim.velocity(i);
             mismatches += std::memcmp(&expected, &got, sizeof(Vec3)) != 0 ? 1u : 0u;
@@ -252,7 +252,7 @@ TEST_CASE("zero heap allocation inside step() (serial and thread pool)") {
         CountingSink sink;
         cfg.events = &sink;
         SimpleShapeCollision physics;
-        physics.addSphere({0.0, 2.0, 0.0}, 0.5f);
+        physics.addSphere({0.0, 0.0, 200.0}, 50.0f);
         cfg.physics = &physics;
         VfxEmitter withPhysics = e;
         withPhysics.add(PhysicsCollision{});
@@ -291,10 +291,10 @@ TEST_CASE("zero heap allocation inside VfxWorld::tick() with CPU + GPU emitters"
     VfxEmitter gpuSparks = cyntest::makeSparksEmitter(100000, SimTarget::Gpu);
     gpuSparks.name = "GpuSparks";
     sys.addEmitter(gpuSparks);
-    const VfxInstanceHandle a = world.spawn(sys, {10.0, 0.0, 0.0});
-    const VfxInstanceHandle b = world.spawn(sys, {-10.0, 0.0, 5.0});
+    const VfxInstanceHandle a = world.spawn(sys, {0.0, 1000.0, 0.0});
+    const VfxInstanceHandle b = world.spawn(sys, {-500.0, -1000.0, 0.0});
     CHECK(a.valid() && b.valid() && !(a == b));
-    world.setCamera(VfxCamera{.position = {0.0, 2.0, -20.0}});
+    world.setCamera(VfxCamera{.position = {2000.0, 0.0, 200.0}});
     for (int i = 0; i < 10; ++i) {
         world.tick(1.0f / 60.0f);
     }
@@ -319,8 +319,8 @@ TEST_CASE("events: spawn / death / collision counts and per-frame budgets") {
         death += e.type == VfxEventType::Death ? 1u : 0u;
         if (e.type == VfxEventType::Collision) {
             ++col;
-            CHECK(e.impactSpeed >= 0.5f);
-            CHECK(e.normal.y == 1.0f);
+            CHECK(e.impactSpeed >= 50.0f);
+            CHECK(e.normal.z == 1.0f);
         }
     }
     CHECK(spawn == r.totalSpawned);
@@ -358,15 +358,15 @@ TEST_CASE("IVfxPhysicsCollision hook keeps particles outside physics shapes") {
     e.name = "Rain";
     e.capacity = 4096;
     e.add(SpawnRate{2000.0f});
-    e.add(InitBox{{0.0f, 6.0f, 0.0f}, {0.8f, 0.1f, 0.8f}});
+    e.add(InitBox{{0.0f, 0.0f, 600.0f}, {80.0f, 80.0f, 10.0f}});
     e.add(InitLifetime{3.0f, 3.0f});
     e.add(Gravity{});
     e.add(PhysicsCollision{0.2f, 0.1f, 0.0f, 0xFFFFFFFFu});
-    e.add(EmitEventOnCollision{0.1f, 4096u});
+    e.add(EmitEventOnCollision{10.0f, 4096u});
     SimpleShapeCollision physics;
-    const WorldPos instance{1000.0, 0.0, -500.0};
-    physics.addSphere(instance + WorldPos{0.0, 2.0, 0.0}, 1.0f);
-    physics.addHalfSpace({0.0f, 1.0f, 0.0f}, 0.0);
+    const WorldPos instance{50000.0, 100000.0, 0.0};
+    physics.addSphere(instance + WorldPos{0.0, 0.0, 200.0}, 100.0f);
+    physics.addHalfSpace({0.0f, 0.0f, 1.0f}, 0.0);
     CpuParticleSim sim;
     CpuSimConfig cfg;
     cfg.physics = &physics;
@@ -387,21 +387,21 @@ TEST_CASE("IVfxPhysicsCollision hook keeps particles outside physics shapes") {
         events += sim.frameEvents().size();
         for (u32 i = 0; i < sim.aliveCount(); ++i) {
             const Vec3 p = sim.position(i);
-            const f32 d = cyskalyr::length(p - Vec3{0.0f, 2.0f, 0.0f});
-            worstPenetration = cyskalyr::max(worstPenetration, 1.0f - d);
-            worstPenetration = cyskalyr::max(worstPenetration, -p.y);
+            const f32 d = cyskalyr::length(p - Vec3{0.0f, 0.0f, 200.0f});
+            worstPenetration = cyskalyr::max(worstPenetration, 100.0f - d);
+            worstPenetration = cyskalyr::max(worstPenetration, -p.z);
         }
     }
     CHECK(collisions > 500);
     CHECK(events > 0);
-    CHECK_MSG(worstPenetration <= 1e-3f, "penetration " + std::to_string(worstPenetration));
+    CHECK_MSG(worstPenetration <= 0.1f, "penetration " + std::to_string(worstPenetration) + " cm");
 }
 
 TEST_CASE("SpawnFromEvents: child emitter spawns from parent death events (CPU path)") {
     VfxWorld world;
     const VfxSystem sys = cyntest::makeFireworkSystem();
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera(VfxCamera{.position = {0.0, 0.0, -10.0}});
+    world.setCamera(VfxCamera{.position = {1000.0, 0.0, 0.0}});
     u64 childSpawned = 0;
     u64 parentKilled = 0;
     for (int i = 0; i < 90; ++i) {
@@ -415,10 +415,10 @@ TEST_CASE("SpawnFromEvents: child emitter spawns from parent death events (CPU p
 }
 
 TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace reference") {
-    const WorldPos far{1.0e11, 2.5e10, -7.0e10}; // ~1.25e8 km from the absolute origin
+    const WorldPos far{7.0e12, 1.0e13, 2.5e12}; // cm, ~1.25e8 km from the absolute origin
     // Without a floating origin a float cannot even represent the instance position.
-    const f32 naive = static_cast<f32>(far.x + 0.3);
-    CHECK(std::fabs(static_cast<f64>(naive) - (far.x + 0.3)) > 1000.0);
+    const f32 naive = static_cast<f32>(far.y + 30.0);
+    CHECK(std::fabs(static_cast<f64>(naive) - (far.y + 30.0)) > 100000.0);
 
     VfxSystem localSys("Local");
     localSys.addEmitter(cyntest::makeBallisticEmitter(SimSpace::Local));
@@ -428,9 +428,9 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
     VfxWorld world;
     const VfxInstanceHandle hl = world.spawn(localSys, far);
     const VfxInstanceHandle hw = world.spawn(worldSys, far);
-    world.setCamera(VfxCamera{.position = far + WorldPos{300.0, 10.0, -40.0}});
+    world.setCamera(VfxCamera{.position = far + WorldPos{4000.0, 30000.0, 1000.0}});
     CHECK(world.stats().rebases == 1u);
-    CHECK(cyskalyr::distance(world.floatingOrigin(), far) < 400.0);
+    CHECK(cyskalyr::distance(world.floatingOrigin(), far) < 40000.0);
 
     auto maxError = [&]() {
         const CpuParticleSim* sl = world.cpuSimulator(hl, 0);
@@ -458,20 +458,20 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
         world.tick(1.0f / 60.0f);
     }
     const f64 errNear = maxError();
-    CHECK_MSG(errNear < 1e-3, "near-camera LWC error " + std::to_string(errNear) + " m");
+    CHECK_MSG(errNear < 0.1, "near-camera LWC error " + std::to_string(errNear) + " cm");
 
     // Camera flies 3 km away: several rebases, particles shifted in float with exact deltas.
     for (int i = 0; i < 60; ++i) {
-        world.setCamera(VfxCamera{.position = far + WorldPos{300.0 + 50.0 * i, 10.0, -40.0}});
+        world.setCamera(VfxCamera{.position = far + WorldPos{4000.0, 30000.0 + 5000.0 * i, 1000.0}});
         world.tick(1.0f / 60.0f);
     }
     CHECK(world.stats().rebases >= 2u);
     const f64 errFar = maxError();
-    CHECK_MSG(errFar < 1e-2, "far LWC error " + std::to_string(errFar) + " m");
+    CHECK_MSG(errFar < 1.0, "far LWC error " + std::to_string(errFar) + " cm");
     // Coming back near the effect restores millimetre precision for new state.
-    world.setCamera(VfxCamera{.position = far + WorldPos{5.0, 0.0, 0.0}});
+    world.setCamera(VfxCamera{.position = far + WorldPos{0.0, 500.0, 0.0}});
     world.tick(1.0f / 60.0f);
-    std::printf("    LWC error near = %.3g m, after 3 km flight = %.3g m, rebases = %u\n", errNear, errFar,
+    std::printf("    LWC error near = %.3g cm, after 3 km flight = %.3g cm, rebases = %u\n", errNear, errFar,
                 world.stats().rebases);
 }
 
@@ -482,24 +482,24 @@ TEST_CASE("LOD distances scale spawn rates; culling Pause / Kill / TickLowRate; 
     e.capacity = 100000;
     e.add(SpawnRate{1000.0f});
     e.add(InitLifetime{50.0f, 50.0f});
-    e.lod.distances = {40.0f, 120.0f, 400.0f};
+    e.lod.distances = {4000.0f, 12000.0f, 40000.0f};
     e.lod.spawnRateScale = {1.0f, 0.5f, 0.25f, 0.0f};
-    e.lod.maxDistance = 1000.0f;
+    e.lod.maxDistance = 100000.0f;
     e.lod.cullBehavior = CullBehavior::Pause;
     sys.addEmitter(e);
 
     VfxWorld world;
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
-    world.setCamera(VfxCamera{.position = {200.0, 0.0, 0.0}}); // LOD 2
+    world.setCamera(VfxCamera{.position = {0.0, 20000.0, 0.0}}); // LOD 2
     for (int i = 0; i < 60; ++i) {
         world.tick(1.0f / 60.0f);
     }
     CHECK(world.emitterInfo(h, 0).lodLevel == 2u);
     const u32 alive = world.cpuSimulator(h, 0)->aliveCount();
     CHECK(alive >= 245u && alive <= 255u);
-    CHECK(!world.emitterInfo(h, 0).collisions); // beyond disableCollisionDistance (150 m)
+    CHECK(!world.emitterInfo(h, 0).collisions); // beyond disableCollisionDistance (15000 cm)
 
-    world.setCamera(VfxCamera{.position = {5000.0, 0.0, 0.0}}); // culled -> Pause
+    world.setCamera(VfxCamera{.position = {0.0, 500000.0, 0.0}}); // culled -> Pause
     for (int i = 0; i < 60; ++i) {
         world.tick(1.0f / 60.0f);
     }
@@ -521,9 +521,9 @@ TEST_CASE("LOD distances scale spawn rates; culling Pause / Kill / TickLowRate; 
 
     // Frustum culling: a plane rejecting everything in front of the camera.
     world.system(h)->emitters()[0].lod.cullBehavior = CullBehavior::Pause;
-    VfxCamera cam{{30.0, 0.0, 0.0}, {}}; // instance bounds sphere (r = 10 m) fully behind the plane
+    VfxCamera cam{{0.0, 3000.0, 0.0}, {}}; // instance bounds sphere (r = 1000 cm) fully behind the plane
     for (Plane& p : cam.frustum.planes) {
-        p = {{1.0f, 0.0f, 0.0f}, 0.0f}; // inside = x >= 0 (camera-relative): instance at x = -30 -> outside
+        p = {{0.0f, 1.0f, 0.0f}, 0.0f}; // inside = y >= 0 (camera-relative): instance at y = -3000 -> outside
     }
     world.setCamera(cam);
     world.tick(1.0f / 60.0f);
@@ -533,7 +533,7 @@ TEST_CASE("LOD distances scale spawn rates; culling Pause / Kill / TickLowRate; 
     VfxWorldConfig small;
     small.maxCpuParticles = 100;
     VfxWorld budgetWorld(small);
-    sys.emitters()[0].lod.distances = {1e6f, 1e6f, 1e6f};
+    sys.emitters()[0].lod.distances = {1e8f, 1e8f, 1e8f};
     const VfxInstanceHandle hb = budgetWorld.spawn(sys, {0.0, 0.0, 0.0});
     for (int i = 0; i < 60; ++i) {
         budgetWorld.tick(1.0f / 60.0f);
@@ -546,7 +546,7 @@ TEST_CASE("CPU ribbons: grouped by RibbonId, ordered by ParticleId, camera-facin
     e.name = "Trails";
     e.capacity = 512;
     e.add(SpawnRate{60.0f});
-    e.add(InitVelocity{{2.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f}});
+    e.add(InitVelocity{{0.0f, 200.0f, 100.0f}, {0.0f, 0.0f, 0.0f}});
     e.add(InitLifetime{10.0f, 10.0f});
     e.add(InitRibbon{2u});
     e.add(BindRibbon{0u, 0.2f, 1.0f, 64u});
@@ -571,7 +571,7 @@ TEST_CASE("CPU ribbons: grouped by RibbonId, ordered by ParticleId, camera-facin
     u32 rangeCount = 0;
     gAllocs = 0;
     gCountAllocs = true;
-    const u32 written = builder.build(sim, *e.graph.find<BindRibbon>(), {0.0f, 0.0f, -10.0f}, verts, ranges, &rangeCount);
+    const u32 written = builder.build(sim, *e.graph.find<BindRibbon>(), {1000.0f, 0.0f, 0.0f}, verts, ranges, &rangeCount);
     gCountAllocs = false;
     CHECK(gAllocs.load() == 0);
     CHECK(rangeCount == 2u);
@@ -579,7 +579,7 @@ TEST_CASE("CPU ribbons: grouped by RibbonId, ordered by ParticleId, camera-facin
     for (u32 r = 0; r < rangeCount; ++r) {
         for (u32 v = ranges[r].firstVertex; v + 2 < ranges[r].firstVertex + ranges[r].vertexCount; v += 2) {
             CHECK(verts[v + 2].u >= verts[v].u);                                        // monotonic along the ribbon
-            CHECK_NEAR(cyskalyr::length(verts[v + 1].position - verts[v].position), 0.2f, 1e-4f); // width
+            CHECK_NEAR(cyskalyr::length(verts[v + 1].position - verts[v].position), 20.0f, 1e-2f); // width 0.2 x size 100 cm
         }
     }
 }
@@ -589,7 +589,7 @@ TEST_CASE("hot reload: module values change without re-initialisation") {
     e.capacity = 16;
     e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
     e.add(InitLifetime{100.0f, 100.0f});
-    e.add(Gravity{{0.0f, -10.0f, 0.0f}});
+    e.add(Gravity{{0.0f, 0.0f, -1000.0f}});
     CpuParticleSim sim;
     CHECK(sim.initialize(e, {}).isOk());
     CpuStepContext ctx;
@@ -598,14 +598,14 @@ TEST_CASE("hot reload: module values change without re-initialisation") {
     sim.step(ctx); // spawn
     ctx.spawnCount = 0;
     sim.step(ctx);
-    CHECK_NEAR(sim.velocity(0).y, -5.0f, 1e-6);
-    e.graph.find<Gravity>()->acceleration = {0.0f, 10.0f, 0.0f};
+    CHECK_NEAR(sim.velocity(0).z, -500.0f, 1e-4);
+    e.graph.find<Gravity>()->acceleration = {0.0f, 0.0f, 1000.0f};
     sim.step(ctx);
-    CHECK_NEAR(sim.velocity(0).y, 0.0f, 1e-6);
+    CHECK_NEAR(sim.velocity(0).z, 0.0f, 1e-4);
     // Topology change is detected (no crash, no update) until initialize() is called again.
     e.add(Drag{});
     sim.step(ctx);
-    CHECK_NEAR(sim.velocity(0).y, 0.0f, 1e-6);
+    CHECK_NEAR(sim.velocity(0).z, 0.0f, 1e-4);
 }
 
 TEST_CASE("event readback ring: bounded, strongest impacts first, N-1 frames latency") {

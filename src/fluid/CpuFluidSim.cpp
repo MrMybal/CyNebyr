@@ -13,7 +13,7 @@ struct Grid {
     [[nodiscard]] u32 idx(u32 x, u32 y, u32 z) const noexcept { return x + y * nx + z * nx * ny; }
 };
 
-// Trilinear sample of a float4 cell field at grid-space position `pos` (metres), clamped.
+// Trilinear sample of a float4 cell field at grid-space position `pos` (cm), clamped.
 // Optionally returns the min / max of the 8 corners (MacCormack limiter).
 Vec4 sampleField(const Grid& g, const Vec4* f, const Vec3& pos, Vec4* mn = nullptr, Vec4* mx = nullptr) noexcept {
     const f32 gx0 = pos.x * g.invH - 0.5f;
@@ -65,7 +65,7 @@ Vec4 sampleField(const Grid& g, const Vec4* f, const Vec3& pos, Vec4* mn = nullp
 } // namespace
 
 Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
-    if (desc.dimX < 2 || desc.dimY < 2 || desc.dimZ < 1 || !(desc.cellSize > 0.0f)) {
+    if (desc.dimX < 1 || desc.dimY < 2 || desc.dimZ < 2 || !(desc.cellSize > 0.0f)) {
         return Status::error(StatusCode::InvalidArgument, "invalid fluid grid dimensions");
     }
     if (desc.sources.size() > gpu::CYN_FLUID_MAX_SOURCES) {
@@ -115,9 +115,17 @@ void CpuFluidSim::reset() noexcept {
 
 template <class F>
 void CpuFluidSim::forCells(F&& f) {
-    const u32 rows = ny_ * nz_;
+    // 3D: one row per (y, z), x innermost. 2D (nx == 1, Y-Z plane): one row per z, y innermost.
+    const bool flat = nx_ == 1;
+    const u32 rows = flat ? nz_ : ny_ * nz_;
     auto body = [&](u32 b, u32 e, u32) {
         for (u32 r = b; r < e; ++r) {
+            if (flat) {
+                for (u32 y = 0; y < ny_; ++y) {
+                    f(0u, y, r, y + r * ny_);
+                }
+                continue;
+            }
             const u32 y = r % ny_;
             const u32 z = r / ny_;
             for (u32 x = 0; x < nx_; ++x) {
@@ -158,10 +166,10 @@ void CpuFluidSim::step(f32 dt) {
             if (src.enabled == 0) {
                 continue;
             }
-            const f32 dx = center.x - src.position.x;
+            const f32 dx = is3D ? center.x - src.position.x : 0.0f;
             const f32 dy = center.y - src.position.y;
-            const f32 dz = is3D ? center.z - src.position.z : 0.0f;
-            const f32 dist = cyskalyr::sqrt(dx * dx + dy * dy + dz * dz);
+            const f32 dz = center.z - src.position.z;
+            const f32 dist = cyskalyr::sqrt(dy * dy + dz * dz + dx * dx);
             if (dist < src.radius) {
                 const f32 w = 1.0f - dist / src.radius;
                 const f32 kv = cyskalyr::saturate(src.velocityRate * w * dt);
@@ -184,14 +192,14 @@ void CpuFluidSim::step(f32 dt) {
         const Vec3 center{(static_cast<f32>(x) + 0.5f) * g.h, (static_cast<f32>(y) + 0.5f) * g.h,
                           (static_cast<f32>(z) + 0.5f) * g.h};
         const Vec4 v = vel[c];
-        const Vec3 back{center.x - v.x * dt, center.y - v.y * dt, is3D ? center.z - v.z * dt : center.z};
+        const Vec3 back{is3D ? center.x - v.x * dt : center.x, center.y - v.y * dt, center.z - v.z * dt};
         velT[c] = sampleField(g, vel, back);
         if (maccormack) {
             Vec4 mn;
             Vec4 mx;
             const Vec4 hat = sampleField(g, sc, back, &mn, &mx);
             const Vec4 vb = sampleField(g, vel, back);
-            const Vec3 fwd{back.x + vb.x * dt, back.y + vb.y * dt, is3D ? back.z + vb.z * dt : back.z};
+            const Vec3 fwd{is3D ? back.x + vb.x * dt : back.x, back.y + vb.y * dt, back.z + vb.z * dt};
             const Vec4 again = sampleField(g, sc, fwd);
             const Vec4 cur = sc[c];
             Vec4 r{hat.x + (cur.x - again.x) * 0.5f, hat.y + (cur.y - again.y) * 0.5f, hat.z + (cur.z - again.z) * 0.5f,
@@ -222,16 +230,16 @@ void CpuFluidSim::step(f32 dt) {
         s.x = s.x + d.smokePerFuel * burn;
         const f32 divSrc = d.expansion * burn / dt;
         const f32 b = (d.temperatureLift * (s.y - d.ambientTemperature) - d.densityWeight * s.x) * dt;
-        v.x = v.x - d.gravityDir.x * b;
+        v.x = is3D ? v.x - d.gravityDir.x * b : 0.0f;
         v.y = v.y - d.gravityDir.y * b;
-        v.z = is3D ? v.z - d.gravityDir.z * b : 0.0f;
+        v.z = v.z - d.gravityDir.z * b;
         v.x = v.x * fv;
         v.y = v.y * fv;
         v.z = v.z * fv;
         s.x = s.x * fd;
         s.y = d.ambientTemperature + (s.y - d.ambientTemperature) * ft;
         s.z = s.z * ff;
-        const f32 len = cyskalyr::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        const f32 len = cyskalyr::sqrt(v.y * v.y + v.z * v.z + v.x * v.x);
         if (len > d.maxVelocity) {
             const f32 k = d.maxVelocity / len;
             v.x = v.x * k;
@@ -250,19 +258,19 @@ void CpuFluidSim::step(f32 dt) {
         const u32 yp = y + 1 < ny ? y + 1 : y;
         const u32 zm = z > 0 ? z - 1 : z;
         const u32 zp = z + 1 < nz ? z + 1 : z;
-        const Vec4 vxm = vel[g.idx(xm, y, z)];
-        const Vec4 vxp = vel[g.idx(xp, y, z)];
         const Vec4 vym = vel[g.idx(x, ym, z)];
         const Vec4 vyp = vel[g.idx(x, yp, z)];
+        const Vec4 vzm = vel[g.idx(x, y, zm)];
+        const Vec4 vzp = vel[g.idx(x, y, zp)];
         Vec3 w{0.0f, 0.0f, 0.0f};
         if (is3D) {
-            const Vec4 vzm = vel[g.idx(x, y, zm)];
-            const Vec4 vzp = vel[g.idx(x, y, zp)];
-            w.x = ((vyp.z - vym.z) - (vzp.y - vzm.y)) * halfInvH;
+            const Vec4 vxm = vel[g.idx(xm, y, z)];
+            const Vec4 vxp = vel[g.idx(xp, y, z)];
             w.y = ((vzp.x - vzm.x) - (vxp.z - vxm.z)) * halfInvH;
+            w.z = ((vxp.y - vxm.y) - (vyp.x - vym.x)) * halfInvH;
         }
-        w.z = ((vxp.y - vxm.y) - (vyp.x - vym.x)) * halfInvH;
-        aux[c] = {w.x, w.y, w.z, cyskalyr::sqrt(w.x * w.x + w.y * w.y + w.z * w.z)};
+        w.x = ((vyp.z - vym.z) - (vzp.y - vzm.y)) * halfInvH;
+        aux[c] = {w.x, w.y, w.z, cyskalyr::sqrt(w.y * w.y + w.z * w.z + w.x * w.x)};
     });
 
     // ---- 5. vorticity confinement ----
@@ -274,11 +282,12 @@ void CpuFluidSim::step(f32 dt) {
         const u32 yp = y + 1 < ny ? y + 1 : y;
         const u32 zm = z > 0 ? z - 1 : z;
         const u32 zp = z + 1 < nz ? z + 1 : z;
-        const f32 gx = (aux[g.idx(xp, y, z)].w - aux[g.idx(xm, y, z)].w) * halfInvH;
+        const f32 gx = is3D ? (aux[g.idx(xp, y, z)].w - aux[g.idx(xm, y, z)].w) * halfInvH : 0.0f;
         const f32 gy = (aux[g.idx(x, yp, z)].w - aux[g.idx(x, ym, z)].w) * halfInvH;
-        const f32 gz = is3D ? (aux[g.idx(x, y, zp)].w - aux[g.idx(x, y, zm)].w) * halfInvH : 0.0f;
-        const f32 len = cyskalyr::sqrt(gx * gx + gy * gy + gz * gz);
-        const f32 inv = 1.0f / (len + 1e-5f);
+        const f32 gz = (aux[g.idx(x, y, zp)].w - aux[g.idx(x, y, zm)].w) * halfInvH;
+        const f32 len = cyskalyr::sqrt(gy * gy + gz * gz + gx * gx);
+        // |grad |vorticity|| is in 1/(cm.s): 1e-7 is the former 1e-5 per metre.
+        const f32 inv = 1.0f / (len + 1e-7f);
         const f32 nxv = gx * inv;
         const f32 nyv = gy * inv;
         const f32 nzv = gz * inv;
@@ -287,24 +296,24 @@ void CpuFluidSim::step(f32 dt) {
         const f32 fyv = (nzv * w.x - nxv * w.z) * eps;
         const f32 fzv = (nxv * w.y - nyv * w.x) * eps;
         Vec4 v = vel[c];
-        v.x = v.x + fxv * dt;
+        v.x = is3D ? v.x + fxv * dt : 0.0f;
         v.y = v.y + fyv * dt;
-        v.z = is3D ? v.z + fzv * dt : 0.0f;
+        v.z = v.z + fzv * dt;
         vel[c] = v;
     });
 
     // ---- 6. divergence (target = gas expansion source, kept in aux.w) ----
     f32 maxDivBefore = 0.0f;
     forCells([&](u32 x, u32 y, u32 z, u32 c) {
-        const f32 uR = x + 1 < nx ? vel[g.idx(x + 1, y, z)].x : 0.0f;
-        const f32 uL = x > 0 ? vel[g.idx(x - 1, y, z)].x : 0.0f;
-        const f32 vU = y + 1 < ny ? vel[g.idx(x, y + 1, z)].y : 0.0f;
-        const f32 vD = y > 0 ? vel[g.idx(x, y - 1, z)].y : 0.0f;
-        f32 sum = (uR - uL) + (vU - vD);
+        const f32 vR = y + 1 < ny ? vel[g.idx(x, y + 1, z)].y : 0.0f;
+        const f32 vL = y > 0 ? vel[g.idx(x, y - 1, z)].y : 0.0f;
+        const f32 wU = z + 1 < nz ? vel[g.idx(x, y, z + 1)].z : 0.0f;
+        const f32 wD = z > 0 ? vel[g.idx(x, y, z - 1)].z : 0.0f;
+        f32 sum = (vR - vL) + (wU - wD);
         if (is3D) {
-            const f32 wF = z + 1 < nz ? vel[g.idx(x, y, z + 1)].z : 0.0f;
-            const f32 wB = z > 0 ? vel[g.idx(x, y, z - 1)].z : 0.0f;
-            sum = sum + (wF - wB);
+            const f32 uF = x + 1 < nx ? vel[g.idx(x + 1, y, z)].x : 0.0f;
+            const f32 uB = x > 0 ? vel[g.idx(x - 1, y, z)].x : 0.0f;
+            sum = sum + (uF - uB);
         }
         const f32 src = sc[c].w;
         aux[c].w = src;
@@ -325,15 +334,15 @@ void CpuFluidSim::step(f32 dt) {
         f32* dst = (it & 1u) == 0 ? pT : p;
         forCells([&](u32 x, u32 y, u32 z, u32 c) {
             const f32 pc = src[c];
-            const f32 pL = x >= 2 ? src[g.idx(x - 2, y, z)] : pc;
-            const f32 pR = x + 2 < nx ? src[g.idx(x + 2, y, z)] : pc;
-            const f32 pD = y >= 2 ? src[g.idx(x, y - 2, z)] : pc;
-            const f32 pU = y + 2 < ny ? src[g.idx(x, y + 2, z)] : pc;
+            const f32 pL = y >= 2 ? src[g.idx(x, y - 2, z)] : pc;
+            const f32 pR = y + 2 < ny ? src[g.idx(x, y + 2, z)] : pc;
+            const f32 pD = z >= 2 ? src[g.idx(x, y, z - 2)] : pc;
+            const f32 pU = z + 2 < nz ? src[g.idx(x, y, z + 2)] : pc;
             f32 sum = pL + pR + pD + pU;
             if (is3D) {
-                const f32 pB = z >= 2 ? src[g.idx(x, y, z - 2)] : pc;
-                const f32 pF = z + 2 < nz ? src[g.idx(x, y, z + 2)] : pc;
-                sum = sum + pB + pF;
+                const f32 pF = x + 2 < nx ? src[g.idx(x + 2, y, z)] : pc;
+                const f32 pB = x >= 2 ? src[g.idx(x - 2, y, z)] : pc;
+                sum = sum + pF + pB;
             }
             dst[c] = (sum - h2 * sc[c].w) * invDiag;
         });
@@ -342,28 +351,28 @@ void CpuFluidSim::step(f32 dt) {
     // ---- 8. projection + solid walls ----
     forCells([&](u32 x, u32 y, u32 z, u32 c) {
         const f32 pc = p[c];
-        const f32 pL = x > 0 ? p[g.idx(x - 1, y, z)] : pc;
-        const f32 pR = x + 1 < nx ? p[g.idx(x + 1, y, z)] : pc;
-        const f32 pD = y > 0 ? p[g.idx(x, y - 1, z)] : pc;
-        const f32 pU = y + 1 < ny ? p[g.idx(x, y + 1, z)] : pc;
+        const f32 pL = y > 0 ? p[g.idx(x, y - 1, z)] : pc;
+        const f32 pR = y + 1 < ny ? p[g.idx(x, y + 1, z)] : pc;
+        const f32 pD = z > 0 ? p[g.idx(x, y, z - 1)] : pc;
+        const f32 pU = z + 1 < nz ? p[g.idx(x, y, z + 1)] : pc;
         Vec4 v = vel[c];
-        v.x = v.x - (pR - pL) * halfInvH;
-        v.y = v.y - (pU - pD) * halfInvH;
+        v.y = v.y - (pR - pL) * halfInvH;
+        v.z = v.z - (pU - pD) * halfInvH;
         if (is3D) {
-            const f32 pB = z > 0 ? p[g.idx(x, y, z - 1)] : pc;
-            const f32 pF = z + 1 < nz ? p[g.idx(x, y, z + 1)] : pc;
-            v.z = v.z - (pF - pB) * halfInvH;
+            const f32 pB = x > 0 ? p[g.idx(x - 1, y, z)] : pc;
+            const f32 pF = x + 1 < nx ? p[g.idx(x + 1, y, z)] : pc;
+            v.x = v.x - (pF - pB) * halfInvH;
         } else {
-            v.z = 0.0f;
-        }
-        if (x == 0 || x + 1 == nx) {
             v.x = 0.0f;
         }
         if (y == 0 || y + 1 == ny) {
             v.y = 0.0f;
         }
-        if (is3D && (z == 0 || z + 1 == nz)) {
+        if (z == 0 || z + 1 == nz) {
             v.z = 0.0f;
+        }
+        if (is3D && (x == 0 || x + 1 == nx)) {
+            v.x = 0.0f;
         }
         vel[c] = v;
     });
@@ -391,17 +400,17 @@ void CpuFluidSim::computeStats() noexcept {
                 s.finite = s.finite && cyskalyr::isFinite(v.x) && cyskalyr::isFinite(v.y) && cyskalyr::isFinite(v.z) &&
                            cyskalyr::isFinite(sc.x) && cyskalyr::isFinite(sc.y) && cyskalyr::isFinite(sc.z) &&
                            cyskalyr::isFinite(pressure_[c]);
-                s.maxSpeed = cyskalyr::max(s.maxSpeed, cyskalyr::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+                s.maxSpeed = cyskalyr::max(s.maxSpeed, cyskalyr::sqrt(v.y * v.y + v.z * v.z + v.x * v.x));
                 s.totalDensity += sc.x;
                 s.maxTemperature = cyskalyr::max(s.maxTemperature, sc.y);
                 s.totalFuel += sc.z;
                 // Residual of the projection (interior cells, 2 cells away from the solid walls
                 // whose normal velocity is enforced explicitly after the projection).
-                if (x > 1 && y > 1 && x + 2 < nx_ && y + 2 < ny_ && (!g.is3D || (z > 1 && z + 2 < nz_))) {
-                    f32 sum = (velocity_[g.idx(x + 1, y, z)].x - velocity_[g.idx(x - 1, y, z)].x) +
-                              (velocity_[g.idx(x, y + 1, z)].y - velocity_[g.idx(x, y - 1, z)].y);
+                if (y > 1 && z > 1 && y + 2 < ny_ && z + 2 < nz_ && (!g.is3D || (x > 1 && x + 2 < nx_))) {
+                    f32 sum = (velocity_[g.idx(x, y + 1, z)].y - velocity_[g.idx(x, y - 1, z)].y) +
+                              (velocity_[g.idx(x, y, z + 1)].z - velocity_[g.idx(x, y, z - 1)].z);
                     if (g.is3D) {
-                        sum += velocity_[g.idx(x, y, z + 1)].z - velocity_[g.idx(x, y, z - 1)].z;
+                        sum += velocity_[g.idx(x + 1, y, z)].x - velocity_[g.idx(x - 1, y, z)].x;
                     }
                     s.maxDivergenceAfter = cyskalyr::max(s.maxDivergenceAfter, cyskalyr::abs(sum * halfInvH - aux_[c].w));
                 }

@@ -5,7 +5,7 @@
 // Rules for every shared/ header:
 //   * only `uint`, `int`, `float`, `float4`, `uint4` fields;
 //   * every struct is a multiple of 16 bytes, float4/uint4 fields start on a 16-byte offset;
-//   * no matrices (rows are stored as float4 and multiplied explicitly) -> no layout ambiguity;
+//   * no matrices (columns are stored as float4 and multiplied explicitly) -> no layout ambiguity;
 //   * the C++ side static_asserts sizes and offsets (tests/Contracts.cpp re-checks them).
 
 #if defined(__SLANG__) || defined(CYN_SLANG)

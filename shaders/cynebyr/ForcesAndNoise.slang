@@ -103,6 +103,14 @@ float3 cynCurl(float3 p)
     return float3(nz.z - ny.w, nx.w - nz.y, ny.y - nx.z);
 }
 
+// Curl noise force at q = p * frequency + scroll * time (world axes) == cynebyr::noise::curlWorld: the
+// noise lattice keeps its former orientation, q is read as (q.y, q.z, -q.x), the curl mapped back.
+float3 cynCurlWorld(float3 q)
+{
+    float3 c = cynCurl(float3(q.y, q.z, 0.0 - q.x));
+    return float3(0.0 - c.z, c.x, c.y);
+}
+
 // ---- Curves & gradients (packed in gParams) ---------------------------------------------------
 // Curve layout: base+0..1 = 8 key times, base+2..3 = 8 key values.
 float cynEvalCurve(uint base, uint keyCount, float t)

@@ -225,7 +225,7 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
     Vec3 vel = inheritVelocity;
     f32 life = 1.0f;
     Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
-    f32 size = 1.0f;
+    f32 size = kDefaultParticleSize;
     f32 rot = 0.0f;
     f32 rate = 0.0f;
     u32 ribbon = 0;
@@ -239,7 +239,8 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             const f32 u = rnd(seed, id, mi, 0) * 2.0f - 1.0f;
             const cyskalyr::SinCos<f32> sc = cyskalyr::sinCos(rnd(seed, id, mi, 1) * cyskalyr::kTwoPi);
             const f32 sq = cyskalyr::sqrt(cyskalyr::max(0.0f, 1.0f - u * u));
-            const Vec3 dir{sq * sc.cos, sq * sc.sin, u};
+            // Random draws keep their former axes (docs/FrameAndUnits.md): the same particles.
+            const Vec3 dir{0.0f - u, sq * sc.cos, sq * sc.sin};
             const f32 r = im.surfaceOnly != 0 ? im.radius : im.radius * cyskalyr::cbrt(rnd(seed, id, mi, 2));
             pos = origin + im.center + dir * r;
             vel = vel + dir * cyskalyr::lerp(im.radialSpeedMin, im.radialSpeedMax, rnd(seed, id, mi, 3));
@@ -252,9 +253,10 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             const f32 ct = cyskalyr::lerp(1.0f, cosMax, rnd(seed, id, mi, 0));
             const f32 st = cyskalyr::sqrt(cyskalyr::max(0.0f, 1.0f - ct * ct));
             const cyskalyr::SinCos<f32> sc = cyskalyr::sinCos(rnd(seed, id, mi, 1) * cyskalyr::kTwoPi);
-            const Vec3 up = cyskalyr::abs(axis.y) < 0.999f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
-            const Vec3 t = cyskalyr::normalizeOr(cyskalyr::cross(up, axis), Vec3{});
-            const Vec3 b = cyskalyr::cross(axis, t);
+            // Basis around the axis (docs/FrameAndUnits.md): helper +Z, or +Y for a vertical axis.
+            const Vec3 up = cyskalyr::abs(axis.z) < 0.999f ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+            const Vec3 t = cyskalyr::normalizeOr(cyskalyr::cross(axis, up), Vec3{});
+            const Vec3 b = cyskalyr::cross(t, axis);
             const Vec3 dir = t * (st * sc.cos) + axis * ct + b * (st * sc.sin);
             pos = origin + im.apex;
             vel = vel + dir * cyskalyr::lerp(im.speedMin, im.speedMax, rnd(seed, id, mi, 2));
@@ -262,8 +264,8 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
         }
         case ModuleType::InitBox: {
             const auto& im = std::get<InitBox>(m);
-            const Vec3 r{rnd(seed, id, mi, 0) * 2.0f - 1.0f, rnd(seed, id, mi, 1) * 2.0f - 1.0f,
-                         rnd(seed, id, mi, 2) * 2.0f - 1.0f};
+            const Vec3 r{0.0f - (rnd(seed, id, mi, 2) * 2.0f - 1.0f), rnd(seed, id, mi, 0) * 2.0f - 1.0f,
+                         rnd(seed, id, mi, 1) * 2.0f - 1.0f};
             pos = origin + im.center + r * im.extents;
             break;
         }
@@ -293,14 +295,16 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             const Vec3& a = im.triangles[lo * 3];
             const Vec3& b = im.triangles[lo * 3 + 1];
             const Vec3& c = im.triangles[lo * 3 + 2];
-            pos = origin + a + (b - a) * r1 + (c - a) * r2;
+            // Front faces are clockwise (a, b, c): r1 goes along a -> c, r2 along a -> b, the same
+            // points as before the change of handedness, which reversed the vertex order.
+            pos = origin + a + (c - a) * r1 + (b - a) * r2;
             vel = vel + cyskalyr::normalizeOr(cyskalyr::cross(b - a, c - a), Vec3{}) * im.normalSpeed;
             break;
         }
         case ModuleType::InitVelocity: {
             const auto& im = std::get<InitVelocity>(m);
-            const Vec3 r{rnd(seed, id, mi, 0) * 2.0f - 1.0f, rnd(seed, id, mi, 1) * 2.0f - 1.0f,
-                         rnd(seed, id, mi, 2) * 2.0f - 1.0f};
+            const Vec3 r{0.0f - (rnd(seed, id, mi, 2) * 2.0f - 1.0f), rnd(seed, id, mi, 0) * 2.0f - 1.0f,
+                         rnd(seed, id, mi, 1) * 2.0f - 1.0f};
             vel = vel + im.velocity + r * im.randomness;
             break;
         }

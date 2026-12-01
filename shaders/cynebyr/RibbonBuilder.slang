@@ -53,7 +53,7 @@ uint cynRibbonPointSlot(uint r, uint k, uint maxSegments)
 void cynRibbonWritePair(uint vertexBase, float3 camRel, float3 tangent, float halfWidth, float u, float4 color,
                         uint ribbonId, bool valid)
 {
-    float3 side = cynNormalizeSafe(cross(tangent, cynNormalizeSafe(-camRel))) * halfWidth;
+    float3 side = cynNormalizeSafe(cross(cynNormalizeSafe(-camRel), tangent)) * halfWidth;
     float flag = valid ? 1.0 : 0.0;
     gRibbonVertices[vertexBase * 3u + 0u] = float4(camRel - side, u);
     gRibbonVertices[vertexBase * 3u + 1u] = color;

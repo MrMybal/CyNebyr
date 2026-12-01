@@ -17,13 +17,13 @@ enum class CullBehavior : u8 {
 
 struct EmitterLodSettings {
     static constexpr u32 kLevels = 4;
-    // Distance thresholds between LOD 0|1, 1|2, 2|3 (metres from the camera).
-    std::array<f32, kLevels - 1> distances{40.0f, 120.0f, 400.0f};
+    // Distance thresholds between LOD 0|1, 1|2, 2|3 (cm from the camera).
+    std::array<f32, kLevels - 1> distances{4000.0f, 12000.0f, 40000.0f}; // cm
     // Spawn-rate multiplier per LOD level.
     std::array<f32, kLevels> spawnRateScale{1.0f, 0.5f, 0.25f, 0.0f};
-    f32 maxDistance = 1000.0f;              // beyond: culled (see cullBehavior)
-    f32 disableCollisionDistance = 150.0f;  // collisions (RT / depth / physics) disabled beyond
-    f32 disableFluid3DDistance = 250.0f;    // 3D fluid coupling / simulation disabled beyond
+    f32 maxDistance = 100000.0f;            // beyond: culled (see cullBehavior)
+    f32 disableCollisionDistance = 15000.0f; // collisions (RT / depth / physics) disabled beyond
+    f32 disableFluid3DDistance = 25000.0f;  // 3D fluid coupling / simulation disabled beyond
     CullBehavior cullBehavior = CullBehavior::Pause;
     f32 lowRateInterval = 0.25f;
     u32 frustumCulling = 1;
@@ -42,7 +42,7 @@ struct VfxEmitter {
     u32 looping = 1;
     f32 startDelay = 0.0f;
     Vec3 localOffset{0.0f, 0.0f, 0.0f}; // spawn origin relative to the system instance
-    f32 boundsRadius = 10.0f;           // conservative culling sphere around the instance
+    f32 boundsRadius = 1000.0f;         // conservative culling sphere around the instance (cm)
     u32 maxEventsPerFrame = 32;          // Hybrid: bounded GPU->CPU readback per frame
     EmitterLodSettings lod{};
     VfxModuleGraph graph{};

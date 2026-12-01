@@ -56,8 +56,8 @@ u32 CpuRibbonBuilder::build(const CpuParticleSim& sim, const BindRibbon& params,
                 const Vec3 next = sim.position(order_[k + 1 < end ? k + 1 : k]);
                 const Vec3 tangent = cyskalyr::normalizeOr(next - prev, Vec3{});
                 const Vec3 toCam = cyskalyr::normalizeOr(cameraPos - p, Vec3{});
-                Vec3 side = cyskalyr::normalizeOr(cyskalyr::cross(tangent, toCam), Vec3{});
-                const f32 w = params.width * (size.empty() ? 1.0f : size[idx]) * (scale.empty() ? 1.0f : scale[idx]) * 0.5f;
+                Vec3 side = cyskalyr::normalizeOr(cyskalyr::cross(toCam, tangent), Vec3{});
+                const f32 w = params.width * (size.empty() ? kDefaultParticleSize : size[idx]) * (scale.empty() ? 1.0f : scale[idx]) * 0.5f;
                 side = side * w;
                 Vec4 c{1.0f, 1.0f, 1.0f, 1.0f};
                 if (hasColor) {

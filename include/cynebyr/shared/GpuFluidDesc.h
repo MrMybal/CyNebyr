@@ -26,7 +26,7 @@ CYN_CONST(uint, CYN_FLUID_GROUP_SIZE_2D, 8u); // 8x8x1 = 64 threads
 
 struct GpuFluidGridDesc {
     uint4 dims;          // xyz = cell counts, w = 1 if 3D
-    float4 cellDt;       // x = cell size (m), y = dt, z = 1 / cell size, w = simulation time
+    float4 cellDt;       // x = cell size (cm), y = dt, z = 1 / cell size, w = simulation time
     float4 dissipation;  // per-second exponential decay: x = velocity, y = density, z = temperature, w = fuel
     float4 buoyancy;     // x = density weight (alpha), y = temperature lift (beta), z = ambient temperature, w = vorticity epsilon
     float4 combustion;   // x = ignition temperature, y = burn rate (fuel/s), z = heat release, w = smoke per fuel
@@ -37,7 +37,7 @@ struct GpuFluidGridDesc {
 CYN_SIZE_CHECK(GpuFluidGridDesc, 128);
 
 struct GpuFluidSource {
-    float4 positionRadius;   // xyz grid-space centre (metres from grid origin), w = radius
+    float4 positionRadius;   // xyz grid-space centre (cm from grid origin), w = radius
     float4 velocity;         // xyz injected velocity, w = velocity blend rate (1/s)
     float4 densityTempFuel;  // x = density/s, y = target temperature, z = fuel/s, w = temperature blend rate (1/s)
     float4 pulse;            // x = enabled (0/1), yzw reserved
@@ -47,11 +47,11 @@ CYN_SIZE_CHECK(GpuFluidSource, 64);
 // Ray-march parameters for VolumeRaymarch.slang (camera-relative render space).
 struct GpuVolumeRenderDesc {
     float4 gridMinCamRel;    // xyz = grid min corner relative to camera, w = cell size
-    float4 gridMaxCamRel;    // xyz = grid max corner relative to camera, w = step size (m)
+    float4 gridMaxCamRel;    // xyz = grid max corner relative to camera, w = step size (cm)
     float4 extinction;       // x = sigma_t per density, y = scattering albedo, z = emission scale, w = density threshold
     float4 lightDir;         // xyz = direction towards the light, w = shadow steps
     float4 lightColor;       // rgb radiance, w = ambient
-    float4 invViewProj[4];   // camera-relative inverse view-projection rows
+    float4 invViewProj[4];   // camera-relative inverse view-projection columns
     uint4 params;            // x = width, y = height, z = max steps, w = 1 if reversed-Z
 };
 CYN_SIZE_CHECK(GpuVolumeRenderDesc, 160);

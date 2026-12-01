@@ -311,7 +311,7 @@ GraphValidationResult validateSystem(const VfxSystem& system) {
         }
     }
     for (const FluidGridDesc& f : system.fluids()) {
-        if (f.dimX < 2 || f.dimY < 2 || f.dimZ < 1 || !(f.cellSize > 0.0f)) {
+        if (f.dimX < 1 || f.dimY < 2 || f.dimZ < 2 || !(f.cellSize > 0.0f)) {
             add(r, DiagnosticSeverity::Error, -1, -1, "fluid-grid", "fluid '" + f.name + "': invalid dimensions / cell size");
         }
         if (f.sources.size() > gpu::CYN_FLUID_MAX_SOURCES) {

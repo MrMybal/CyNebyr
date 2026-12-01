@@ -21,7 +21,7 @@ struct VfxCollisionQuery {
 struct VfxCollisionHit {
     Vec3 position{}; // simulation-space contact point
     f32 fraction = 1.0f;
-    Vec3 normal{0.0f, 1.0f, 0.0f};
+    Vec3 normal{0.0f, 0.0f, 1.0f};
     u32 hit = 0;     // 0 = no contact
     u32 material = 0;
     u32 reserved[3]{};
@@ -41,11 +41,11 @@ class SimpleShapeCollision final : public IVfxPhysicsCollision {
 public:
     struct Sphere {
         WorldPos center{};
-        f32 radius = 1.0f;
+        f32 radius = 100.0f; // cm
     };
     struct HalfSpace {
-        Vec3 normal{0.0f, 1.0f, 0.0f};
-        f64 offset = 0.0; // dot(n, p) + offset = 0 (world space)
+        Vec3 normal{0.0f, 0.0f, 1.0f};
+        f64 offset = 0.0; // dot(n, p) + offset = 0 (world space, cm)
     };
 
     void addSphere(const WorldPos& c, f32 r) { spheres_.push_back({c, r}); }

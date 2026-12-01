@@ -28,6 +28,8 @@ Licence MIT — Copyright © 2026 MrMybal CyberAlien.
   combustion avec émission corps noir), référence CPU == `FluidGrid2D3D.slang` (5·10⁻⁶ L2 rel.).
 * **Interfaces pour l'écosystème** : `IVfxPhysicsCollision` (Cyphys), `IVfxEventSink`
   (CyPhonyr / CyOrbe), `IVfxAssetCodec` (CyKive), `IJobSystem` (tout ordonnanceur).
+* **Repère et unité de Cyngine** : +X en avant, +Y à droite, +Z en haut, main gauche, 1 unité = 1 cm
+  ([docs/FrameAndUnits.md](docs/FrameAndUnits.md) : table des unités, conversion depuis l'ancien repère).
 * **Autonome** : `CyNebyr::Core` est en C++20 et ne dépend que des bibliothèques de base de Cyngine
   (CySokl, CySkalyr) : sans Vulkan, Cyveyl, Cyphys, Cyprisme, CyKive, et la configuration ne
   télécharge jamais rien.

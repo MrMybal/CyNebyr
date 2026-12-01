@@ -44,7 +44,7 @@ void VfxSystem::exposeParam(std::string name, Vec4 defaultValue) {
             return;
         }
     }
-    params_.push_back({std::move(name), defaultValue});
+    params_.push_back(ExposedParam{.value = defaultValue, .name = std::move(name)});
 }
 
 void VfxSystem::bindParam(std::string param, std::string emitter, u32 moduleIndex, std::string field) {

@@ -158,6 +158,14 @@ inline constexpr Vec3 kCurlOffsetZ{-233.145f, -113.408f, -185.31f};
     return {nz.z - ny.w, nx.w - nz.y, ny.y - nx.z};
 }
 
+// The curl noise force at q = p * frequency + scroll * time (world axes). The noise lattice keeps the
+// orientation it had in CyNebyr's former frame (docs/FrameAndUnits.md): q is read in noise space
+// (q.y, q.z, -q.x) and the curl is mapped back (-c.z, c.x, c.y), the same field and particles.
+[[nodiscard]] inline Vec3 curlWorld(const Vec3& q) noexcept {
+    const Vec3 c = curl({q.y, q.z, 0.0f - q.x});
+    return {0.0f - c.z, c.x, c.y};
+}
+
 } // namespace noise
 
 // Regular 3D grid of velocity vectors sampled trilinearly (clamped to its bounds).
@@ -165,8 +173,8 @@ struct VectorField3D {
     u32 nx = 0;
     u32 ny = 0;
     u32 nz = 0;
-    Vec3 boundsMin{-1.0f, -1.0f, -1.0f};
-    Vec3 boundsMax{1.0f, 1.0f, 1.0f};
+    Vec3 boundsMin{-100.0f, -100.0f, -100.0f}; // cm
+    Vec3 boundsMax{100.0f, 100.0f, 100.0f};
     std::vector<Vec3> data;
 
     [[nodiscard]] bool valid() const noexcept {

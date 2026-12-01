@@ -64,7 +64,7 @@ struct Kernels {
     void (*shift)(Vec3Streams p, f32 dx, f32 dy, f32 dz, u32 n);
     // out = {minx, miny, minz, maxx, maxy, maxz} (n > 0)
     void (*bounds)(const f32* x, const f32* y, const f32* z, u32 n, f32* out6);
-    // curl noise: q = p * freq + scroll ; v = v + curl(q) * sdt   (== cynebyr::noise::curl)
+    // curl noise: q = p * freq + scroll ; v = v + curlWorld(q) * sdt   (== cynebyr::noise::curlWorld)
     void (*curl)(const f32* px, const f32* py, const f32* pz, Vec3Streams v, f32 freq, f32 sx, f32 sy, f32 sz,
                  f32 sdt, u32 n);
 };

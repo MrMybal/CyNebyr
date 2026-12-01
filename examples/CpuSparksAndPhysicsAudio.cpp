@@ -15,13 +15,13 @@ class AudioCueSink final : public IVfxEventSink {
 public:
     void onVfxEvents(std::span<const VfxEvent> events) override {
         for (const VfxEvent& e : events) {
-            if (e.type == VfxEventType::Collision && e.impactSpeed > 4.0f) {
+            if (e.type == VfxEventType::Collision && e.impactSpeed > 400.0f) {
                 ++loudImpacts;
                 if (printed < 8) {
                     ++printed;
-                    std::printf("  [audio] impact %.1f m/s at (%.2f, %.2f, %.2f) -> play 'spark_tick' (gain %.2f)\n",
+                    std::printf("  [audio] impact %.0f cm/s at (%.1f, %.1f, %.1f) -> play 'spark_tick' (gain %.2f)\n",
                                 e.impactSpeed, e.worldPosition.x, e.worldPosition.y, e.worldPosition.z,
-                                e.impactSpeed / 12.0f);
+                                e.impactSpeed / 1200.0f);
                 }
             } else if (e.type == VfxEventType::Death) {
                 ++deaths;
@@ -41,13 +41,13 @@ int main() {
     e.name = "Sparks";
     e.capacity = 50000;
     e.add(SpawnRate{4000.0f});
-    e.add(InitCone{{0.0f, 1.0f, 0.0f}, {0.3f, 1.0f, 0.0f}, 30.0f, 6.0f, 12.0f});
+    e.add(InitCone{{0.0f, 0.0f, 100.0f}, {0.0f, 0.3f, 1.0f}, 30.0f, 600.0f, 1200.0f});
     e.add(InitLifetime{1.0f, 2.0f});
     e.add(InitColor{{1.0f, 0.7f, 0.2f, 1.0f}, {1.0f, 0.9f, 0.6f, 1.0f}});
     e.add(Gravity{});
     e.add(Drag{0.2f, {}});
-    e.add(PhysicsCollision{0.35f, 0.25f, 0.01f, 0xFFFFFFFFu});
-    e.add(EmitEventOnCollision{2.0f, 64u});
+    e.add(PhysicsCollision{0.35f, 0.25f, 1.0f, 0xFFFFFFFFu});
+    e.add(EmitEventOnCollision{200.0f, 64u});
     e.add(EmitEventOnDeath{1024u});
     e.add(BindSprite{});
     sys.addEmitter(e);
@@ -59,10 +59,10 @@ int main() {
                 v.count(DiagnosticSeverity::Warning), v.format().c_str());
 
     // Physics world in absolute (LWC) coordinates: a workshop 10 000 km away from the origin.
-    const WorldPos workshop{1.0e7, 0.0, 0.0};
+    const WorldPos workshop{0.0, 1.0e9, 0.0};
     SimpleShapeCollision physics;
-    physics.addHalfSpace({0.0f, 1.0f, 0.0f}, 0.0);
-    physics.addSphere(workshop + WorldPos{1.5, 1.5, 0.0}, 0.8f);
+    physics.addHalfSpace({0.0f, 0.0f, 1.0f}, 0.0);
+    physics.addSphere(workshop + WorldPos{0.0, 150.0, 150.0}, 80.0f);
 
     AudioCueSink audio;
     ThreadPoolJobSystem jobs;
@@ -72,7 +72,7 @@ int main() {
     cfg.events = &audio;
     VfxWorld world(cfg);
     const VfxInstanceHandle h = world.spawn(sys, workshop);
-    world.setCamera(VfxCamera{.position = workshop + WorldPos{0.0, 1.7, -6.0}});
+    world.setCamera(VfxCamera{.position = workshop + WorldPos{600.0, 0.0, 170.0}});
 
     for (int frame = 0; frame < 240; ++frame) {
         if (frame == 120) {

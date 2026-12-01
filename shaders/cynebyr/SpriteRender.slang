@@ -54,11 +54,11 @@ CynSpriteVaryings cynBuildSprite(float3 simPos, float3 velocity, float size, flo
     if (velocityAligned != 0u)
     {
         float speed = length(velocity);
-        if (speed > 1e-4)
+        if (speed > CYN_SPRITE_MIN_ALIGN_SPEED)
         {
             float3 camRel = simPos + gRender.simToCamera.xyz;
             float3 dir = velocity / speed;
-            float3 side = cynNormalizeSafe(cross(dir, -camRel));
+            float3 side = cynNormalizeSafe(cross(-camRel, dir));
             up = dir * (1.0 + speed * gRender.cameraUp.w);
             right = side;
         }
@@ -68,8 +68,8 @@ CynSpriteVaryings cynBuildSprite(float3 simPos, float3 velocity, float size, flo
     float3 prevCamPos = simPos - velocity * gRender.cameraUp.w + gRender.prevSimToCamera.xyz + offset;
 
     CynSpriteVaryings o;
-    o.currClip = cynTransformRows(gRender.viewProj[0], gRender.viewProj[1], gRender.viewProj[2], gRender.viewProj[3], camPos);
-    o.prevClip = cynTransformRows(gRender.prevViewProj[0], gRender.prevViewProj[1], gRender.prevViewProj[2],
+    o.currClip = cynTransformColumns(gRender.viewProj[0], gRender.viewProj[1], gRender.viewProj[2], gRender.viewProj[3], camPos);
+    o.prevClip = cynTransformColumns(gRender.prevViewProj[0], gRender.prevViewProj[1], gRender.prevViewProj[2],
                                   gRender.prevViewProj[3], prevCamPos);
     o.position = o.currClip;
     o.color = color;

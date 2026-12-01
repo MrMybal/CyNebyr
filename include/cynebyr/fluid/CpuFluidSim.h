@@ -3,7 +3,7 @@
 // CPU reference Eulerian solver for 2D/3D smoke, fire and explosions. Same kernels, same order,
 // same buffers (float4 cells) as shaders/cynebyr/FluidGrid2D3D.slang -> used for GPU parity.
 //
-// Collocated cell-centred grid, cell (x,y,z) -> x + y*nx + z*nx*ny, grid space in metres from the
+// Collocated cell-centred grid, cell (x,y,z) -> x + y*nx + z*nx*ny, grid space in cm from the
 // grid min corner (FluidGridDesc::origin in system / emitter space). Per step:
 //   1. inject      sources (density, fuel, temperature, velocity)              in place
 //   2. advect      semi-Lagrangian (+ optional MacCormack-style correction)    main -> tmp

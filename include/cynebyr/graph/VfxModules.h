@@ -132,7 +132,7 @@ struct SpawnFromEvents {
 struct InitSphere {
     CYN_MODULE(InitSphere, Init, 0, kAttrPos | kAttrVel)
     Vec3 center{0.0f, 0.0f, 0.0f};
-    f32 radius = 1.0f;
+    f32 radius = 100.0f;
     u32 surfaceOnly = 0;
     f32 radialSpeedMin = 0.0f;
     f32 radialSpeedMax = 0.0f;
@@ -142,24 +142,24 @@ struct InitSphere {
 struct InitCone {
     CYN_MODULE(InitCone, Init, 0, kAttrPos | kAttrVel)
     Vec3 apex{0.0f, 0.0f, 0.0f};
-    Vec3 axis{0.0f, 1.0f, 0.0f};
+    Vec3 axis{0.0f, 0.0f, 1.0f};
     f32 angleDegrees = 25.0f;
-    f32 speedMin = 2.0f;
-    f32 speedMax = 4.0f;
+    f32 speedMin = 200.0f;
+    f32 speedMax = 400.0f;
     CYN_FIELDS(CYN_F(apex); CYN_F(axis); CYN_F(angleDegrees); CYN_F(speedMin); CYN_F(speedMax))
 };
 
 struct InitBox {
     CYN_MODULE(InitBox, Init, 0, kAttrPos)
     Vec3 center{0.0f, 0.0f, 0.0f};
-    Vec3 extents{1.0f, 1.0f, 1.0f}; // half sizes
+    Vec3 extents{100.0f, 100.0f, 100.0f}; // half sizes
     CYN_FIELDS(CYN_F(center); CYN_F(extents))
 };
 
 // Uniform-by-area sampling on a triangle soup (Cyprisme meshlet surfaces, CyKine skinned meshes).
 struct InitMeshSurface {
     CYN_MODULE(InitMeshSurface, Init, 0, kAttrPos | kAttrVel)
-    std::vector<Vec3> triangles; // 3 vertices per triangle, emitter space
+    std::vector<Vec3> triangles; // 3 vertices per triangle, emitter space; normal cross(b - a, c - a) (front clockwise)
     f32 normalSpeed = 0.0f;
     CYN_FIELDS(CYN_F(triangles); CYN_F(normalSpeed))
 };
@@ -187,8 +187,8 @@ struct InitColor {
 
 struct InitSize {
     CYN_MODULE(InitSize, Init, 0, kAttrSize)
-    f32 min = 0.1f;
-    f32 max = 0.2f;
+    f32 min = 10.0f;
+    f32 max = 20.0f;
     CYN_FIELDS(CYN_F(min); CYN_F(max))
 };
 
@@ -210,7 +210,7 @@ struct InitRibbon {
 // ---- Update --------------------------------------------------------------------------------
 struct Gravity {
     CYN_MODULE(Gravity, Update, kAttrVel, kAttrVel)
-    Vec3 acceleration{0.0f, -9.81f, 0.0f};
+    Vec3 acceleration{0.0f, 0.0f, -981.0f}; // cm/s^2
     CYN_FIELDS(CYN_F(acceleration))
 };
 
@@ -222,20 +222,22 @@ struct Drag {
     CYN_FIELDS(CYN_F(coefficient); CYN_F(wind))
 };
 
-// v += curl(p * frequency + scroll * time) * strength * dt
+// v += curl(p * frequency + scroll * time) * strength * dt (noise::curlWorld; frequency per cm,
+// scroll in noise cells per second, strength an acceleration in cm/s^2)
 struct CurlNoise3D {
     CYN_MODULE(CurlNoise3D, Update, kAttrPos | kAttrVel, kAttrVel)
-    f32 strength = 1.0f;
-    f32 frequency = 0.5f;
-    Vec3 scroll{0.0f, 0.25f, 0.0f};
+    f32 strength = 100.0f;
+    f32 frequency = 0.005f;
+    Vec3 scroll{0.0f, 0.0f, 0.25f};
     CYN_FIELDS(CYN_F(strength); CYN_F(frequency); CYN_F(scroll))
 };
 
-// Swirl around an axis: v += cross(axis, r) * strength * dt - radial(r) * pull * dt
+// Swirl around an axis: v += cross(axis, r) * strength * dt - radial(r) * pull * dt. In Cyngine's
+// left-handed frame a positive strength turns clockwise seen from the tip of the axis.
 struct Vortex {
     CYN_MODULE(Vortex, Update, kAttrPos | kAttrVel, kAttrVel)
     Vec3 center{0.0f, 0.0f, 0.0f};
-    Vec3 axis{0.0f, 1.0f, 0.0f}; // must be unit length (validated)
+    Vec3 axis{0.0f, 0.0f, 1.0f}; // must be unit length (validated)
     f32 strength = 1.0f;
     f32 pull = 0.0f;
     CYN_FIELDS(CYN_F(center); CYN_F(axis); CYN_F(strength); CYN_F(pull))
@@ -245,16 +247,17 @@ struct Vortex {
 struct PointAttractor {
     CYN_MODULE(PointAttractor, Update, kAttrPos | kAttrVel, kAttrVel)
     Vec3 position{0.0f, 0.0f, 0.0f};
-    f32 strength = 5.0f;
-    f32 radius = 10.0f;
-    f32 epsilon = 0.1f;
+    f32 strength = 500.0f;
+    f32 radius = 1000.0f;
+    f32 epsilon = 10.0f;
     CYN_FIELDS(CYN_F(position); CYN_F(strength); CYN_F(radius); CYN_F(epsilon))
 };
 
+// v += field.sample(p) * strength * dt (the field holds unit-free vectors, strength is in cm/s^2)
 struct VectorField {
     CYN_MODULE(VectorField, Update, kAttrPos | kAttrVel, kAttrVel)
     VectorField3D field;
-    f32 strength = 1.0f;
+    f32 strength = 100.0f;
     CYN_FIELDS(CYN_F(field); CYN_F(strength))
 };
 
@@ -286,8 +289,8 @@ struct GradientColorOverLife {
 
 struct KillBox {
     CYN_MODULE(KillBox, Update, kAttrPos, 0)
-    Vec3 boxMin{-100.0f, -100.0f, -100.0f};
-    Vec3 boxMax{100.0f, 100.0f, 100.0f};
+    Vec3 boxMin{-10000.0f, -10000.0f, -10000.0f};
+    Vec3 boxMax{10000.0f, 10000.0f, 10000.0f};
     u32 killInside = 0; // 0: kill particles leaving the box, 1: kill particles entering it
     CYN_FIELDS(CYN_F(boxMin); CYN_F(boxMax); CYN_F(killInside))
 };
@@ -295,7 +298,7 @@ struct KillBox {
 // ---- Collision -----------------------------------------------------------------------------
 struct PlaneCollision {
     CYN_MODULE(PlaneCollision, Collision, kAttrPos | kAttrVel, kAttrPos | kAttrVel)
-    Vec3 normal{0.0f, 1.0f, 0.0f}; // unit
+    Vec3 normal{0.0f, 0.0f, 1.0f}; // unit
     f32 offset = 0.0f;             // plane: dot(n, p) + offset = 0
     f32 restitution = 0.4f;
     f32 friction = 0.1f;
@@ -308,7 +311,7 @@ struct DepthCollision {
     CYN_MODULE(DepthCollision, Collision, kAttrPos | kAttrVel, kAttrPos | kAttrVel)
     f32 restitution = 0.3f;
     f32 friction = 0.2f;
-    f32 thickness = 0.5f; // metres behind the depth surface still considered solid
+    f32 thickness = 50.0f; // cm behind the depth surface still considered solid
     CYN_FIELDS(CYN_F(restitution); CYN_F(friction); CYN_F(thickness))
 };
 
@@ -317,7 +320,7 @@ struct RayQueryCollision {
     CYN_MODULE(RayQueryCollision, Collision, kAttrPos | kAttrVel, kAttrPos | kAttrVel)
     f32 restitution = 0.3f;
     f32 friction = 0.2f;
-    f32 radius = 0.02f;
+    f32 radius = 2.0f;
     CYN_FIELDS(CYN_F(restitution); CYN_F(friction); CYN_F(radius))
 };
 
@@ -326,7 +329,7 @@ struct PhysicsCollision {
     CYN_MODULE(PhysicsCollision, Collision, kAttrPos | kAttrVel, kAttrPos | kAttrVel)
     f32 restitution = 0.3f;
     f32 friction = 0.2f;
-    f32 radius = 0.02f;
+    f32 radius = 2.0f;
     u32 collisionMask = 0xFFFFFFFFu;
     CYN_FIELDS(CYN_F(restitution); CYN_F(friction); CYN_F(radius); CYN_F(collisionMask))
 };
@@ -346,7 +349,7 @@ struct EmitEventOnDeath {
 
 struct EmitEventOnCollision {
     CYN_MODULE(EmitEventOnCollision, Event, kAttrPos | kAttrVel, 0)
-    f32 minImpactSpeed = 1.0f;
+    f32 minImpactSpeed = 100.0f;
     u32 maxPerFrame = 32;
     CYN_FIELDS(CYN_F(minImpactSpeed); CYN_F(maxPerFrame))
 };
@@ -358,7 +361,7 @@ struct BindSprite {
     u32 flipbookColumns = 1;
     u32 flipbookRows = 1;
     f32 flipbookFps = 0.0f;    // 0 = frame from normalized age
-    f32 softness = 0.5f;       // soft-particle depth fade distance (m)
+    f32 softness = 50.0f;      // soft-particle depth fade distance (cm)
     u32 velocityAligned = 0;   // 0 = camera facing, 1 = stretched along velocity
     u32 motionVectors = 1;
     CYN_FIELDS(CYN_F(materialId); CYN_F(flipbookColumns); CYN_F(flipbookRows); CYN_F(flipbookFps); CYN_F(softness);
@@ -368,7 +371,7 @@ struct BindSprite {
 struct BindRibbon {
     CYN_MODULE(BindRibbon, Render, kAttrPos | kAttrColor | kAttrSize | kAttrSizeScale | kAttrRibbon | kAttrId, 0)
     u32 materialId = 0;
-    f32 width = 0.2f;
+    f32 width = 0.2f;      // ribbon width as a fraction of the particle size (size 100 cm -> 20 cm)
     f32 uvTiling = 1.0f;
     u32 maxSegments = 64;
     CYN_FIELDS(CYN_F(materialId); CYN_F(width); CYN_F(uvTiling); CYN_F(maxSegments))
@@ -377,7 +380,7 @@ struct BindRibbon {
 struct BindMesh {
     CYN_MODULE(BindMesh, Render, kAttrPos | kAttrVel | kAttrColor | kAttrSize | kAttrSizeScale | kAttrRot, 0)
     u32 meshId = 0;        // Cyprisme meshlet mesh handle (opaque for CyNebyr)
-    f32 scale = 1.0f;
+    f32 scale = 0.01f;     // mesh scale per cm of particle size: a 100 cm particle shows the mesh at its own size
     u32 exportToTlas = 0;  // 1 = also emit VkAccelerationStructureInstanceKHR records (path tracing)
     u32 blasLow = 0;       // BLAS device address (low/high) supplied by the renderer
     u32 blasHigh = 0;
@@ -396,9 +399,9 @@ struct BindLight {
 struct BindVolume {
     CYN_MODULE(BindVolume, Render, 0, 0)
     std::string fluidName;
-    f32 extinction = 4.0f;
+    f32 extinction = 0.04f;     // per cm per unit of smoke density
     f32 albedo = 0.7f;
-    f32 emissionScale = 1.0f;
+    f32 emissionScale = 0.01f;  // emission per cm of ray
     CYN_FIELDS(CYN_F(fluidName); CYN_F(extinction); CYN_F(albedo); CYN_F(emissionScale))
 };
 

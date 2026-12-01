@@ -80,7 +80,7 @@ void cynPlaneCollide(inout float3 p, inout float3 v, float3 n, float offset, flo
 // Projects the camera-relative position; returns false when off-screen / behind the camera.
 bool cynProjectToScreen(float3 camRel, out uint2 pixel, out float particleW)
 {
-    float4 clip = cynTransformRows(gFrame.viewProj[0], gFrame.viewProj[1], gFrame.viewProj[2], gFrame.viewProj[3], camRel);
+    float4 clip = cynTransformColumns(gFrame.viewProj[0], gFrame.viewProj[1], gFrame.viewProj[2], gFrame.viewProj[3], camRel);
     particleW = clip.w;
     pixel = uint2(0u, 0u);
     if (clip.w <= 1e-4)
