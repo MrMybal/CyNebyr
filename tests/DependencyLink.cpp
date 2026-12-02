@@ -11,9 +11,22 @@
 #include <cysokl/CySokl.h>
 
 #include <bit>
+#include <cstdlib>
 #include <string_view>
 
 namespace {
+
+bool envSet(const char* name) {
+#if defined(_MSC_VER)
+    char* v = nullptr;
+    std::size_t n = 0;
+    const bool set = _dupenv_s(&v, &n, name) == 0 && v != nullptr;
+    std::free(v);
+    return set;
+#else
+    return std::getenv(name) != nullptr;
+#endif
+}
 
 void printVersion(const char* what, const cysokl::Version& v) {
     std::printf("    %-34s %u.%u.%u\n", what, unsigned(v.major), unsigned(v.minor), unsigned(v.patch));
@@ -77,6 +90,19 @@ TEST_CASE("CPU detection of CySokl next to CyNebyr's") {
     std::printf("    cynebyr::bestSimdLevel()       %.*s\n",
                 int(cynebyr::toString(cynebyr::bestSimdLevel()).size()), cynebyr::toString(cynebyr::bestSimdLevel()).data());
     CHECK(cysokl::cpuInfo().supports(cysokl::CpuBackend::Scalar));
+    // CyNebyr's automatic level follows cysokl::activeCpuBackend() (CYSOKL_MAX_CPU_BACKEND).
+    if (!envSet("CYNEBYR_SIMD") && !envSet("CYSOKL_MAX_CPU_BACKEND")) {
+        CHECK(cynebyr::resolveSimdLevel(cynebyr::SimdLevel::Automatic) == cynebyr::bestSimdLevel());
+        (void)cysokl::setMaxCpuBackend(cysokl::CpuBackend::Scalar);
+        CHECK(cynebyr::resolveSimdLevel(cynebyr::SimdLevel::Automatic) == cynebyr::SimdLevel::Scalar);
+        if (cynebyr::isSimdLevelAvailable(cynebyr::SimdLevel::Sse2)) {
+            (void)cysokl::setMaxCpuBackend(cysokl::CpuBackend::Sse42);
+            CHECK(cynebyr::resolveSimdLevel(cynebyr::SimdLevel::Automatic) == cynebyr::SimdLevel::Sse2);
+        }
+        cysokl::resetMaxCpuBackend();
+        CHECK(cynebyr::resolveSimdLevel(cynebyr::SimdLevel::Avx2) ==
+              (cynebyr::isSimdLevelAvailable(cynebyr::SimdLevel::Avx2) ? cynebyr::SimdLevel::Avx2 : cynebyr::SimdLevel::Scalar));
+    }
 }
 
 int main() { return cyntest::runAll("dependency_link"); }

@@ -110,7 +110,8 @@ struct VulkanRunner::Impl {
     }
 
     Status makeBuffer(u64 bytes, BufferKind kind, Buffer& out) {
-        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        VkBufferCreateInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bi.size = std::max<u64>(bytes, 16);
         bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         if (kind == BufferKind::Uniform) {
@@ -129,7 +130,8 @@ struct VulkanRunner::Impl {
         if (type < 0) {
             return Status::error(StatusCode::GpuError, "no suitable memory type");
         }
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkMemoryAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         ai.allocationSize = req.size;
         ai.memoryTypeIndex = static_cast<u32>(type);
         CYN_VK(vkAllocateMemory(device, &ai, nullptr, &out.memory));
@@ -164,7 +166,8 @@ struct VulkanRunner::Impl {
     }
 
     void memoryBarrier(VkCommandBuffer c) {
-        VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        VkMemoryBarrier2 mb{};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
         mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
         mb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
@@ -172,37 +175,43 @@ struct VulkanRunner::Impl {
         mb.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
                            VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
                            VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        VkDependencyInfo di{};
+        di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(c, &di);
     }
 
     Status oneShot(const auto& record) {
-        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        VkCommandBufferAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         ai.commandPool = pool;
         ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         ai.commandBufferCount = 1;
         VkCommandBuffer c = VK_NULL_HANDLE;
         CYN_VK(vkAllocateCommandBuffers(device, &ai, &c));
-        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         CYN_VK(vkBeginCommandBuffer(c, &bi));
         memoryBarrier(c);
         record(c);
         memoryBarrier(c);
         // Make transfer writes visible to the host.
-        VkMemoryBarrier2 hb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        VkMemoryBarrier2 hb{};
+        hb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
         hb.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         hb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         hb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
         hb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        VkDependencyInfo di{};
+        di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &hb;
         vkCmdPipelineBarrier2(c, &di);
         CYN_VK(vkEndCommandBuffer(c));
-        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        VkSubmitInfo si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1;
         si.pCommandBuffers = &c;
         CYN_VK(vkResetFences(device, 1, &fence));
@@ -253,7 +262,8 @@ Status VulkanRunner::initialize(const RunnerConfig& config) {
         haveDebugUtils = haveDebugUtils || std::strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
     }
 
-    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "CyNebyrVulkanRunner";
     app.pEngineName = "CyNebyr";
     app.apiVersion = VK_API_VERSION_1_3;
@@ -266,10 +276,12 @@ Status VulkanRunner::initialize(const RunnerConfig& config) {
         enabledExts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
     VkValidationFeatureEnableEXT syncFeature = VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
-    VkValidationFeaturesEXT features{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
+    VkValidationFeaturesEXT features{};
+    features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
     features.enabledValidationFeatureCount = 1;
     features.pEnabledValidationFeatures = &syncFeature;
-    VkDebugUtilsMessengerCreateInfoEXT dci{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    VkDebugUtilsMessengerCreateInfoEXT dci{};
+    dci.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
     dci.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
     dci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                       VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
@@ -278,7 +290,8 @@ Status VulkanRunner::initialize(const RunnerConfig& config) {
     if (useValidation && config.synchronizationValidation) {
         features.pNext = haveDebugUtils ? &dci : nullptr;
     }
-    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    VkInstanceCreateInfo ici{};
+    ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ici.pApplicationInfo = &app;
     ici.enabledLayerCount = static_cast<u32>(enabledLayers.size());
     ici.ppEnabledLayerNames = enabledLayers.data();
@@ -336,23 +349,29 @@ Status VulkanRunner::initialize(const RunnerConfig& config) {
     vkGetPhysicalDeviceMemoryProperties(m.physical, &m.memory);
 
     // ---- device: synchronization2 + scalar block layout (Vulkan 1.3 / 1.2 core features) ----
-    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12{};
+    f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceVulkan13Features f13{};
+    f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f12.pNext = &f13;
-    VkPhysicalDeviceFeatures2 avail{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkPhysicalDeviceFeatures2 avail{};
+    avail.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     avail.pNext = &f12;
     vkGetPhysicalDeviceFeatures2(m.physical, &avail);
     if (f13.synchronization2 == VK_FALSE || f12.scalarBlockLayout == VK_FALSE) {
         return Status::error(StatusCode::Unsupported, "synchronization2 / scalarBlockLayout required");
     }
-    VkPhysicalDeviceVulkan12Features e12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    VkPhysicalDeviceVulkan13Features e13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features e12{};
+    e12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceVulkan13Features e13{};
+    e13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     e12.scalarBlockLayout = VK_TRUE;
     e12.hostQueryReset = f12.hostQueryReset;
     e13.synchronization2 = VK_TRUE;
     e13.maintenance4 = f13.maintenance4;
     e12.pNext = &e13;
-    VkPhysicalDeviceFeatures2 enabled{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkPhysicalDeviceFeatures2 enabled{};
+    enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     enabled.pNext = &e12;
 
     u32 devExtCount = 0;
@@ -364,11 +383,13 @@ Status VulkanRunner::initialize(const RunnerConfig& config) {
     }
 
     const f32 priority = 1.0f;
-    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    VkDeviceQueueCreateInfo qci{};
+    qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
     qci.queueFamilyIndex = m.queueFamily;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
-    VkDeviceCreateInfo dci2{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    VkDeviceCreateInfo dci2{};
+    dci2.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dci2.pNext = &enabled;
     dci2.queueCreateInfoCount = 1;
     dci2.pQueueCreateInfos = &qci;
@@ -376,26 +397,31 @@ Status VulkanRunner::initialize(const RunnerConfig& config) {
     volkLoadDevice(m.device);
     vkGetDeviceQueue(m.device, m.queueFamily, 0, &m.queue);
 
-    VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo pci{};
+    pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     pci.queueFamilyIndex = m.queueFamily;
     CYN_VK(vkCreateCommandPool(m.device, &pci, nullptr, &m.pool));
-    VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo cai{};
+    cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cai.commandPool = m.pool;
     cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cai.commandBufferCount = 1;
     CYN_VK(vkAllocateCommandBuffers(m.device, &cai, &m.cmd));
-    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFenceCreateInfo fci{};
+    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     CYN_VK(vkCreateFence(m.device, &fci, nullptr, &m.fence));
 
     const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1024}};
-    VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    VkDescriptorPoolCreateInfo dpi{};
+    dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     dpi.maxSets = 512;
     dpi.poolSizeCount = 2;
     dpi.pPoolSizes = sizes;
     CYN_VK(vkCreateDescriptorPool(m.device, &dpi, nullptr, &m.descriptorPool));
 
-    VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    VkQueryPoolCreateInfo qpi{};
+    qpi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qpi.queryCount = config.maxTimestamps;
     CYN_VK(vkCreateQueryPool(m.device, &qpi, nullptr, &m.queryPool));
@@ -446,7 +472,8 @@ BufferId VulkanRunner::createBuffer(u64 bytes, BufferKind kind, const char* debu
         return {};
     }
     if (debugName != nullptr && vkSetDebugUtilsObjectNameEXT != nullptr && m.messenger != VK_NULL_HANDLE) {
-        VkDebugUtilsObjectNameInfoEXT ni{VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT};
+        VkDebugUtilsObjectNameInfoEXT ni{};
+        ni.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
         ni.objectType = VK_OBJECT_TYPE_BUFFER;
         ni.objectHandle = reinterpret_cast<u64>(b.buffer);
         ni.pObjectName = debugName;
@@ -532,13 +559,15 @@ LayoutId VulkanRunner::createLayout(const std::vector<LayoutBinding>& bindings) 
     }
     Layout l;
     l.bindings = bindings;
-    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkDescriptorSetLayoutCreateInfo li{};
+    li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     li.bindingCount = static_cast<u32>(vb.size());
     li.pBindings = vb.data();
     if (vkCreateDescriptorSetLayout(m.device, &li, nullptr, &l.setLayout) != VK_SUCCESS) {
         return {};
     }
-    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkPipelineLayoutCreateInfo pli{};
+    pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pli.setLayoutCount = 1;
     pli.pSetLayouts = &l.setLayout;
     if (vkCreatePipelineLayout(m.device, &pli, nullptr, &l.pipelineLayout) != VK_SUCCESS) {
@@ -562,12 +591,14 @@ Status VulkanRunner::createComputePipeline(LayoutId layout, const std::filesyste
     std::vector<u32> code(static_cast<std::size_t>(size + 3) / 4);
     f.seekg(0);
     f.read(reinterpret_cast<char*>(code.data()), size);
-    VkShaderModuleCreateInfo smi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    VkShaderModuleCreateInfo smi{};
+    smi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     smi.codeSize = static_cast<std::size_t>(size);
     smi.pCode = code.data();
     VkShaderModule module = VK_NULL_HANDLE;
     CYN_VK(vkCreateShaderModule(m.device, &smi, nullptr, &module));
-    VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    VkComputePipelineCreateInfo cpi{};
+    cpi.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     cpi.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     cpi.stage.module = module;
@@ -591,7 +622,8 @@ BindingSetId VulkanRunner::createBindingSet(LayoutId layout, const std::vector<B
         return {};
     }
     const Layout& l = m.layouts[layout.value];
-    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    VkDescriptorSetAllocateInfo ai{};
+    ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     ai.descriptorPool = m.descriptorPool;
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &l.setLayout;
@@ -619,7 +651,8 @@ BindingSetId VulkanRunner::createBindingSet(LayoutId layout, const std::vector<B
             continue;
         }
         infos[i] = {m.buffers[bb.buffer.value].buffer, 0, VK_WHOLE_SIZE};
-        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        VkWriteDescriptorSet w{};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w.dstSet = s.set;
         w.dstBinding = bb.binding;
         w.descriptorCount = 1;
@@ -635,7 +668,8 @@ BindingSetId VulkanRunner::createBindingSet(LayoutId layout, const std::vector<B
 void VulkanRunner::begin() {
     Impl& m = *impl_;
     vkResetCommandBuffer(m.cmd, 0);
-    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(m.cmd, &bi);
     vkCmdResetQueryPool(m.cmd, m.queryPool, 0, m.config.maxTimestamps);
@@ -689,17 +723,20 @@ Status VulkanRunner::submitAndWait() {
         return Status::error(StatusCode::InvalidArgument, "begin() was not called");
     }
     m.recording = false;
-    VkMemoryBarrier2 hb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    VkMemoryBarrier2 hb{};
+    hb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
     hb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     hb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
     hb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
     hb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    VkDependencyInfo di{};
+    di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     di.memoryBarrierCount = 1;
     di.pMemoryBarriers = &hb;
     vkCmdPipelineBarrier2(m.cmd, &di);
     CYN_VK(vkEndCommandBuffer(m.cmd));
-    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &m.cmd;
     CYN_VK(vkResetFences(m.device, 1, &m.fence));

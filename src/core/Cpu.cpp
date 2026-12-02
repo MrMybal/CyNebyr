@@ -1,88 +1,56 @@
 #include "cynebyr/core/Cpu.h"
 #include "../core/Prelude.h"
 
+#include <cysokl/platform/Cpu.h>
+
 #include <cstdlib>
 #include <cstring>
-#include <thread>
-
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
-#include <intrin.h>
-#include <immintrin.h>
-#define CYN_X86 1
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
-#include <cpuid.h>
-#include <immintrin.h>
-#define CYN_X86 1
-#endif
-
-#if defined(__linux__) && defined(__aarch64__)
-#include <sys/auxv.h>
-#endif
 
 namespace cynebyr {
 namespace {
 
-#if defined(CYN_X86)
-void cpuidex(int leaf, int sub, int out[4]) {
-#if defined(_MSC_VER)
-    __cpuidex(out, leaf, sub);
-#else
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    __cpuid_count(static_cast<unsigned>(leaf), static_cast<unsigned>(sub), a, b, c, d);
-    out[0] = static_cast<int>(a);
-    out[1] = static_cast<int>(b);
-    out[2] = static_cast<int>(c);
-    out[3] = static_cast<int>(d);
-#endif
-}
-
-unsigned long long xgetbv0() {
-#if defined(_MSC_VER)
-    return _xgetbv(0);
-#else
-    unsigned eax = 0, edx = 0;
-    __asm__ volatile("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
-    return (static_cast<unsigned long long>(edx) << 32) | eax;
-#endif
-}
-#endif
-
+// CPU detection is CySokl's (cysokl::cpuInfo): one detection for every Cyngine library.
 CpuFeatures detect() noexcept {
+    const cysokl::CpuInfo& info = cysokl::cpuInfo();
     CpuFeatures f{};
-    const unsigned hc = std::thread::hardware_concurrency();
-    f.logicalCores = hc == 0 ? 1u : hc;
-#if defined(CYN_X86)
-    int r[4] = {0, 0, 0, 0};
-    cpuidex(0, 0, r);
-    const int maxLeaf = r[0];
-    cpuidex(1, 0, r);
-    f.sse2 = (r[3] & (1 << 26)) != 0;
-    const bool osxsave = (r[2] & (1 << 27)) != 0;
-    const bool avx = (r[2] & (1 << 28)) != 0;
-    f.fma = (r[2] & (1 << 12)) != 0;
-    bool ymmOs = false;
-    bool zmmOs = false;
-    if (osxsave) {
-        const unsigned long long xcr0 = xgetbv0();
-        ymmOs = (xcr0 & 0x6) == 0x6;
-        zmmOs = (xcr0 & 0xE6) == 0xE6;
-    }
-    if (maxLeaf >= 7) {
-        cpuidex(7, 0, r);
-        f.avx2 = avx && ymmOs && (r[1] & (1 << 5)) != 0;
-        f.avx512f = zmmOs && (r[1] & (1 << 16)) != 0;
-        f.avx512dq = zmmOs && (r[1] & (1 << 17)) != 0;
-        f.avx512bw = zmmOs && (r[1] & (1 << 30)) != 0;
-        f.avx512vl = zmmOs && (r[1] & (1 << 31)) != 0;
-    }
-    f.fma = f.fma && ymmOs;
-#elif defined(__aarch64__) || defined(_M_ARM64)
-    f.neon = true;
-#if defined(__linux__) && defined(HWCAP_SVE)
-    f.sve = (getauxval(AT_HWCAP) & HWCAP_SVE) != 0;
-#endif
-#endif
+    f.logicalCores = info.logicalCores == 0 ? 1u : info.logicalCores;
+    f.sse2 = info.supports(cysokl::CpuBackend::Sse2);
+    f.avx2 = info.supports(cysokl::CpuBackend::Avx2);
+    f.fma = f.avx2 && info.has(cysokl::CpuFeature::Fma);
+    f.avx512f = info.osSupportsAvx512 && info.has(cysokl::CpuFeature::Avx512F);
+    f.avx512dq = info.osSupportsAvx512 && info.has(cysokl::CpuFeature::Avx512DQ);
+    f.avx512bw = info.osSupportsAvx512 && info.has(cysokl::CpuFeature::Avx512BW);
+    f.avx512vl = info.osSupportsAvx512 && info.has(cysokl::CpuFeature::Avx512VL);
+    f.neon = info.supports(cysokl::CpuBackend::Neon);
+    f.sve = info.supports(cysokl::CpuBackend::Sve);
     return f;
+}
+
+// Highest CyNebyr level allowed by cysokl::activeCpuBackend(), i.e. by CYSOKL_MAX_CPU_BACKEND or
+// cysokl::setMaxCpuBackend(): the one switch of every Cyngine library.
+SimdLevel ceilingOf(cysokl::CpuBackend b) noexcept {
+    switch (b) {
+    case cysokl::CpuBackend::Scalar: return SimdLevel::Scalar;
+    case cysokl::CpuBackend::Sse2:
+    case cysokl::CpuBackend::Sse42: return SimdLevel::Sse2;
+    case cysokl::CpuBackend::Avx2: return SimdLevel::Avx2;
+    case cysokl::CpuBackend::Avx512: return SimdLevel::Avx512;
+    case cysokl::CpuBackend::Neon: return SimdLevel::Neon;
+    case cysokl::CpuBackend::Sve: return SimdLevel::Sve;
+    }
+    return SimdLevel::Scalar;
+}
+
+bool belowCeiling(SimdLevel level, SimdLevel ceiling) noexcept {
+    if (level == SimdLevel::Scalar || ceiling == level) {
+        return true;
+    }
+    switch (ceiling) {
+    case SimdLevel::Avx512: return level == SimdLevel::Avx2 || level == SimdLevel::Sse2;
+    case SimdLevel::Avx2: return level == SimdLevel::Sse2;
+    case SimdLevel::Sve: return level == SimdLevel::Neon;
+    default: return false;
+    }
 }
 
 bool compiledIn(SimdLevel level) noexcept {
@@ -123,7 +91,7 @@ bool isSimdLevelAvailable(SimdLevel level) noexcept {
     case SimdLevel::Scalar: return true;
     case SimdLevel::Sse2: return f.sse2;
     case SimdLevel::Avx2: return f.avx2;
-    case SimdLevel::Avx512: return f.avx512f && f.avx512dq && f.avx512bw && f.avx512vl;
+    case SimdLevel::Avx512: return cysokl::cpuInfo().supports(cysokl::CpuBackend::Avx512);
     case SimdLevel::Neon: return f.neon;
     case SimdLevel::Sve: return f.sve;
     case SimdLevel::Automatic: return true;
@@ -133,8 +101,9 @@ bool isSimdLevelAvailable(SimdLevel level) noexcept {
 
 SimdLevel bestSimdLevel() noexcept {
     constexpr SimdLevel order[] = {SimdLevel::Avx512, SimdLevel::Avx2, SimdLevel::Sse2, SimdLevel::Sve, SimdLevel::Neon};
+    const SimdLevel ceiling = ceilingOf(cysokl::activeCpuBackend());
     for (const SimdLevel l : order) {
-        if (isSimdLevelAvailable(l)) {
+        if (belowCeiling(l, ceiling) && isSimdLevelAvailable(l)) {
             return l;
         }
     }
@@ -143,7 +112,8 @@ SimdLevel bestSimdLevel() noexcept {
 
 SimdLevel resolveSimdLevel(SimdLevel requested) noexcept {
     if (requested == SimdLevel::Automatic) {
-        // Environment override for validation runs (scripts/verify_simd.py).
+        // CYNEBYR_SIMD (scripts/verify_simd.py) still forces one level; otherwise the best level
+        // under cysokl::activeCpuBackend() (CYSOKL_MAX_CPU_BACKEND, shared by every library).
 #if defined(_MSC_VER)
         char* env = nullptr;
         std::size_t len = 0;

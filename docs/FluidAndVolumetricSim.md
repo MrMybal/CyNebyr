@@ -1,7 +1,8 @@
 # Fluids, smoke and fire (2D / 3D)
 
 `FluidGridDesc` describes a grid attached to a system (system / emitter local space):
-`dimZ == 1` → 2D (128²–512²), otherwise 3D (32³–128³). Fields are cell-centred and collocated,
+`dimX == 1` → 2D in the vertical Y-Z plane (128²–512²), otherwise 3D (32³–128³); lengths in cm, buoyancy
+along `-gravityDir` (default +Z). Fields are cell-centred and collocated,
 stored as `float4` cells: velocity (xyz), scalars (density, temperature above ambient, fuel,
 divergence), pressure, auxiliary (curl, |curl|).
 

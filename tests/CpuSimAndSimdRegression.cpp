@@ -5,6 +5,12 @@
 //  * events (spawn / death / collision, budgets), IVfxPhysicsCollision hook, SpawnFromEvents
 //  * Floating Origin at 10^8 km, LOD / culling / budgets, ribbons, hot reload, readback ring
 
+// This suite replaces the global operator new / delete with malloc / free to count allocations:
+// GCC then sees free() on what it takes for a built-in new (-Wmismatched-new-delete), a false positive.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+#endif
+
 #include "TestHarness.h"
 #include "TestScenes.h"
 #include "../src/core/Prelude.h"

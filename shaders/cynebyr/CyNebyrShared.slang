@@ -112,7 +112,6 @@ struct CynStructBuf<T>
 #endif
 
 static const float CYN_TWO_PI = 6.28318530718;
-static const float CYN_DEG_TO_RAD = 0.01745329252;
 static const uint CYN_RNG_STREAMS_PER_MODULE = 8u;
 
 // PCG-RXS-M-XS 32-bit hash (== cynebyr::pcgHash).

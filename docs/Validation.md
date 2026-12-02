@@ -59,24 +59,25 @@ python scripts/verify_simd.py
 
 ## Measurements
 
-Produced by `cynebyr_measurements` (`CYNEBYR_BUILD_MEASUREMENTS=ON`, Release, validation layers off).
+Produced by `cynebyr_measurements` (`CYNEBYR_BUILD_MEASUREMENTS=ON`, Release, validation layers off), 2.0.1:
+best of 4 runs alternated with the previous build on a shared machine (variations of a few % are noise).
 
 ### CPU SIMD — 50k particles (sparks graph: 8 forces / curves + plane collision + events)
 
 | SIMD level | threads | alive | ms / step |
 |---|---|---|---|
-| scalar | 1 | 50286 | 9.14 |
-| scalar | 24 | 50286 | 1.30 |
-| sse2 | 1 | 50286 | 4.81 |
-| sse2 | 24 | 50286 | 1.00 |
-| avx2 | 1 | 50286 | 1.07 |
-| avx2 | 24 | 50286 | 0.41 |
-| avx512 | 1 | 50286 | 0.97 |
-| avx512 | 24 | 50286 | 0.39 |
+| scalar | 1 | 50286 | 6.50 |
+| scalar | 24 | 50286 | 1.15 |
+| sse2 | 1 | 50286 | 3.98 |
+| sse2 | 24 | 50286 | 0.78 |
+| avx2 | 1 | 50286 | 1.00 |
+| avx2 | 24 | 50286 | 0.39 |
+| avx512 | 1 | 50286 | 0.89 |
+| avx512 | 24 | 50286 | 0.38 |
 
 Reading: the analytic curl noise (3 gradient-noise evaluations = 24 PCG lattice hashes per particle)
 dominates this graph. It is vectorised (`CurlOps` in `src/simd/SimdGeneric.h`: floor, 32-bit integer
-multiply / xor / variable shifts) and stays **bit-exact** with `noise::curl` on every level. Before
+multiply / xor / variable shifts) and stays **bit-exact** with `noise::curlWorld` on every level. Before
 vectorisation every level ran at ≈ 7.5 ms (1 thread); AVX-512 is now ×7.7 faster. SSE2 gains less
 because it has no 32-bit `mullo`, no variable shifts and no `floor` (exact emulations). Curves and
 gradients remain scalar.
@@ -85,12 +86,12 @@ gradients remain scalar.
 
 | threads | ms / step |
 |---|---|
-| 1 | 70.2 |
-| 24 | 10.6 |
+| 1 | 48.1 |
+| 24 | 8.7 |
 
 ### GPU — NVIDIA GeForce RTX 3090, generated Slang kernels, Vulkan timestamps
 
 | workload | alive / cells | GPU ms / frame |
 |---|---|---|
-| 1M-capacity sparks (8 forces, curl noise, plane collision, events) | 1 004 577 | 4.24 |
-| 64³ smoke + fire grid (30 Jacobi iterations) | 262 144 | 0.39 |
+| 1M-capacity sparks (8 forces, curl noise, plane collision, events) | 1 004 577 | 3.99 |
+| 64³ smoke + fire grid (30 Jacobi iterations) | 262 144 | 0.37 |

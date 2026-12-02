@@ -36,9 +36,10 @@ struct CpuFeatures {
 
 // True when the kernel for `level` was compiled in AND the running CPU/OS supports it.
 [[nodiscard]] bool isSimdLevelAvailable(SimdLevel level) noexcept;
-// Best available level on this machine.
+// Best available level on this machine, under cysokl::activeCpuBackend().
 [[nodiscard]] SimdLevel bestSimdLevel() noexcept;
-// Automatic -> best (or CYNEBYR_SIMD environment override); unavailable -> Scalar.
+// Automatic -> CYNEBYR_SIMD if set, else the best level allowed by cysokl::activeCpuBackend()
+// (CYSOKL_MAX_CPU_BACKEND / cysokl::setMaxCpuBackend); unavailable -> Scalar.
 [[nodiscard]] SimdLevel resolveSimdLevel(SimdLevel requested) noexcept;
 
 [[nodiscard]] std::string_view toString(SimdLevel level) noexcept;

@@ -35,7 +35,7 @@ renderer.renderFrame(scene, camera, target, settings);
 * **Synchronisation.** Every CyNebyr buffer is imported once per frame graph
   (`RenderGraph::importBuffer`) and declared on each pass, so Cyveyl inserts Sync2 barriers between
   CyNebyr and Cyveyl passes; the dispatch chain inside a simulation pass uses RHI memory barriers.
-* **LWC.** Camera rows come from `FrameBlackboard::cameraUniforms` (camera-relative);
+* **LWC.** Camera matrices come from `FrameBlackboard::cameraUniforms` (camera-relative, copied by columns);
   `simToCamera` is recomputed in double precision from `cameraUniforms.worldPosition`.
 
 ## Stages

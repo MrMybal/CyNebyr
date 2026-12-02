@@ -21,7 +21,12 @@ and particle ids are assigned from the CPU timeline, so particles are comparable
   with 32-bit integer SIMD), plane collision, death flags, floating-origin shift, bounds. One ISA-agnostic template (`src/simd/SimdGeneric.h`) instantiated
   per translation unit: `Scalar.cpp`, `Sse2.cpp`, `Avx2.cpp` (`/arch:AVX2`, `-mavx2`),
   `Avx512.cpp` (`/arch:AVX512`, F/DQ/BW/VL), `Neon.cpp`, `Sve.cpp` (`-march=armv8.2-a+sve`, VLA).
-  The level is chosen at runtime (`CPUID`/`XGETBV`, `HWCAP_SVE`) — `CYNEBYR_SIMD=<level>` forces one.
+  The level is chosen at runtime from CySokl's detection (`cysokl::cpuInfo`): the best level under
+  `cysokl::activeCpuBackend()`, so `CYSOKL_MAX_CPU_BACKEND=<tier>` (or `cysokl::setMaxCpuBackend`)
+  caps CyNebyr like every other Cyngine library; `CYNEBYR_SIMD=<level>` still forces one level
+  (`scripts/verify_simd.py`). The origin-shift and bounds kernels stay CyNebyr's: on the Quest 3
+  (NEON) they are faster than CySkalyr's `translatePoints` / `boundsOfPoints` (0.63 against 0.83 and
+  0.40 against 0.50 ns per particle on 10^6 particles), and equal on x86.
   Every level performs the same IEEE operations in the same order as the scalar reference (no FMA,
   no rcp/rsqrt approximations, masked selects instead of branches) → **bit-exact with scalar**.
 * `IVfxPhysicsCollision` (future Cyphys): batched segment sweeps per chunk, in simulation space with
@@ -52,11 +57,12 @@ GPU → CPU: the backend copies each frame's event buffer into one of N host-vis
 
 ## LWC, floating origin, LOD
 
-* Instances are placed with `WorldPos` (double). LocalSpace particles stay relative to their
+* Instances are placed with `cyskalyr::DVec3` (double, cm). LocalSpace particles stay relative to their
   instance; WorldSpace particles live relative to the world floating origin.
 * `VfxWorld::setCamera()` rebases the origin when the camera is farther than `rebaseDistance`
-  (2048 m); the origin is snapped to a power-of-two grid (64 m) so the float shift is exact.
-  Measured: 0.3 mm error at 1.25·10⁸ km from the absolute origin (camera nearby).
+  (204800 cm = 2048 m); the origin is snapped to a 6400 cm (64 m) grid (`cyskalyr::snapOrigin`):
+  origins are whole centimetres, so the f32 shift between two of them is exact.
+  Measured: 0.018 cm error at 1.25·10⁸ km from the absolute origin (camera nearby).
 * LOD: 4 levels by distance (spawn-rate multipliers), collisions disabled beyond
   `disableCollisionDistance`, 3D fluids paused beyond `disableFluid3DDistance`, culling by distance
   or frustum with `Pause`, `TickLowRate` or `Kill`; global CPU / GPU particle budgets.
