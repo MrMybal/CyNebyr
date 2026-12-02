@@ -1,15 +1,45 @@
-# CyNebyr
+<table width="100%">
+  <tr>
+    <td width="300" align="left" valign="top">
+      <a href="Documentation/Documentation.html#/en/overview">Manual</a><br>
+      <a href="https://github.com/MrMybal/CyNebyr">Repository</a><br><br>
+      <sub>README</sub><br>
+      <a href="README.md">English</a> · <a href="README.fr.md">Français</a>
+    </td>
+    <td width="400" align="center" valign="middle">
+      <strong>CPU · GPU · Hybrid</strong><br>
+      <sub>Particles · Smoke · Fire</sub>
+    </td>
+    <td width="300" align="right" valign="top">
+      <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>2.0.1</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
+      <sub>Windows · Linux · Android ARM64</sub>
+    </td>
+  </tr>
+</table>
 
-[Français](README.fr.md)
+<h1 align="center">CyNebyr</h1>
 
-**CyNebyr** is the VFX engine of **Cyngine**: one VFX graph compiled to a specialised **Slang
-compute shader** per emitter *or* simulated by a **deterministic CPU SIMD** simulator — or both
-(Hybrid) — with 2D/3D **smoke, fire and explosions**, LWC (double) positions with a floating
-origin, LOD / budgets, and an optional native plug-in for the **Cyveyl** renderer.
+Cyngine's C++20 VFX library for engine and tools developers. Author one typed
+particle graph, run it with deterministic CPU SIMD or compile specialised Slang
+shaders, and combine it with 2D/3D smoke and fire. The host engine provides
+rendering and optional physics, audio and ECS services.
 
-MIT licence — Copyright © 2026 MrMybal CyberAlien.
+> **2.0.1 · Source distribution**
+>
+> The renderer extension requires Cyveyl 2.0.1 or later. Read the
+> [version notes and integration limits](VERSION.md) and the
+> [issue tracker](https://github.com/MrMybal/CyNebyr/issues).
 
-## Highlights
+## What you can build
+
+Create sparks, trails, event-driven secondary emitters and volumetric effects.
+`VfxWorld` manages timelines, large-world positions, floating origins, LOD and
+budgets. Use the CPU simulator, connect a GPU backend or enable the Cyveyl extension
+to draw sprites and volumes. This repository provides a library and examples,
+without a standalone graphical editor.
+
+## Features
 
 * **One graph, three targets** — `SimTarget::Gpu` (generated Slang, no GPU interpreter),
   `SimTarget::Cpu` (SoA SIMD: scalar / SSE2 / AVX2 / AVX-512 / NEON / SVE, runtime dispatch,
@@ -22,10 +52,10 @@ MIT licence — Copyright © 2026 MrMybal CyberAlien.
   ribbons, meshes + TLAS, light particles for ReSTIR DI, volumes).
 * **GraphValidator** (dead writes, cycles, default reads, GPU rules) + **minimal SoA layout**.
 * **Deterministic**: stateless PCG32 keyed by `(seed, particleId, tick, stream)`; 1 thread == N
-  threads; CPU == GPU within 5·10⁻⁷ m (median) on the parity suite.
+  threads.
 * **Zero allocation** in `CpuParticleSim::step()`, `CpuFluidSim::step()`, `VfxWorld::tick()`.
 * **Eulerian fluids 2D/3D** (advection, MacCormack, vorticity confinement, Jacobi pressure,
-  combustion with blackbody emission), CPU reference == `FluidGrid2D3D.slang` (5·10⁻⁶ rel. L2).
+  combustion with blackbody emission), CPU reference == `FluidGrid2D3D.slang`.
 * **Interfaces for the ecosystem**: `IVfxPhysicsCollision` (Cyphys), `IVfxEventSink`
   (CyPhonyr / CyOrbe), `IVfxAssetCodec` (CyKive), `IJobSystem` (any scheduler).
 * **Cyngine's frame and unit**: +X forward, +Y right, +Z up, left-handed, 1 unit = 1 cm
@@ -33,64 +63,126 @@ MIT licence — Copyright © 2026 MrMybal CyberAlien.
 * **Standalone**: `CyNebyr::Core` is C++20 on top of the Cyngine base libraries only (CySokl,
   CySkalyr): no Vulkan, no Cyveyl / Cyphys / Cyprisme / CyKive, and the build never downloads anything.
 
-## Build
+---
 
-Requirements: CMake ≥ 3.24, a C++20 compiler (MSVC 2022, Clang, GCC), the installed packages
-**CySokl ≥ 0.2** and **CySkalyr ≥ 0.10**, both static or both shared: `CMAKE_PREFIX_PATH` (or
-`CySokl_DIR` / `CySkalyr_DIR`, required with the Android NDK); without it the static prefixes of
-sibling checkouts (`../CySokl/build/install[-linux]`, `../CySkalyr/build/install[-linux]`) are
-tried. Optional: `slangc`
-(`CYNEBYR_SLANG_DIR` / `SLANG_DIR` / `VULKAN_SDK`) for SPIR-V validation, a Vulkan 1.3 driver for the
-GPU suites, `VK_LAYER_KHRONOS_validation` (`CYNEBYR_VK_LAYER_PATH`).
+## Installation
 
-```bash
-cmake --preset windows-x64-tests -DCYNEBYR_SLANG_DIR=<slang>
+Build the source and install the CMake package. The project includes Windows/MSVC,
+portable Ninja and Android ARM64 workflows. Install CMake 3.24+, a C++20 compiler,
+**CySokl 0.2+** and **CySkalyr 0.10+** first, both static or both shared. CMake never
+downloads dependencies.
+
+The [bilingual manual](Documentation/Documentation.html#/en/overview) uses
+**CyDoc 0.2.0**. After cloning or extracting, open `Documentation/Documentation.html`
+locally and keep the whole `Documentation/` folder together. GitHub displays HTML
+as source; the local reader needs neither Node.js nor a web server.
+
+## Source, build and required libraries
+
+```sh
+git clone https://github.com/MrMybal/CyNebyr.git
+cd CyNebyr
+cmake --preset windows-x64-tests
 cmake --build --preset windows-x64-tests
 ctest --preset windows-x64-tests
-# GPU parity + measurements (headless Vulkan, validation layers)
-cmake --preset windows-x64-gpu -DCYNEBYR_SLANG_DIR=<slang> -DCYNEBYR_VK_LAYER_PATH=<dir> -DCYNEBYR_REQUIRE_VALIDATION_LAYERS=ON
-# Cyveyl extension
-cmake -B build/cyveyl -DCYNEBYR_ENABLE_CYVEYL=ON -DCYNEBYR_BUILD_TESTS=ON
+cmake --install build/windows-x64-tests --config Release --prefix build/install
 ```
 
-Helpers: `scripts/build.py`, `scripts/validate.py` (build + tests + install + consumer),
-`scripts/verify_simd.py`, `scripts/build_android.py` (API 28; `--shared` for the shared CySokl /
-CySkalyr prefixes, `--run-tests` to run the suites and the fingerprints on a connected device).
-`cynebyr_fingerprints` compares every observable result with `tests/data/fingerprints.txt`, the same
-on every platform.
+Set `CMAKE_PREFIX_PATH`, or `CySokl_DIR` and `CySkalyr_DIR`, to the installed
+packages. Otherwise, CMake tries sibling static prefixes
+(`../CySokl/build/install`, `../CySkalyr/build/install`, with `-linux` on Linux).
 
-| Option | Default | |
-|---|---|---|
-| `CYNEBYR_BUILD_TESTS` | OFF | CPU / codegen / fluid suites |
-| `CYNEBYR_BUILD_GPU_TESTS` | OFF | `CyNebyr::VulkanRunner` + GPU parity |
-| `CYNEBYR_BUILD_MEASUREMENTS` | OFF | `cynebyr_measurements` |
-| `CYNEBYR_BUILD_EXAMPLES` | OFF | examples |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | `CyNebyr::CyveylExtension` |
-| `CYNEBYR_SANITIZE_ADDRESS` | OFF | ASan / UBSan |
+<details>
+<summary>Portable builds and GPU options</summary>
 
-## Consume
+With Ninja and a configured compiler, use the `portable-tests` presets.
+Android uses `scripts/build_android.py` (API 28 by default; `--shared` for shared
+dependencies, `--run-tests` for a connected ADB device).
+
+Slang compilation needs `slangc` (`CYNEBYR_SLANG_DIR`, `SLANG_DIR` or `VULKAN_SDK`).
+The `windows-x64-gpu` preset adds GPU parity and measurements. GPU tests need
+Vulkan 1.3; `CYNEBYR_VK_LAYER_PATH` selects validation layers and
+`CYNEBYR_REQUIRE_VALIDATION_LAYERS=ON` requires them.
+
+| CMake option | Default | Scope |
+| --- | --- | --- |
+| `CYNEBYR_BUILD_TESTS` | OFF | CPU, graph and fluid suites |
+| `CYNEBYR_BUILD_GPU_TESTS` | OFF | Vulkan runner and GPU parity |
+| `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Measurement executable |
+| `CYNEBYR_BUILD_EXAMPLES` | OFF | Examples |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl 2.0.1+ extension |
+| `CYNEBYR_SANITIZE_ADDRESS` | OFF | Sanitizers |
+
+Helpers: `scripts/build.py`, `scripts/validate.py`, `scripts/verify_simd.py`,
+`scripts/build_android.py`.
+
+</details>
+
+### Consume the installed package
 
 ```cmake
-find_package(CyNebyr CONFIG REQUIRED)
-target_link_libraries(game PRIVATE CyNebyr::CyNebyr)       # Core + GpuShaders
-# ${CyNebyr_SHADERS_DIR} / ${CyNebyr_SLANG_INCLUDE_DIRS} -> slangc / libslang include paths
+find_package(CyNebyr 2.0.1 CONFIG REQUIRED)
+target_link_libraries(game PRIVATE CyNebyr::CyNebyr)
 ```
+
+`CyNebyr_SHADERS_DIR` and `CyNebyr_SLANG_INCLUDE_DIRS` expose installed shader paths.
 
 ```cpp
 #include <cynebyr/CyNebyr.h>
-cynebyr::VfxSystem fire("Campfire");
-cynebyr::VfxEmitter& sparks = fire.addEmitter({});
-sparks.add(cynebyr::SpawnRate{500.0f}).add(cynebyr::InitCone{}).add(cynebyr::InitLifetime{})
-      .add(cynebyr::Gravity{}).add(cynebyr::CurlNoise3D{}).add(cynebyr::BindSprite{});
+
+cynebyr::VfxSystem effect("Sparks");
+cynebyr::VfxEmitter emitter;
+emitter.target = cynebyr::SimTarget::Cpu;
+emitter.add(cynebyr::SpawnRate{500.0f})
+       .add(cynebyr::InitCone{})
+       .add(cynebyr::InitLifetime{})
+       .add(cynebyr::Gravity{});
+effect.addEmitter(emitter);
+
 cynebyr::VfxWorld world;
-auto h = world.spawn(fire, {1.0e9, 0.0, 0.0});           // LWC double position
-world.setCamera({{1.0e9, 1.7, -5.0}, {}});
+const auto instance = world.spawn(effect, {0.0, 0.0, 0.0});
+world.setCamera({{0.0, -500.0, 170.0}, {}});
 world.tick(1.0f / 60.0f);
 ```
 
-## Documentation
+This simulates CPU particles; rendering needs a host rendering path. Camera values
+are centimetres with +Z up. Read the
+[complete quickstart](Documentation/Documentation.html#/en/quickstart) and
+[integration limits](Documentation/Documentation.html#/en/integration).
 
-[Architecture](docs/Architecture.md) · [Graph & Slang codegen](docs/GraphAndSlangCodegen.md) ·
-[CPU / GPU / Hybrid](docs/CpuGpuHybridSimulation.md) · [Fluids](docs/FluidAndVolumetricSim.md) ·
-[Cyveyl integration](docs/CyveylIntegration.md) · [Validation](docs/Validation.md) ·
-[Consumer handoff](docs/ConsumerHandoff.md) · [Execution plan](docs/ExecutionPlan.md)
+---
+
+## License
+
+CyNebyr uses the [MIT License](LICENSE), copyright © 2026 MrMybal CyberAlien.
+
+| Library · source | License · terms | Use / scope |
+| --- | --- | --- |
+| [CySokl](https://github.com/MrMybal/CySokl) | [MIT](https://github.com/MrMybal/CySokl/blob/main/LICENSE) | Required base types, hashing, CPU detection |
+| [CySkalyr](https://github.com/MrMybal/CySkalyr) | [MIT](https://github.com/MrMybal/CySkalyr/blob/main/LICENSE) | Required mathematics |
+| [Cyveyl](https://github.com/MrMybal/Cyveyl) | [MIT](https://github.com/MrMybal/Cyveyl/blob/main/LICENSE) | Optional renderer extension; retain its dependency notices |
+| [volk](https://github.com/zeux/volk) | [MIT](third_party/licenses/volk.LICENSE.md) | Vendored optional Vulkan runner |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT](third_party/licenses/vulkan-headers.LICENSE.md) | Vendored optional Vulkan headers |
+| [Slang](https://github.com/shader-slang/slang) | [Apache-2.0 WITH LLVM-exception](https://github.com/shader-slang/slang/blob/master/LICENSE) | Optional external shader compiler; retain bundled third-party notices |
+| [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/licenses/CyDoc.LICENSE.txt) | Documentation reader and generation |
+| [marked](https://github.com/markedjs/marked), [Prism](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | MIT | Documentation generation only; see installed package notices |
+
+Preserve complete dependency notices.
+[third_party/manifest.json](third_party/manifest.json) records vendored versions
+and files; this table is an index of terms and scope.
+
+## References and links
+
+- [English manual](Documentation/Documentation.html#/en/overview) · [French manual](Documentation/Documentation.html#/fr/overview)
+- [Version notes and limits](VERSION.md)
+- [Source repository](https://github.com/MrMybal/CyNebyr) · [Issue tracker](https://github.com/MrMybal/CyNebyr/issues)
+- [Technical architecture](docs/Architecture.md) · [Consumer integration](docs/ConsumerHandoff.md)
+
+<details>
+<summary><strong>AI Usage</strong></summary>
+
+- [Reader and page index](Documentation/DocAI.md) — generated manual navigation.
+- [Consumer integration](docs/ConsumerHandoff.md) — build with the library and connect services.
+- [Graph and compiler](docs/GraphAndSlangCodegen.md) — modules, shaders and assets.
+
+</details>

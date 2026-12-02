@@ -7,3 +7,13 @@ CMakeUserPresets.json
 *.spv
 *.user
 __pycache__/
+node_modules/
+/.CyDocBuild/internal/
+/Nouveau Text Document.txt
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12

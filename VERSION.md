@@ -1,5 +1,21 @@
 # CyNebyr Version History
 
+[Français](VERSION.fr.md)
+
+## Distribution and integration limits
+
+CyNebyr is distributed as a source library. The version number does not establish a
+separate Alpha/Beta/Stable designation. The current issue list is maintained in the
+[project tracker](https://github.com/MrMybal/CyNebyr/issues); these notes do not contain
+a bug-by-bug inventory.
+
+- The Cyveyl extension renders sprites and volumes. Ribbon and mesh drawing, consumption of
+  exported light lists/TLAS records and previous-frame depth/Hi-Z integration need host work.
+- GPU and hybrid emitters need a GPU backend; `VfxWorld::tick()` alone does not submit GPU work.
+- `.cynebyr` format 1 is rejected; re-export old scenes using format 2, centimetres and +Z up.
+- The bilingual local manual uses CyDoc 0.2.0; this is the reader/tooling version, not CyNebyr's.
+- Native dependencies must match the target architecture and static/shared flavour.
+
 ## 2.0.1 — Cyveyl 2.0.1
 
 - The Cyveyl extension requires Cyveyl 2.0.1 (`find_package` / `find_dependency(Cyveyl 2.0.1)`): its

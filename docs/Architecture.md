@@ -9,7 +9,7 @@ emitter** (`SimTarget::Gpu`), a **deterministic CPU SIMD simulator** (`SimTarget
 
 | Target | Contents | Dependencies |
 |---|---|---|
-| `CyNebyr::Core` | graph model, `GraphValidator`, `SlangCodegen`, CPU SIMD simulator, CPU ribbons, CPU fluids, `VfxWorld` (LWC + floating origin + LOD/budgets), `.cynebyr` codec, event / physics interfaces | C++20 STL only |
+| `CyNebyr::Core` | graph model, `GraphValidator`, `SlangCodegen`, CPU SIMD simulator, CPU ribbons, CPU fluids, `VfxWorld` (LWC + floating origin + LOD/budgets), `.cynebyr` codec, event / physics interfaces | C++20 STL, CySokl 0.2+, CySkalyr 0.10+ |
 | `CyNebyr::GpuShaders` | Slang library (`shaders/cynebyr/*.slang`) + `CyNebyr_SHADERS_DIR`, compile definitions for shader roots | `CyNebyr::Core` |
 | `CyNebyr::CyNebyr` | umbrella (`Core` + `GpuShaders`) | — |
 | `CyNebyr::VulkanRunner` *(opt-in)* | headless Vulkan 1.3 runner for GPU tests / measurements | `GpuShaders`, vendored volk + Vulkan-Headers |
@@ -45,7 +45,7 @@ configure step never downloads anything.
 ## Source layout
 
 ```text
-include/cynebyr/core      Types (Vec3, WorldPos double3, SimTarget), Hash/PCG32, Cpu dispatch,
+include/cynebyr/core      Types (SimTarget, SimSpace, RenderType; vectors are CySkalyr's), Hash (ids, PCG streams), Cpu dispatch,
                           FrameAllocator / AlignedArray, IJobSystem, Status, Version
 include/cynebyr/shared    dual-language C++/Slang contract (GpuFrameConstants, events, fluids, bindless table)
 include/cynebyr/graph     AttributeLayout, curves / noise / vector fields, modules, emitter, system

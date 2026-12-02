@@ -1,0 +1,12 @@
+{
+  "name": "cynebyr-documentation",
+  "version": "2.0.1",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "cydoc build cydoc.config.json && node notices.mjs",
+    "check": "cydoc check cydoc.config.json && node notices.mjs"
+  },
+  "dependencies": { "cydoc": "file:vendor/cydoc-0.2.0.tgz" }
+}
