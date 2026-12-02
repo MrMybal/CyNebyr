@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/integration/CyveylVfxExtension.h"
 #include "../core/Prelude.h"
 
@@ -187,6 +188,7 @@ rr::RenderStageMask CyveylVfxExtension::getSupportedStages() const noexcept {
 }
 
 CyStatus CyveylVfxExtension::onRegister(rr::ExtensionContext& ctx) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.onRegister");
     device_ = &ctx.device;
     shaders_ = &ctx.shaderSystem;
     framesInFlight_ = ctx.maxFramesInFlight == 0 ? 1u : (ctx.maxFramesInFlight > kMaxFrames ? kMaxFrames : ctx.maxFramesInFlight);
@@ -196,6 +198,7 @@ CyStatus CyveylVfxExtension::onRegister(rr::ExtensionContext& ctx) {
 }
 
 void CyveylVfxExtension::onUnregister() {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.onUnregister");
     if (device_ == nullptr) {
         return;
     }
@@ -587,6 +590,7 @@ const CyveylVfxExtension::EmitterState* CyveylVfxExtension::findEmitter(VfxInsta
 
 // ---- PreCullCompute: fluids then particles ------------------------------------------------------
 CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.recordSimulation");
     const u32 slot = bb.frameSlot % framesInFlight_;
     const WorldPos camera = bb.cameraUniforms.worldPosition;
     stats_.simulatedEmitters = 0;
@@ -778,6 +782,7 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
 
 // ---- TransparentAndVolumetric: sprites + volumes into HDR --------------------------------------
 CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.recordTransparent");
     stats_.spriteDraws = 0;
     stats_.volumeDraws = 0;
     if (!bb.hdrColorTarget.valid()) {
@@ -949,6 +954,7 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
 }
 
 CyStatus CyveylVfxExtension::recordPasses(rr::RenderStage stage, rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.recordPasses");
     if (device_ == nullptr) {
         return cyError("extension not registered");
     }

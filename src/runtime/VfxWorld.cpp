@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/runtime/VfxWorld.h"
 #include "../core/Prelude.h"
 
@@ -7,6 +8,13 @@
 #include <cmath>
 
 namespace cynebyr {
+namespace {
+CYN_TRACE_COUNTER_DEFINE(traceWorldAlive, "CyNebyr.World.CpuAlive", "particles");
+CYN_TRACE_COUNTER_DEFINE(traceWorldInstances, "CyNebyr.World.Instances", "instances");
+CYN_TRACE_COUNTER_DEFINE(traceWorldCulled, "CyNebyr.World.CulledEmitters", "emitters");
+CYN_TRACE_COUNTER_DEFINE(traceWorldEvents, "CyNebyr.World.EventsForwarded", "events");
+CYN_TRACE_COUNTER_DEFINE(traceWorldGpu, "CyNebyr.World.GpuFrames", "emitters");
+}
 
 struct VfxWorld::EmitterRuntime {
     EmitterSpawnState spawn{};
@@ -59,6 +67,7 @@ const VfxWorld::Instance* VfxWorld::find(VfxInstanceHandle h) const noexcept {
 }
 
 VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.spawn");
     u32 slot = 0;
     for (; slot < instances_.size(); ++slot) {
         if (!instances_[slot]->alive) {
@@ -145,6 +154,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
 }
 
 bool VfxWorld::destroy(VfxInstanceHandle h) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.destroy");
     Instance* inst = find(h);
     if (inst == nullptr) {
         return false;
@@ -164,6 +174,7 @@ bool VfxWorld::setPosition(VfxInstanceHandle h, const WorldPos& position) {
 }
 
 Status VfxWorld::setParam(VfxInstanceHandle h, std::string_view name, Vec4 value) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.setParam");
     Instance* inst = find(h);
     if (inst == nullptr) {
         return Status::error(StatusCode::NotFound, "invalid VfxWorld instance");
@@ -184,6 +195,7 @@ void VfxWorld::setCamera(const VfxCamera& camera) {
 }
 
 void VfxWorld::rebaseOrigin(const WorldPos& newOriginRaw) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.rebaseOrigin");
     const WorldPos newOrigin =
         config_.rebaseSnap > 0.0 ? cyskalyr::snapOrigin(newOriginRaw, config_.rebaseSnap) : newOriginRaw;
     // Both origins are multiples of the snap step -> the float delta is exact.
@@ -247,6 +259,7 @@ const CpuFluidSim* VfxWorld::cpuFluid(VfxInstanceHandle h, u32 fluidIndex) const
 }
 
 void VfxWorld::tick(f32 dt) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.tick");
     gpuFrames_.clear();
     gpuFluidFrames_.clear();
     const u32 prevCpuAlive = stats_.cpuAlive;
@@ -307,9 +320,15 @@ void VfxWorld::tick(f32 dt) {
             tickEmitter(*inst, i, dt, cpuScale, gpuScale);
         }
     }
+    CYN_TRACE_COUNTER_SET(traceWorldAlive, stats_.cpuAlive);
+    CYN_TRACE_COUNTER_SET(traceWorldInstances, stats_.instances);
+    CYN_TRACE_COUNTER_SET(traceWorldCulled, stats_.culledEmitters);
+    CYN_TRACE_COUNTER_SET(traceWorldEvents, stats_.eventsForwarded);
+    CYN_TRACE_COUNTER_SET(traceWorldGpu, gpuFrames_.size());
 }
 
 void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale, f32 gpuBudgetScale) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.tickEmitter");
     const VfxEmitter& e = inst.system.emitters()[index];
     EmitterRuntime& rt = inst.emitters[index];
     EmitterRuntimeInfo& info = rt.info;

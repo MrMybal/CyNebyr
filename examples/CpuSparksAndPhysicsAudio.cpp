@@ -1,3 +1,4 @@
+#include "../src/core/TraceSession.h"
 // Example: CPU SIMD sparks bouncing on physics shapes, collision events turned into audio cues.
 //   * IVfxPhysicsCollision : SimpleShapeCollision stands in for Cyphys (ground + sphere, LWC world)
 //   * IVfxEventSink        : prints "audio" triggers the way CyPhonyr would consume them
@@ -36,6 +37,8 @@ public:
 } // namespace
 
 int main() {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.Application");
     VfxSystem sys("Grinder");
     VfxEmitter e;
     e.name = "Sparks";
@@ -75,10 +78,12 @@ int main() {
     world.setCamera(VfxCamera{.position = workshop + cyskalyr::DVec3{600.0, 0.0, 170.0}});
 
     for (int frame = 0; frame < 240; ++frame) {
+        CYN_TRACE_FRAME_BEGIN(static_cast<std::uint64_t>(frame));
         if (frame == 120) {
             (void)world.setParam(h, "Intensity", cyskalyr::Vec4{1000.0f, 0, 0, 0}); // gameplay throttles the grinder
         }
         world.tick(1.0f / 60.0f);
+        CYN_TRACE_FRAME_END();
     }
     const CpuParticleSim* sim = world.cpuSimulator(h, 0);
     std::printf("SIMD %.*s, alive %u, loud impacts %llu, deaths %llu, floating origin rebases %u\n",

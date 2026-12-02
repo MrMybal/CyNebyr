@@ -2,11 +2,12 @@ cmake_minimum_required(VERSION 3.24)
 project(CyNebyr VERSION 2.0.1 LANGUAGES CXX)
 
 # CyNebyr — GPU Slang + CPU SIMD VFX engine of Cyngine (MIT, (c) 2026 MrMybal CyberAlien).
-# CyNebyr::Core is pure C++20: no Vulkan, no Cyveyl/Cyphys/Cyprisme/CyKive, no network access at
-# configure time. Optional targets (VulkanRunner, CyveylExtension) are strictly opt-in.
+# CyNebyr::Core is C++20: no Vulkan or Cyveyl/Cyphys/Cyprisme/CyKive; no default configure downloads.
+# CYNEBYR_TRACE explicitly enables the optional CyInsightLib provider and instrumentation.
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+include(cmake/CyInsight.cmake)
 
 option(CYNEBYR_BUILD_TESTS "Build CyNebyr CPU / codegen / fluid regression tests" OFF)
 option(CYNEBYR_BUILD_GPU_TESTS "Build the headless Vulkan runner + GPU parity tests (vendored volk)" OFF)
@@ -25,6 +26,7 @@ include(cmake/SimdTargets.cmake)
 include(cmake/SlangShaders.cmake)
 
 function(cynebyr_apply_strict_warnings target_name)
+    cynebyr_apply_trace(${target_name})
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     else()
@@ -59,7 +61,7 @@ message(STATUS "CyNebyr: CySkalyr ${CySkalyr_VERSION} (${_cyn_cyskalyr_type}, ${
 
 # Executables built here find the CySokl / CySkalyr DLLs next to them when the shared flavour is used.
 function(cynebyr_copy_runtime_dlls target_name)
-    if(WIN32 AND _cyn_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+    if(WIN32 AND (_cyn_cyskalyr_type STREQUAL "SHARED_LIBRARY" OR CYNEBYR_TRACE))
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
             COMMAND_EXPAND_LISTS)
@@ -311,6 +313,10 @@ if(CYNEBYR_BUILD_TESTS)
     cynebyr_add_test(cynebyr_slang_codegen tests/SlangCodegenRegression.cpp CyNebyr::GpuShaders)
     cynebyr_add_test(cynebyr_fluid_sim tests/FluidSimRegression.cpp)
     cynebyr_add_test(cynebyr_frame_unit_invariance tests/FrameUnitInvariance.cpp)
+    if(CYNEBYR_TRACE)
+        cynebyr_add_test(cynebyr_trace_integration tests/TraceIntegration.cpp)
+        target_link_libraries(cynebyr_trace_integration PRIVATE CyInsightLib::Trace)
+    endif()
     # Observable results against tests/data/fingerprints.txt: the same bits on every platform.
     add_executable(cynebyr_fingerprints tests/Fingerprints.cpp)
     target_link_libraries(cynebyr_fingerprints PRIVATE CyNebyr::Core)
@@ -381,6 +387,7 @@ if(CYNEBYR_BUILD_EXAMPLES)
             CYPRISME_SHADERS_DIR="${Cyprisme_SHADERS_DIR}"
             CYPRISME_SHARED_HEADERS_DIR="${Cyprisme_SHARED_HEADERS_DIR}")
         cynebyr_apply_strict_warnings(cynebyr_cyveyl_extension_bootstrap)
+        cynebyr_copy_runtime_dlls(cynebyr_cyveyl_extension_bootstrap)
     endif()
 endif()
 

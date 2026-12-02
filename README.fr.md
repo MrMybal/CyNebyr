@@ -63,7 +63,7 @@ Ce dépôt contient une bibliothèque et des exemples, sans éditeur graphique a
   ([docs/FrameAndUnits.md](docs/FrameAndUnits.md) : table des unités, conversion depuis l'ancien repère).
 * **Autonome** : `CyNebyr::Core` est en C++20 et ne dépend que des bibliothèques de base de Cyngine
   (CySokl, CySkalyr) : sans Vulkan, Cyveyl, Cyphys, Cyprisme, CyKive, et la configuration ne
-  télécharge jamais rien.
+  par défaut ne télécharge rien.
 
 ---
 
@@ -72,7 +72,7 @@ Ce dépôt contient une bibliothèque et des exemples, sans éditeur graphique a
 Compiler les sources et installer le paquet CMake. Le projet comprend des procédures
 Windows/MSVC, Ninja portable et Android ARM64. Installer d'abord CMake 3.24+, un
 compilateur C++20, **CySokl 0.2+** et **CySkalyr 0.10+**, tous deux statiques ou
-tous deux partagés. CMake ne télécharge aucune dépendance.
+tous deux partagés. La compilation CMake par défaut ne télécharge aucune dépendance.
 
 Le [manuel bilingue](Documentation/Documentation.html#/fr/overview) utilise
 **CyDoc 0.2.0**. Après clonage ou extraction, ouvrir `Documentation/Documentation.html`
@@ -112,11 +112,18 @@ et `CYNEBYR_REQUIRE_VALIDATION_LAYERS=ON` les impose.
 | `CYNEBYR_BUILD_GPU_TESTS` | OFF | Exécuteur Vulkan et parité GPU |
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Exécutable de mesure |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Exemples |
+| `CYNEBYR_TRACE` | OFF | Instrumentation CyInsightLib dans CyNebyr uniquement |
 | `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl 2.0.1+ |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | Sanitizers |
 
 Scripts : `scripts/build.py`, `scripts/validate.py`, `scripts/verify_simd.py`,
 `scripts/build_android.py`.
+
+Pour le suivi, voir [Débogage avec CyInsightLib](Documentation/Documentation.html#/fr/tracing).
+L'hôte possède la session commune. Le suivi réutilise son runtime partagé ou un
+paquet installé ; son recours GitHub optionnel récupère la révision fixée par le
+guide. La compilation OFF par défaut n'exige ni en-têtes CyInsightLib, ni runtime,
+ni accès réseau.
 
 </details>
 
@@ -167,6 +174,7 @@ CyNebyr utilise la [licence MIT](LICENSE), copyright © 2026 MrMybal CyberAlien.
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT](third_party/licenses/vulkan-headers.LICENSE.md) | En-têtes Vulkan optionnels, sources incluses |
 | [Slang](https://github.com/shader-slang/slang) | [Apache-2.0 WITH LLVM-exception](https://github.com/shader-slang/slang/blob/master/LICENSE) | Compilateur externe optionnel ; conserver ses notices tierces |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/licenses/CyDoc.LICENSE.txt) | Lecteur du manuel et génération |
+| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) (privé) | [MIT](https://github.com/MrMybal/CyInsightLib/blob/fc67532b4e4d4a848820e537b594ccb003ef3895/LICENSE) | Runtime partagé de suivi optionnel ; `CYNEBYR_TRACE=ON` |
 | [marked](https://github.com/markedjs/marked), [Prism](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | MIT | Génération documentaire uniquement ; voir les notices installées |
 
 Conserver les notices complètes des dépendances.

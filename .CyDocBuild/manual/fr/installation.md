@@ -5,7 +5,7 @@ description: Configurer CMake, sélectionner les backends optionnels et utiliser
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Prérequis {#requirements}
@@ -20,8 +20,9 @@ Cloner `https://github.com/MrMybal/CyNebyr.git`. Renseigner `CMAKE_PREFIX_PATH` 
 les préfixes d'installation des dépendances, ou définir `CySokl_DIR` et
 `CySkalyr_DIR` vers les dossiers contenant leurs configurations de paquet.
 Sans indication explicite, la compilation essaie les préfixes `build/install`
-des dépôts voisins, ou `build/install-linux` sous Linux. CMake ne télécharge aucune
-dépendance.
+des dépôts voisins, ou `build/install-linux` sous Linux. La compilation CMake par
+défaut ne télécharge aucune dépendance. Le [suivi CyInsightLib](doc:tracing)
+optionnel peut récupérer son runtime figé lorsqu'il est explicitement activé.
 
 ## Windows {#windows}
 

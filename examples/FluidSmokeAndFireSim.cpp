@@ -1,3 +1,4 @@
+#include "../src/core/TraceSession.h"
 // Example: 2D fire + smoke on the CPU reference solver, embers carried by the plume, written as a
 // PPM image (smoke density + blackbody fire emission) — the same fields VolumeRaymarch.slang renders.
 //   cynebyr_fluid_smoke_fire [output.ppm]
@@ -12,6 +13,8 @@
 using namespace cynebyr;
 
 int main(int argc, char** argv) {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.Application");
     const std::filesystem::path out =
         argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / "cynebyr_fire.ppm";
 
@@ -51,7 +54,9 @@ int main(int argc, char** argv) {
     const VfxInstanceHandle h = world.spawn(sys, {0.0, 0.0, 0.0});
     world.setCamera(VfxCamera{.position = {500.0, 0.0, 150.0}});
     for (int i = 0; i < 360; ++i) {
+        CYN_TRACE_FRAME_BEGIN(static_cast<std::uint64_t>(i));
         world.tick(1.0f / 60.0f);
+        CYN_TRACE_FRAME_END();
     }
     const CpuFluidSim* sim = world.cpuFluid(h, 0);
     const CpuParticleSim* particles = world.cpuSimulator(h, 0);

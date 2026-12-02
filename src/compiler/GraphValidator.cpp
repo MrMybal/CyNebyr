@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/compiler/GraphValidator.h"
 #include "../core/Prelude.h"
 
@@ -208,6 +209,7 @@ u32 eventBufferCapacity(const VfxEmitter& emitter) noexcept {
 }
 
 GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* system, i32 ei) {
+    CYN_TRACE_SCOPE("CyNebyr.validateEmitter");
     GraphValidationResult r;
     r.layouts.push_back(computeMinimalLayout(e.graph));
     if (e.capacity == 0) {
@@ -278,6 +280,7 @@ GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* syst
 }
 
 GraphValidationResult validateSystem(const VfxSystem& system) {
+    CYN_TRACE_SCOPE("CyNebyr.validateSystem");
     GraphValidationResult r;
     const auto& emitters = system.emitters();
     for (u32 i = 0; i < emitters.size(); ++i) {

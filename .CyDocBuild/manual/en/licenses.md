@@ -5,7 +5,7 @@ description: Identify the application license and the scope of native, optional 
 section: Reference
 parent: overview
 order: 100
-revision: 1
+revision: 2
 ---
 
 ## Application {#application}
@@ -26,6 +26,7 @@ text is shipped in the source `LICENSE` and this manual's
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Apache-2.0 OR MIT | Vendored optional Vulkan API headers |
 | [Slang](https://github.com/shader-slang/slang) | Apache-2.0 WITH LLVM-exception; retain its bundled third-party notices | Optional external shader compiler, not bundled by CyNebyr |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | MIT | This documentation reader and its generation toolchain |
+| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) (private) | MIT | Optional shared runtime for CyNebyr instrumentation |
 | [marked](https://github.com/markedjs/marked) | MIT | Build-time Markdown compilation |
 | [Prism](https://github.com/PrismJS/prism) | MIT | Build-time syntax highlighting |
 | [esbuild](https://github.com/evanw/esbuild) | MIT | Build-time reader bundling |

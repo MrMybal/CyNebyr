@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/vulkan/GpuSimulation.h"
 #include "../core/Prelude.h"
 
@@ -121,6 +122,7 @@ Status compileComputeEntryPoints(const GeneratedEmitterShader& shader, const Sla
 Status GpuEmitterSimulation::initialize(VulkanRunner& runner, const VfxEmitter& emitter, const VfxSystem* system,
                                         i32 emitterIndex, const SlangToolchain& toolchain,
                                         const GpuEmitterSimulation* parent, BufferId fluidVelocity) {
+    CYN_TRACE_SCOPE("CyNebyr.GpuEmitterSimulation.initialize");
     runner_ = &runner;
     emitter_ = &emitter;
     system_ = system;
@@ -264,6 +266,7 @@ Status GpuEmitterSimulation::initialize(VulkanRunner& runner, const VfxEmitter& 
 }
 
 Status GpuEmitterSimulation::updateParams() {
+    CYN_TRACE_SCOPE("CyNebyr.GpuEmitterSimulation.updateParams");
     std::vector<gpu::float4> params;
     std::vector<gpu::float4> aux;
     packParams(*emitter_, shader_.params, system_, params, aux);
@@ -275,6 +278,7 @@ Status GpuEmitterSimulation::updateParams() {
 }
 
 void GpuEmitterSimulation::recordFrame(const gpu::GpuFrameConstants& constants) {
+    CYN_TRACE_SCOPE("CyNebyr.GpuEmitterSimulation.recordFrame");
     std::memcpy(runner_->mapped(frame_), &constants, sizeof(constants));
     const BindingSetId set = sets_[parity_];
     constexpr u64 kDispatchOffset = gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u;
@@ -300,6 +304,7 @@ Status GpuEmitterSimulation::readCounters(std::array<u32, gpu::CYN_COUNTER_COUNT
 }
 
 Status GpuEmitterSimulation::readParticles(std::vector<GpuParticleSample>& out) {
+    CYN_TRACE_SCOPE("CyNebyr.GpuEmitterSimulation.readParticles");
     std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
     Status s = readCounters(counters);
     if (!s) {
@@ -337,6 +342,7 @@ Status GpuEmitterSimulation::readParticles(std::vector<GpuParticleSample>& out) 
 }
 
 Status GpuEmitterSimulation::readEvents(std::vector<gpu::GpuVfxEvent>& out) {
+    CYN_TRACE_SCOPE("CyNebyr.GpuEmitterSimulation.readEvents");
     std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
     Status s = readCounters(counters);
     if (!s) {
@@ -360,6 +366,7 @@ Status GpuEmitterSimulation::readLights(std::vector<gpu::GpuLightParticle>& out)
 
 // ---------------------------------------------------------------------------------------------
 Status GpuFluidSimulation::initialize(VulkanRunner& runner, const FluidGridDesc& desc, const SlangToolchain& toolchain) {
+    CYN_TRACE_SCOPE("CyNebyr.GpuFluidSimulation.initialize");
     runner_ = &runner;
     desc_ = desc;
     cells_ = desc.cellCount();
@@ -411,6 +418,7 @@ Status GpuFluidSimulation::initialize(VulkanRunner& runner, const FluidGridDesc&
 }
 
 void GpuFluidSimulation::recordStep(f32 dt, f32 time) {
+    CYN_TRACE_SCOPE("CyNebyr.GpuFluidSimulation.recordStep");
     const gpu::GpuFluidGridDesc d = packFluidGridDesc(desc_, dt, time);
     std::memcpy(runner_->mapped(descBuffer_), &d, sizeof(d));
     const u32 groups = (cells_ + 63u) / 64u;

@@ -1,3 +1,4 @@
+#include "../src/core/TraceSession.h"
 // Example / tool: inspects what SlangCodegen generates for a graph.
 //   cynebyr_slang_inspector [asset.cynebyr] [output_dir] [--bindless]
 // Without an asset it builds a demo system, saves it as .cynebyr, reloads it and inspects it
@@ -44,6 +45,8 @@ const char* stageName(ShaderStage s) {
 } // namespace
 
 int main(int argc, char** argv) {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.Application");
     std::filesystem::path out = std::filesystem::temp_directory_path() / "cynebyr_inspector";
     bool bindless = false;
     VfxSystem sys;

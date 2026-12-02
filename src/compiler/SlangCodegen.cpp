@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 // Graph -> specialised Slang compute shader generator.
 //
 // The emitted code mirrors CpuParticleSim operation-for-operation (same module order, same
@@ -112,10 +113,12 @@ bool GeneratedEmitterShader::hasBinding(u32 binding) const noexcept {
 
 Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 emitterIndex,
                               GeneratedEmitterShader& out) const {
+    CYN_TRACE_SCOPE("CyNebyr.SlangCodegen.generate");
     out = GeneratedEmitterShader{};
     out.emitterName = e.name;
     out.validation = validateEmitter(e, system, emitterIndex);
     if (!out.validation.ok()) {
+        CYN_TRACE_LOG(Error, "CyNebyr.Graph", "Shader generation rejected an invalid emitter graph");
         return Status::error(StatusCode::ValidationFailed, out.validation.format());
     }
     const AttributeLayout layout = out.validation.layouts.front();

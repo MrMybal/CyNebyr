@@ -1,3 +1,4 @@
+#include "../src/core/TraceSession.h"
 // Fingerprints of CyNebyr's observable results: one line per observable, "<key> <value> <summary>", where
 // the value is the FNV-1a 64 of the raw bits (or a size). CPU particle scenarios run on every SIMD level
 // the machine has and must give the same bits on each: their keys do not name the level, so the same
@@ -374,6 +375,8 @@ std::map<std::string, std::string> readReference(const char* path, bool& ok) {
 } // namespace
 
 int main(int argc, char** argv) {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.Application");
     const char* reference = nullptr;
     const char* write = nullptr;
     for (int i = 1; i + 1 < argc; ++i) {

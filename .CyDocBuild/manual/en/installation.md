@@ -5,7 +5,7 @@ description: Configure CMake, select optional backends and consume the installed
 section: Manual
 parent: overview
 order: 10
-revision: 1
+revision: 2
 ---
 
 ## Requirements {#requirements}
@@ -19,7 +19,8 @@ Clone `https://github.com/MrMybal/CyNebyr.git`. Set `CMAKE_PREFIX_PATH` to the
 dependency install prefixes, or set `CySokl_DIR` and `CySkalyr_DIR` to the directories
 containing their package configuration files. Without explicit hints, the build
 tries the sibling repositories' `build/install` prefixes, or `build/install-linux`
-on Linux. No dependency is downloaded by CMake.
+on Linux. The default CMake build downloads no dependencies. Optional
+[CyInsightLib tracing](doc:tracing) can fetch its pinned runtime when explicitly enabled.
 
 ## Windows {#windows}
 

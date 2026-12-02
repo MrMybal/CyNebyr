@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/cpu/CpuRibbonBuilder.h"
 #include "../core/Prelude.h"
 
@@ -13,6 +14,7 @@ void CpuRibbonBuilder::reserve(u32 maxParticles) {
 
 u32 CpuRibbonBuilder::build(const CpuParticleSim& sim, const BindRibbon& params, const Vec3& cameraPos,
                             std::span<RibbonVertex> out, std::span<RibbonRange> ranges, u32* rangeCount) {
+    CYN_TRACE_SCOPE("CyNebyr.CpuRibbonBuilder.build");
     const u32 n = sim.aliveCount() < order_.size() ? sim.aliveCount() : static_cast<u32>(order_.size());
     if (rangeCount != nullptr) {
         *rangeCount = 0;

@@ -2,6 +2,16 @@
 
 [English](VERSION.md)
 
+## Prochaine version
+
+- Instrumentation optionnelle `CYNEBYR_TRACE` par le runtime partagé commun CyInsightLib de
+  l'application : portées monde/CPU/fluides/compilateur/assets/enregistrement GPU, compteurs
+  et journaux d'échec.
+- Les exemples et exécutables de test peuvent capturer vers `CYNEBYR_TRACE_FILE` ; les bibliothèques
+  ne possèdent ni session ni fichier. Le mode OFF ne dépend pas de CyInsightLib. Les dépendances
+  ne sont pas instrumentées.
+- Guide de suivi anglais/français dans le manuel CyDoc 0.2.0.
+
 ## Distribution et limites d'intégration
 
 CyNebyr est distribué sous forme de bibliothèque source. Son numéro de version

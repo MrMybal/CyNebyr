@@ -1,3 +1,4 @@
+#include "Trace.h"
 #include "cynebyr/core/JobSystem.h"
 #include "../core/Prelude.h"
 
@@ -27,6 +28,10 @@ ThreadPoolJobSystem::~ThreadPoolJobSystem() {
 }
 
 void ThreadPoolJobSystem::runChunks(u32 workerIndex) {
+    if (workerIndex != 0) {
+        CYN_TRACE_THREAD("CyNebyr.Worker");
+    }
+    CYN_TRACE_SCOPE("CyNebyr.ThreadPoolJobSystem.runChunks");
     // job_/jobCount_/jobGrain_/jobChunks_ are written under mutex_ before generation_ is bumped and
     // are stable until every worker reported done for that generation (see parallelFor).
     for (;;) {
@@ -61,6 +66,7 @@ void ThreadPoolJobSystem::workerLoop(u32 workerIndex) {
 }
 
 void ThreadPoolJobSystem::parallelFor(u32 count, u32 grain, RangeFn fn) {
+    CYN_TRACE_SCOPE("CyNebyr.ThreadPoolJobSystem.parallelFor");
     if (count == 0) {
         return;
     }

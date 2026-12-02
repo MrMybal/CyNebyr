@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 // Offline slangc invocation (tests, tools, VulkanRunner). libslang in-process compilation is the
 // job of the host renderer (Cyveyl ShaderSystem); Core only shells out to an existing slangc.
 
@@ -32,8 +33,10 @@ std::string_view toString(ShaderStage stage) noexcept {
 }
 
 Status compileWithSlangc(const SlangcInvocation& inv, std::string* log) {
+    CYN_TRACE_SCOPE("CyNebyr.compileWithSlangc");
     std::error_code ec;
     if (inv.slangc.empty() || !std::filesystem::exists(inv.slangc, ec)) {
+        CYN_TRACE_LOG(Error, "CyNebyr.Slang", "Slang compiler executable not found");
         return Status::error(StatusCode::NotFound, "slangc executable not found");
     }
     if (!std::filesystem::exists(inv.source, ec)) {
@@ -79,6 +82,7 @@ Status compileWithSlangc(const SlangcInvocation& inv, std::string* log) {
         *log = text;
     }
     if (rc != 0 || !std::filesystem::exists(inv.output, ec)) {
+        CYN_TRACE_LOG(Error, "CyNebyr.Slang", "Slang compilation failed; inspect the returned Status and compiler log");
         return Status::error(StatusCode::GpuError, "slangc failed (" + std::to_string(rc) + "): " + text);
     }
     return Status::ok();

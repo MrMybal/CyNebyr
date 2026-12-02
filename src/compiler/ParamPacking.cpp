@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 // Parameter layout & packing shared by SlangCodegen (slot numbers baked in the source) and the
 // GPU backends (values uploaded each time they change -> hot reload without recompilation).
 
@@ -52,6 +53,7 @@ const ParamSlot* ParamLayout::find(u32 moduleIndex, std::string_view field) cons
 }
 
 ParamLayout buildParamLayout(const VfxEmitter& emitter) {
+    CYN_TRACE_SCOPE("CyNebyr.buildParamLayout");
     ParamLayout layout;
     for (u32 i = 0; i < emitter.graph.size(); ++i) {
         const VfxModule& m = emitter.graph[i];
@@ -95,6 +97,7 @@ ParamLayout buildParamLayout(const VfxEmitter& emitter) {
 
 void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system,
                 std::vector<gpu::float4>& params, std::vector<gpu::float4>& aux) {
+    CYN_TRACE_SCOPE("CyNebyr.packParams");
     params.assign(layout.slotCount, f4(0.0f));
     aux.assign(layout.auxCount == 0 ? 1u : layout.auxCount, f4(0.0f));
     for (const ParamSlot& s : layout.slots) {

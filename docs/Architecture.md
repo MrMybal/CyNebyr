@@ -16,7 +16,10 @@ emitter** (`SimTarget::Gpu`), a **deterministic CPU SIMD simulator** (`SimTarget
 | `CyNebyr::CyveylExtension` *(opt-in, OFF)* | `cyveyl::renderer::IRenderExtension` implementation | `GpuShaders`, `Cyveyl::Cyveyl` |
 
 `CyNebyr::Core` never includes Vulkan, Cyveyl, Cyphys, Cyprisme or CyKive headers, and the CMake
-configure step never downloads anything.
+default configure step downloads nothing. Optional `CYNEBYR_TRACE=ON` instrumentation reuses
+the host's shared CyInsightLib runtime or a package, with a pinned GitHub fallback. It instruments
+CyNebyr's implementation only; the application owns the session. See the
+[tracing guide](../Documentation/Documentation.html#/en/tracing).
 
 ## Data flow
 

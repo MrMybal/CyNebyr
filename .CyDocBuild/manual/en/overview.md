@@ -4,7 +4,7 @@ title: CyNebyr
 description: Build particle effects, smoke and fire with one graph and CPU, GPU or hybrid execution.
 section: Manual
 order: 0
-revision: 1
+revision: 2
 ---
 
 ## Start here {#start}
@@ -29,9 +29,12 @@ The host supplies rendering and any physics, audio or ECS integration.
 | `CyNebyr::VulkanRunner` | Optional headless GPU runner | Vulkan 1.3, bundled volk and Vulkan-Headers |
 | `CyNebyr::CyveylExtension` | Optional Cyveyl renderer extension | Cyveyl 2.0.1+ and its dependencies |
 
-The CMake configure step performs no downloads. `Core` has no Vulkan or Cyveyl
+The default CMake configure step performs no downloads. `Core` has no Vulkan or Cyveyl
 dependency. GPU and hybrid targets require a backend to consume the frame records;
 calling `VfxWorld::tick()` alone does not submit GPU work.
+
+Optional [CyInsightLib tracing](doc:tracing) measures CyNebyr in the host application's
+shared session without instrumenting dependencies.
 
 ## Conventions and limits {#conventions}
 

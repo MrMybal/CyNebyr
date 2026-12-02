@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 // Headless Vulkan 1.3 compute runner (tests / measurements only). Loads Vulkan dynamically through
 // the vendored volk meta-loader; never linked into CyNebyr::Core.
 
@@ -233,6 +234,7 @@ u32 VulkanRunner::loaderWarnings() const noexcept { return impl_->loaderWarnings
 const std::vector<std::string>& VulkanRunner::validationMessages() const noexcept { return impl_->messages; }
 
 Status VulkanRunner::initialize(const RunnerConfig& config) {
+    CYN_TRACE_SCOPE("CyNebyr.VulkanRunner.initialize");
     Impl& m = *impl_;
     m.config = config;
     CYN_VK(volkInitialize());
@@ -466,6 +468,7 @@ void VulkanRunner::shutdown() noexcept {
 }
 
 BufferId VulkanRunner::createBuffer(u64 bytes, BufferKind kind, const char* debugName) {
+    CYN_TRACE_SCOPE("CyNebyr.VulkanRunner.createBuffer");
     Impl& m = *impl_;
     Buffer b;
     if (!m.makeBuffer(bytes, kind, b)) {
@@ -500,6 +503,7 @@ u64 VulkanRunner::bufferSize(BufferId id) const noexcept {
 }
 
 Status VulkanRunner::upload(BufferId id, const void* data, u64 bytes, u64 offset) {
+    CYN_TRACE_SCOPE("CyNebyr.VulkanRunner.upload");
     Impl& m = *impl_;
     if (!id.valid() || id.value >= m.buffers.size() || offset + bytes > m.buffers[id.value].size) {
         return Status::error(StatusCode::InvalidArgument, "upload out of range");
@@ -522,6 +526,7 @@ Status VulkanRunner::upload(BufferId id, const void* data, u64 bytes, u64 offset
 }
 
 Status VulkanRunner::download(BufferId id, void* data, u64 bytes, u64 offset) {
+    CYN_TRACE_SCOPE("CyNebyr.VulkanRunner.download");
     Impl& m = *impl_;
     if (!id.valid() || id.value >= m.buffers.size() || offset + bytes > m.buffers[id.value].size) {
         return Status::error(StatusCode::InvalidArgument, "download out of range");
@@ -579,6 +584,7 @@ LayoutId VulkanRunner::createLayout(const std::vector<LayoutBinding>& bindings) 
 
 Status VulkanRunner::createComputePipeline(LayoutId layout, const std::filesystem::path& spirv,
                                            const std::string& entryPoint, PipelineId& out) {
+    CYN_TRACE_SCOPE("CyNebyr.VulkanRunner.createComputePipeline");
     Impl& m = *impl_;
     if (!layout.valid() || layout.value >= m.layouts.size()) {
         return Status::error(StatusCode::InvalidArgument, "invalid layout");
@@ -718,6 +724,7 @@ void VulkanRunner::timestamp(u32 index) {
 }
 
 Status VulkanRunner::submitAndWait() {
+    CYN_TRACE_SCOPE("CyNebyr.VulkanRunner.submitAndWait");
     Impl& m = *impl_;
     if (!m.recording) {
         return Status::error(StatusCode::InvalidArgument, "begin() was not called");

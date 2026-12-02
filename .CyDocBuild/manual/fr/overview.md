@@ -4,7 +4,7 @@ title: CyNebyr
 description: Créer des particules, de la fumée et du feu avec un graphe exécuté sur CPU, GPU ou en mode hybride.
 section: Manuel
 order: 0
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Pour commencer {#start}
@@ -30,9 +30,12 @@ les intégrations physiques, audio ou ECS.
 | `CyNebyr::VulkanRunner` | Exécuteur GPU optionnel sans fenêtre | Vulkan 1.3, volk et Vulkan-Headers inclus |
 | `CyNebyr::CyveylExtension` | Extension optionnelle pour le rendu Cyveyl | Cyveyl 2.0.1+ et ses dépendances |
 
-La configuration CMake ne télécharge rien. `Core` ne dépend ni de Vulkan ni de
+La configuration CMake par défaut ne télécharge rien. `Core` ne dépend ni de Vulkan ni de
 Cyveyl. Les cibles GPU et hybrides nécessitent un backend consommant les données
 de chaque image ; appeler seulement `VfxWorld::tick()` ne soumet aucun travail GPU.
+
+Le [suivi CyInsightLib](doc:tracing) optionnel mesure CyNebyr dans la session
+partagée de l'application hôte, sans instrumenter les dépendances.
 
 ## Conventions et limites {#conventions}
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/core/TraceSession.h"
 
 // Minimal dependency-free test harness (no network, no third-party framework).
 
@@ -44,6 +45,8 @@ inline void reportFailure(const char* file, int line, const std::string& what) {
 }
 
 inline int runAll(const char* suite) {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.TestSuite");
     std::printf("[%s] running %zu test cases\n", suite, registry().size());
     int failedCases = 0;
     for (const TestCase& t : registry()) {

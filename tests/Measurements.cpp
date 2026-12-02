@@ -1,3 +1,4 @@
+#include "../src/core/TraceSession.h"
 // CyNebyr measurements (CYNEBYR_BUILD_MEASUREMENTS=ON):
 //   * 50k particles on the CPU SIMD simulator (each available level, 1 thread and the thread pool)
 //   * 64^3 fluid grid on the CPU reference solver
@@ -192,6 +193,8 @@ void gpuMeasurements() {
 } // namespace
 
 int main() {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.Application");
     std::printf("# CyNebyr measurements (best SIMD level: %.*s, %u logical cores)\n",
                 static_cast<int>(toString(bestSimdLevel()).size()), toString(bestSimdLevel()).data(),
                 cpuFeatures().logicalCores);

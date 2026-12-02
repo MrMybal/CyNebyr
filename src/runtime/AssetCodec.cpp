@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/runtime/AssetCodec.h"
 #include "../core/Prelude.h"
 
@@ -406,6 +407,7 @@ Status readFluid(std::span<const u8> data, FluidGridDesc& f) {
 } // namespace
 
 Status CyNebyrBinaryCodec::encode(const VfxSystem& system, std::vector<u8>& out) const {
+    CYN_TRACE_SCOPE("CyNebyr.CyNebyrBinaryCodec.encode");
     std::vector<u8> payload;
     Writer w(payload);
     w.field("name", system.name());
@@ -467,6 +469,7 @@ Status CyNebyrBinaryCodec::encode(const VfxSystem& system, std::vector<u8>& out)
 }
 
 Status CyNebyrBinaryCodec::decode(std::span<const u8> bytes, VfxSystem& out) const {
+    CYN_TRACE_SCOPE("CyNebyr.CyNebyrBinaryCodec.decode");
     constexpr std::size_t kHeader = 4 + 4 + 4 + 8;
     if (bytes.size() < kHeader || std::memcmp(bytes.data(), kMagic, 4) != 0) {
         return Status::error(StatusCode::ParseError, "not a .cynebyr asset");
@@ -566,6 +569,7 @@ Status CyNebyrBinaryCodec::decode(std::span<const u8> bytes, VfxSystem& out) con
 }
 
 Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path, const IVfxAssetCodec* codec) {
+    CYN_TRACE_SCOPE("CyNebyr.saveVfxSystem");
     const CyNebyrBinaryCodec fallback;
     const IVfxAssetCodec& c = codec != nullptr ? *codec : fallback;
     std::vector<u8> bytes;
@@ -582,6 +586,7 @@ Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path,
 }
 
 Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out, const IVfxAssetCodec* codec) {
+    CYN_TRACE_SCOPE("CyNebyr.loadVfxSystem");
     std::ifstream f(path, std::ios::binary);
     if (!f) {
         return Status::error(StatusCode::IoError, "cannot open file for reading");

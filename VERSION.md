@@ -2,6 +2,14 @@
 
 [Français](VERSION.fr.md)
 
+## Unreleased
+
+- Optional `CYNEBYR_TRACE` instrumentation through the application's common shared CyInsightLib
+  runtime: world/CPU/fluid/compiler/asset/GPU recording scopes, counters and failure logs.
+- Bundled examples and test executables can capture to `CYNEBYR_TRACE_FILE`; libraries do not
+  own sessions or files. The OFF build has no CyInsightLib dependency. Dependencies are not instrumented.
+- English/French tracing guide in the CyDoc 0.2.0 manual.
+
 ## Distribution and integration limits
 
 CyNebyr is distributed as a source library. The version number does not establish a

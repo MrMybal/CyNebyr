@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/fluid/CpuFluidSim.h"
 #include "../core/Prelude.h"
 
@@ -66,6 +67,7 @@ Vec4 sampleField(const Grid& g, const Vec4* f, const Vec3& pos, Vec4* mn = nullp
 } // namespace
 
 Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
+    CYN_TRACE_SCOPE("CyNebyr.CpuFluidSim.initialize");
     if (desc.dimX < 1 || desc.dimY < 2 || desc.dimZ < 2 || !(desc.cellSize > 0.0f)) {
         return Status::error(StatusCode::InvalidArgument, "invalid fluid grid dimensions");
     }
@@ -139,6 +141,7 @@ void CpuFluidSim::forCells(F&& f) {
 }
 
 void CpuFluidSim::step(f32 dt) {
+    CYN_TRACE_SCOPE("CyNebyr.CpuFluidSim.step");
     if (cells_ == 0 || !(dt > 0.0f)) {
         return;
     }
@@ -383,6 +386,7 @@ void CpuFluidSim::step(f32 dt) {
 }
 
 void CpuFluidSim::computeStats() noexcept {
+    CYN_TRACE_SCOPE("CyNebyr.CpuFluidSim.computeStats");
     const Grid g{nx_, ny_, nz_, desc_.cellSize, 1.0f / desc_.cellSize, desc_.is3D()};
     const f32 halfInvH = 0.5f * g.invH;
     FluidStats s = stats_;

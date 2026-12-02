@@ -1,3 +1,4 @@
+#include "../src/core/TraceSession.h"
 // Example: bootstrapping CyNebyr inside an engine that already owns a Cyveyl renderer.
 // Built only with -DCYNEBYR_ENABLE_CYVEYL=ON. The engine creates the (single) Vulkan device and the
 // renderer; CyNebyr only registers an IRenderExtension.
@@ -16,6 +17,8 @@
 #include <filesystem>
 
 int main() {
+    cynebyr::app::TraceSession traceSession;
+    CYN_TRACE_SCOPE("CyNebyr.Application");
     namespace cv = ::cyveyl;
     cv::rhi::DeviceDesc dd{};
     dd.applicationName = "CyNebyrBootstrap";

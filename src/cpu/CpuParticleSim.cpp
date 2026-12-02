@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/cpu/CpuParticleSim.h"
 #include "../core/Prelude.h"
 
@@ -8,6 +9,11 @@
 #include <cmath>
 
 namespace cynebyr {
+namespace {
+CYN_TRACE_COUNTER_DEFINE(traceParticlesAlive, "CyNebyr.Particles.LastStep.Alive", "particles");
+CYN_TRACE_COUNTER_DEFINE(traceParticlesDropped, "CyNebyr.Particles.LastStep.SpawnDropped", "particles");
+CYN_TRACE_COUNTER_DEFINE(traceParticlesEvents, "CyNebyr.Particles.LastStep.Events", "events");
+}
 namespace {
 
 
@@ -46,6 +52,7 @@ u32 roundGrain(u32 g) noexcept {
 } // namespace
 
 Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig& config) {
+    CYN_TRACE_SCOPE("CyNebyr.CpuParticleSim.initialize");
     if (emitter.capacity == 0) {
         return Status::error(StatusCode::InvalidArgument, "emitter capacity must be > 0");
     }
@@ -375,6 +382,7 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
 }
 
 void CpuParticleSim::physicsRange(const CpuStepContext& ctx, const VfxModule& module, u32 b, u32 e, u32 worker) noexcept {
+    CYN_TRACE_SCOPE("CyNebyr.CpuParticleSim.physicsRange");
     (void)worker;
     f32 restitution = 0.3f;
     f32 friction = 0.2f;
@@ -424,6 +432,7 @@ void CpuParticleSim::physicsRange(const CpuStepContext& ctx, const VfxModule& mo
 }
 
 void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 worker) noexcept {
+    CYN_TRACE_SCOPE("CyNebyr.CpuParticleSim.updateRange");
     const simd::Kernels& k = K(kernels_);
     const u32 n = e - b;
     const f32 dt = ctx.dt;
@@ -566,6 +575,7 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
 }
 
 void CpuParticleSim::step(const CpuStepContext& ctx) {
+    CYN_TRACE_SCOPE("CyNebyr.CpuParticleSim.step");
     eventCount_ = 0;
     stats_ = {};
     if (emitter_ == nullptr || emitter_->graph.size() != moduleCount_) {
@@ -647,6 +657,9 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
 
     stats_.alive = alive_;
     stats_.events = eventCount_;
+    CYN_TRACE_COUNTER_SET(traceParticlesAlive, stats_.alive);
+    CYN_TRACE_COUNTER_SET(traceParticlesDropped, stats_.spawnDropped);
+    CYN_TRACE_COUNTER_SET(traceParticlesEvents, stats_.events);
     if (config_.events != nullptr && eventCount_ > 0) {
         config_.events->onVfxEvents(frameEvents());
     }

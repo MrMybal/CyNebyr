@@ -1,3 +1,4 @@
+#include "../core/Trace.h"
 #include "cynebyr/runtime/EventReadback.h"
 #include "../core/Prelude.h"
 
@@ -20,6 +21,7 @@ void EventReadbackRing::configure(u32 framesInFlight, u32 gpuCapacity, u32 maxEv
 }
 
 void EventReadbackRing::submit(u32 tick, std::span<const gpu::GpuVfxEvent> events, u32 gpuDropped) noexcept {
+    CYN_TRACE_SCOPE("CyNebyr.EventReadbackRing.submit");
     if (frames_ == 0) {
         return;
     }
@@ -37,6 +39,7 @@ void EventReadbackRing::submit(u32 tick, std::span<const gpu::GpuVfxEvent> event
 }
 
 u32 EventReadbackRing::drain(u32 currentTick, IVfxEventSink& sink) noexcept {
+    CYN_TRACE_SCOPE("CyNebyr.EventReadbackRing.drain");
     u32 total = 0;
     for (u32 s = 0; s < frames_; ++s) {
         Slot& slot = slots_[s];
