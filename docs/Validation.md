@@ -18,7 +18,7 @@ All targets build with `/W4 /permissive-` and **zero warnings**.
 | `cynebyr_gpu_parity` | 4 | Vulkan 1.3 headless, layout contract executed on the GPU, **CPU SIMD == GPU Slang** (4983 / 4983 ids, 100 % within 1 mm, median 6.2·10⁻⁵ cm, death events identical every frame, hot reload on both paths), **GPU→GPU events** (300 / 300 embers), GPU→CPU readback ring, light export, **fluid parity** (rel. L2 ≤ 3.2·10⁻⁶, 3D and 2D Y-Z), **0 validation errors, 0 validation warnings** | 6 cases, PASS |
 | `cynebyr_frame_unit_invariance` | port | three emitters and two fire grids simulated by CyNebyr 1.x (+Y up, metres), converted once, follow the same trajectories in Cyngine's frame and cm (worst 0.005 cm, 0.006 cm/s; tolerance 0.1) | 2 cases, PASS |
 | `cynebyr_fingerprints` | port | 77 observables (CPU particles on every SIMD level and 1 / 8 threads, VfxWorld / LWC, fluids, ribbons, generated Slang, packed parameters, `.cynebyr` bytes) == `tests/data/fingerprints.txt`, the same bits on MSVC, GCC, Clang and Android ARM64 | 77 / 77, PASS |
-| `cynebyr_cyveyl_integration` | 5 | real Cyveyl 2.0.1 headless renderer (device owned by Cyveyl) + `CyveylVfxExtension`, 45 RasterPure frames: **GPU sparks alive 4249 == CPU reference 4249**, GPU→GPU firework (300 embers), GPU smoke / fire grid + volume ray-march, 3 sprite emitters drawn into the HDR target, LDR frame captured, **0 Cyveyl validation errors, 0 warnings** | 1 case, PASS |
+| `cynebyr_cyveyl_integration` | 5 | real Cyveyl 2.3.0 headless renderer (device owned by Cyveyl) + `CyveylVfxExtension`, 45 RasterPure frames: **GPU sparks alive 4249 == CPU reference 4249**, GPU→GPU firework (300 embers), GPU smoke / fire grid + volume ray-march, 3 sprite emitters drawn into the HDR target, LDR frame captured, **0 Cyveyl validation errors, 0 warnings** | 1 case, PASS |
 
 Build-time shader validation (`CyNebyrShaderValidation`): the whole library (`LibraryValidation.slang`,
 compute + vertex + fragment), `VolumeRaymarch` and the 10 fluid kernels are compiled to SPIR-V in
@@ -30,20 +30,28 @@ Configurations validated on the reference machine:
 
 | Build | Suites | Result |
 |---|---|---|
-| MSVC Release, static CySokl / CySkalyr, VulkanRunner + `CYNEBYR_ENABLE_CYVEYL=ON` (Cyveyl 2.0.1) | 9 | 100 % |
+| MSVC Release, static CySokl / CySkalyr, VulkanRunner + `CYNEBYR_ENABLE_CYVEYL=ON` (Cyveyl 2.3.0) | 9 | 100 % |
 | MSVC Release, shared CySokl / CySkalyr, VulkanRunner | 8 | 100 % |
 | MSVC Debug, MSVC Debug + ASan (CySokl / CySkalyr built from their last commit) | 7 | 100 % |
 | GCC 13.3 and Clang 18.1 (WSL Ubuntu 24.04), static and shared | 7 | 100 % |
 | Android ARM64, Quest 3 (NDK 27.2, API 28), static and shared: `scripts/build_android.py [--shared] --run-tests` | 7 | 100 % |
 
-Install (2.0.1): `build/install` (Windows), `build/install-cyveyl` (Windows, with the Cyveyl extension),
+Install (2.0.2): `build/install` (Windows), `build/install-cyveyl` (Windows, with the Cyveyl extension),
 `build/install-linux` and `build/install-android-arm64-v8a`, each checked by a consumer that reads the
-version announced to CMake (2.0.1). `cmake --install <build> --prefix build/install` installs `CyNebyrCore`,
+version announced to CMake (2.0.2). `cmake --install <build> --prefix build/install` installs `CyNebyrCore`,
 headers, `share/CyNebyr/shaders` and the CMake package; a fresh consumer project
 (`find_package(CyNebyr CONFIG REQUIRED)`, `CyNebyr::CyNebyr`) configures with
 `CyNebyr_SHADERS_DIR = <prefix>/share/CyNebyr/shaders`, builds, generates Slang and simulates
 (`scripts/validate.py`). The Cyveyl-enabled install (`build/install-cyveyl`) additionally exports
-`CyNebyr::CyveylExtension` and `find_dependency(Cyveyl 2.0.1)`.
+`CyNebyr::CyveylExtension` and `find_dependency(Cyveyl 2.3)`.
+
+Dependency update (2026-12-05): CySokl 0.3.1, CySkalyr 0.12.0, Cyveyl 2.3.0 (Cyprisme 0.8.0), CyInsightLib
+0.1.1 (fetched at `v0.1.1`, `bc84472`). Every suite passes with the same fingerprints: MSVC Release static
+(7 suites), with VulkanRunner + validation layers (8), with `CYNEBYR_ENABLE_CYVEYL=ON` (8: GPU sparks
+4249 == CPU 4249, 0 Cyveyl validation errors / warnings), with `CYNEBYR_TRACE=ON` (8), GCC 13.3 and
+Clang 18.1 static (7 each, 0 warnings), Quest 3 static (7 programs, 77 / 77 fingerprints). The four
+prefixes above were reinstalled and each checked by `build/baseline/p3-consumer` (Windows, Windows +
+Cyveyl, Linux, run on the Quest 3).
 
 `scripts/verify_simd.py`: every forced level passes; SSE2 / AVX2 / AVX-512 bit-exact with scalar
 (NEON / SVE compiled for Android ARM64, not executable on this x64 host).

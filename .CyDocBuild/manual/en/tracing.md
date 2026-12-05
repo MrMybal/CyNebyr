@@ -5,7 +5,7 @@ description: Capture CyNebyr timings and counters in the application's common tr
 section: Reference
 parent: integration
 order: 75
-revision: 1
+revision: 2
 ---
 
 ## Enable instrumentation {#build}
@@ -26,10 +26,10 @@ RelWithDebInfo with compatible dependency binaries. The usual CySokl/CySkalyr
 package requirements still apply.
 
 The build first reuses `CyInsightLib::CyInsightLib` supplied by the host, then
-tries an installed CyInsightLib 0.1.0+ package. Otherwise it fetches the guide's
-pinned revision `fc67532b4e4d4a848820e537b594ccb003ef3895` from the private
-[CyInsightLib repository](https://github.com/MrMybal/CyInsightLib). Use your normal
-Git credential manager. Only this explicitly enabled fallback needs network access.
+tries an installed CyInsightLib 0.1.1+ package. Otherwise it fetches the pinned
+tag `v0.1.1` (commit `bc844721`) from the public
+[CyInsightLib repository](https://github.com/MrMybal/CyInsightLib). Only this
+explicitly enabled fallback needs network access.
 For offline sources set `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB`, or provide the
 installed package through `CMAKE_PREFIX_PATH` / `CyInsightLib_DIR`.
 
@@ -70,7 +70,7 @@ architecture and CRT/STL settings. Join producers and close scopes before stoppi
 the session or unloading modules. Never manage a session in `DllMain`.
 
 An installed instrumented CyNebyr package reports `CyNebyr_HAS_TRACE=ON` and calls
-`find_dependency(CyInsightLib 0.1.0 CONFIG)`. Supply a separately installed compatible
+`find_dependency(CyInsightLib 0.1.1 CONFIG)`. Supply a separately installed compatible
 shared CyInsightLib package to consumers. The fetched runtime is not installed as
 a private copy by CyNebyr. On Windows, deploy its single DLL with the application;
 bundled executables copy it automatically. Other platforms must resolve the same

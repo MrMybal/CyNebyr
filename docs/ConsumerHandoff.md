@@ -1,22 +1,22 @@
 # CyNebyr — Consumer handoff (Cyveyl, Cyphys, CyPhonyr, CyOrbe, CyGameSDK)
 
-CyNebyr 2.0.1 is consumed as an installed CMake package. It works in Cyngine's frame and unit (+X
+CyNebyr 2.0.2 is consumed as an installed CMake package. It works in Cyngine's frame and unit (+X
 forward, +Y right, +Z up, left-handed, 1 unit = 1 cm, radians: [FrameAndUnits.md](FrameAndUnits.md))
 and its public API takes CySokl's and CySkalyr's types, written out: `cysokl::u32`, `cysokl::f32`,
 `cyskalyr::Vec3`, `cyskalyr::Vec4`, `cyskalyr::DVec3` (large-world positions), `cyskalyr::Aabb`,
 `cyskalyr::Frustum`. Nothing converts at the boundary with the other Cyngine libraries.
 
 ```cmake
-find_package(CyNebyr 2.0 CONFIG REQUIRED)       # prefix: <CyNebyr>/build/install (+ CySkalyr 0.10 / CySokl 0.2 prefixes)
+find_package(CyNebyr 2.0 CONFIG REQUIRED)       # prefix: <CyNebyr>/build/install (+ CySkalyr 0.12 / CySokl 0.3.1 prefixes)
 target_link_libraries(<target> PRIVATE CyNebyr::CyNebyr)            # Core + GpuShaders
 target_link_libraries(<target> PRIVATE CyNebyr::CyveylExtension)    # when installed with CYNEBYR_ENABLE_CYVEYL=ON
 ```
 
 Verified: `cmake --install <build> --prefix build/install` + a fresh `find_package(CyNebyr)` consumer
-(`scripts/validate.py`). `find_dependency(CySokl 0.2)` and `find_dependency(CySkalyr 0.10)` need their
+(`scripts/validate.py`). `find_dependency(CySokl 0.3.1)` and `find_dependency(CySkalyr 0.12)` need their
 prefixes on `CMAKE_PREFIX_PATH`, the same flavour (static or shared). The Cyveyl-enabled install
-(`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.0.1)`
-(Cyveyl's package finds Cyprisme 0.5 itself).
+(`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.3)`
+(Cyveyl's package finds Cyprisme 0.8 itself).
 
 Package variables: `CyNebyr_SHADERS_DIR` (`share/CyNebyr/shaders`, add as slangc / libslang `-I`),
 `CyNebyr_INCLUDE_DIR`, `CyNebyr_SLANG_INCLUDE_DIRS` (both), `CyNebyr_HAS_CYVEYL_EXTENSION`,
@@ -119,7 +119,7 @@ impactSpeed, normal, age, lifetime, instance, system}`. Per-type budgets come fr
 
 ## Versioning
 
-* `cynebyr::kVersionString` = `2.0.1`, package `SameMajorVersion` compatibility.
+* `cynebyr::kVersionString` = `2.0.2`, package `SameMajorVersion` compatibility.
 * `.cynebyr` format version 2 (tagged records, forward compatible): Cyngine's frame and unit. Version 1
   files (CyNebyr 1.x: +Y up, metres) are refused with `VersionMismatch` and a message asking to export
   them again; nothing reinterprets them.

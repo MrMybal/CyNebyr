@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>2.0.1</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>2.0.2</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
       <sub>Windows · Linux · Android ARM64</sub>
     </td>
   </tr>
@@ -25,9 +25,9 @@ particle graph, run it with deterministic CPU SIMD or compile specialised Slang
 shaders, and combine it with 2D/3D smoke and fire. The host engine provides
 rendering and optional physics, audio and ECS services.
 
-> **2.0.1 · Source distribution**
+> **2.0.2 · Source distribution**
 >
-> The renderer extension requires Cyveyl 2.0.1 or later. Read the
+> The renderer extension requires Cyveyl 2.3. Read the
 > [version notes and integration limits](VERSION.md) and the
 > [issue tracker](https://github.com/MrMybal/CyNebyr/issues).
 
@@ -69,7 +69,7 @@ without a standalone graphical editor.
 
 Build the source and install the CMake package. The project includes Windows/MSVC,
 portable Ninja and Android ARM64 workflows. Install CMake 3.24+, a C++20 compiler,
-**CySokl 0.2+** and **CySkalyr 0.10+** first, both static or both shared. The default
+**CySokl 0.3.1+** and **CySkalyr 0.12+** first, both static or both shared. The default
 CMake build downloads no dependencies.
 
 The [bilingual manual](Documentation/Documentation.html#/en/overview) uses
@@ -111,7 +111,7 @@ Vulkan 1.3; `CYNEBYR_VK_LAYER_PATH` selects validation layers and
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Measurement executable |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Examples |
 | `CYNEBYR_TRACE` | OFF | CyInsightLib instrumentation in CyNebyr only |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl 2.0.1+ extension |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl 2.3 extension |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | Sanitizers |
 
 Helpers: `scripts/build.py`, `scripts/validate.py`, `scripts/verify_simd.py`,
@@ -127,7 +127,7 @@ OFF build needs no CyInsightLib headers, runtime or network access.
 ### Consume the installed package
 
 ```cmake
-find_package(CyNebyr 2.0.1 CONFIG REQUIRED)
+find_package(CyNebyr 2.0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyNebyr::CyNebyr)
 ```
 
@@ -171,7 +171,7 @@ CyNebyr uses the [MIT License](LICENSE), copyright © 2026 MrMybal CyberAlien.
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT](third_party/licenses/vulkan-headers.LICENSE.md) | Vendored optional Vulkan headers |
 | [Slang](https://github.com/shader-slang/slang) | [Apache-2.0 WITH LLVM-exception](https://github.com/shader-slang/slang/blob/master/LICENSE) | Optional external shader compiler; retain bundled third-party notices |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/licenses/CyDoc.LICENSE.txt) | Documentation reader and generation |
-| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) (private) | [MIT](https://github.com/MrMybal/CyInsightLib/blob/fc67532b4e4d4a848820e537b594ccb003ef3895/LICENSE) | Optional shared tracing runtime; `CYNEBYR_TRACE=ON` |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib/tree/v0.1.1) | [MIT](https://github.com/MrMybal/CyInsightLib/blob/v0.1.1/LICENSE) | Optional shared tracing runtime; `CYNEBYR_TRACE=ON` |
 | [marked](https://github.com/markedjs/marked), [Prism](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | MIT | Documentation generation only; see installed package notices |
 
 Preserve complete dependency notices.

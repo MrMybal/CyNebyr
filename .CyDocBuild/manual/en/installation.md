@@ -5,13 +5,13 @@ description: Configure CMake, select optional backends and consume the installed
 section: Manual
 parent: overview
 order: 10
-revision: 2
+revision: 3
 ---
 
 ## Requirements {#requirements}
 
 Use CMake 3.24 or later and a C++20 compiler such as MSVC 2022, GCC or Clang.
-Install CySokl 0.2 or later and CySkalyr 0.10 or later first. Both dependencies must
+Install CySokl 0.3.1 or later and CySkalyr 0.12 or later first. Both dependencies must
 use the same static/shared flavour. CyNebyrCore itself is built as a static library.
 Use matching compiler, architecture and build configuration for native dependencies.
 
@@ -62,7 +62,7 @@ ADB. The separate `android-arm64` CMake preset targets API 29.
 | `CYNEBYR_BUILD_GPU_TESTS` | OFF | Headless Vulkan runner and GPU parity suite |
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Measurement executable |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Example programs |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl extension, requiring Cyveyl 2.0.1+ |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl extension, requiring Cyveyl 2.3 |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | AddressSanitizer; UBSan also on supported non-MSVC compilers |
 
 The `windows-x64-gpu` preset adds GPU tests and measurements. Set
@@ -75,7 +75,7 @@ Add the CyNebyr install prefix and both dependency prefixes to the consumer's
 `CMAKE_PREFIX_PATH`, then use:
 
 ```cmake
-find_package(CyNebyr 2.0.1 CONFIG REQUIRED)
+find_package(CyNebyr 2.0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyNebyr::CyNebyr)
 ```
 

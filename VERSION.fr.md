@@ -2,16 +2,6 @@
 
 [English](VERSION.md)
 
-## Prochaine version
-
-- Instrumentation optionnelle `CYNEBYR_TRACE` par le runtime partagé commun CyInsightLib de
-  l'application : portées monde/CPU/fluides/compilateur/assets/enregistrement GPU, compteurs
-  et journaux d'échec.
-- Les exemples et exécutables de test peuvent capturer vers `CYNEBYR_TRACE_FILE` ; les bibliothèques
-  ne possèdent ni session ni fichier. Le mode OFF ne dépend pas de CyInsightLib. Les dépendances
-  ne sont pas instrumentées.
-- Guide de suivi anglais/français dans le manuel CyDoc 0.2.0.
-
 ## Distribution et limites d'intégration
 
 CyNebyr est distribué sous forme de bibliothèque source. Son numéro de version
@@ -30,6 +20,30 @@ ces notes ne constituent pas un inventaire de chaque bug.
   l'outillage, pas de celle de CyNebyr.
 - Les dépendances natives doivent correspondre à l'architecture cible et au même choix
   de bibliothèques statiques ou partagées.
+
+## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
+
+- **Dépendances** : CySokl 0.3.1 et CySkalyr 0.12 (`find_package` / `find_dependency` ; 2.0.1
+  exigeait 0.2 et 0.10). Ni l'API ni les résultats de CyNebyr ne changent : chaque observable
+  simulé garde ses bits.
+- L'extension Cyveyl exige Cyveyl 2.3 (Cyprisme 0.8) : la 2.3.0 a modifié le stockage de
+  `Renderer`, `GpuScene` et `TextureManager`, et son paquet n'accepte que les demandes 2.3.x. Une
+  extension compilée contre un Cyveyl antérieur doit être recompilée.
+- Le suivi optionnel fixe CyInsightLib 0.1.1 (tag `v0.1.1`, dépôt désormais public) et exige
+  0.1.1 d'un paquet installé.
+- Instrumentation optionnelle `CYNEBYR_TRACE` par le runtime partagé commun CyInsightLib de
+  l'application : portées monde/CPU/fluides/compilateur/assets/enregistrement GPU, compteurs
+  et journaux d'échec.
+- Les exemples et exécutables de test peuvent capturer vers `CYNEBYR_TRACE_FILE` ; les bibliothèques
+  ne possèdent ni session ni fichier. Le mode OFF ne dépend pas de CyInsightLib. Les dépendances
+  ne sont pas instrumentées.
+- Guide de suivi anglais/français dans le manuel CyDoc 0.2.0.
+- Niveau CPU : CyNebyr choisit son niveau SIMD sous `cysokl::activeCpuBackend()`, donc
+  `CYSOKL_MAX_CPU_BACKEND` (ou `cysokl::setMaxCpuBackend`) le plafonne comme toute autre
+  bibliothèque Cyngine ; `CYNEBYR_SIMD=<niveau>` force toujours un niveau.
+- Manuel local complet anglais/français (`Documentation/Documentation.html`), CyDoc 0.2.0.
+- `tests/data/fingerprints.txt` ne change que sur les sources Slang générées, dont l'en-tête
+  porte la version.
 
 ## 2.0.1 — Cyveyl 2.0.1
 

@@ -4,12 +4,12 @@ title: CyNebyr
 description: Créer des particules, de la fumée et du feu avec un graphe exécuté sur CPU, GPU ou en mode hybride.
 section: Manuel
 order: 0
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Pour commencer {#start}
 
-CyNebyr 2.0.1 est la bibliothèque VFX C++20 de Cyngine. Les développeurs de moteurs
+CyNebyr 2.0.2 est la bibliothèque VFX C++20 de Cyngine. Les développeurs de moteurs
 et d'outils construisent un `VfxSystem` contenant des émetteurs et, si nécessaire,
 des grilles fluides. Le même graphe de modules typés peut être simulé sur CPU SIMD
 ou compilé en shaders Slang spécialisés. L'application hôte fournit le rendu et
@@ -24,11 +24,11 @@ les intégrations physiques, audio ou ECS.
 
 | Cible CMake | Fonction | Prérequis |
 | --- | --- | --- |
-| `CyNebyr::Core` | Graphes, compilateur, particules et fluides CPU, exécution, codec d'assets | C++20, CySokl 0.2+, CySkalyr 0.10+ |
+| `CyNebyr::Core` | Graphes, compilateur, particules et fluides CPU, exécution, codec d'assets | C++20, CySokl 0.3.1+, CySkalyr 0.12+ |
 | `CyNebyr::GpuShaders` | Bibliothèque Slang et chemins d'inclusion des shaders | Core |
 | `CyNebyr::CyNebyr` | Core et GpuShaders réunis | Dépendances de Core |
 | `CyNebyr::VulkanRunner` | Exécuteur GPU optionnel sans fenêtre | Vulkan 1.3, volk et Vulkan-Headers inclus |
-| `CyNebyr::CyveylExtension` | Extension optionnelle pour le rendu Cyveyl | Cyveyl 2.0.1+ et ses dépendances |
+| `CyNebyr::CyveylExtension` | Extension optionnelle pour le rendu Cyveyl | Cyveyl 2.3 et ses dépendances |
 
 La configuration CMake par défaut ne télécharge rien. `Core` ne dépend ni de Vulkan ni de
 Cyveyl. Les cibles GPU et hybrides nécessitent un backend consommant les données

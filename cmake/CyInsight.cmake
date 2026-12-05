@@ -2,13 +2,13 @@
 option(CYNEBYR_TRACE "Instrument CyNebyr with CyInsightLib" OFF)
 if(CYNEBYR_TRACE)
     if(NOT TARGET CyInsightLib::CyInsightLib)
-        find_package(CyInsightLib 0.1.0 CONFIG QUIET)
+        find_package(CyInsightLib 0.1.1 CONFIG QUIET)
     endif()
     if(NOT TARGET CyInsightLib::CyInsightLib)
         include(FetchContent)
         FetchContent_Declare(CyInsightLib
             GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
-            GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+            GIT_TAG v0.1.1
             GIT_SUBMODULES "")
         function(cynebyr_provide_insight)
             set(BUILD_SHARED_LIBS ON)

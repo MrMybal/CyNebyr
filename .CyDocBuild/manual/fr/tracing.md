@@ -5,7 +5,7 @@ description: Capturer les temps et compteurs CyNebyr dans la session commune de 
 section: Référence
 parent: integration
 order: 75
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Activer l'instrumentation {#build}
@@ -27,11 +27,10 @@ RelWithDebInfo avec des dépendances binaires compatibles. Les prérequis habitu
 des paquets CySokl/CySkalyr restent nécessaires.
 
 La compilation réutilise d'abord `CyInsightLib::CyInsightLib` fournie par l'hôte,
-puis cherche un paquet installé CyInsightLib 0.1.0+. À défaut, elle récupère la
-révision fixée par le guide, `fc67532b4e4d4a848820e537b594ccb003ef3895`, depuis le
-[dépôt privé CyInsightLib](https://github.com/MrMybal/CyInsightLib). Utiliser le
-gestionnaire d'identifiants Git habituel. Seul ce recours explicitement activé
-nécessite le réseau. Hors ligne, définir `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB`, ou
+puis cherche un paquet installé CyInsightLib 0.1.1+. À défaut, elle récupère le
+tag fixé `v0.1.1` (commit `bc844721`) depuis le
+[dépôt public CyInsightLib](https://github.com/MrMybal/CyInsightLib). Seul ce
+recours explicitement activé nécessite le réseau. Hors ligne, définir `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB`, ou
 fournir le paquet installé par `CMAKE_PREFIX_PATH` / `CyInsightLib_DIR`.
 
 ## Capturer un exemple ou un test {#capture}
@@ -72,7 +71,7 @@ d'arrêter la session ou de décharger des modules. Ne jamais gérer de session 
 `DllMain`.
 
 Un paquet CyNebyr instrumenté annonce `CyNebyr_HAS_TRACE=ON` et appelle
-`find_dependency(CyInsightLib 0.1.0 CONFIG)`. Fournir aux consommateurs un paquet
+`find_dependency(CyInsightLib 0.1.1 CONFIG)`. Fournir aux consommateurs un paquet
 CyInsightLib partagé compatible, installé séparément. CyNebyr n'installe pas de
 copie privée du runtime récupéré. Sous Windows, déployer son unique DLL avec
 l'application ; les exécutables fournis la copient automatiquement. Les autres

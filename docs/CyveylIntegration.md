@@ -1,7 +1,7 @@
 # Cyveyl integration (`CyNebyr::CyveylExtension`)
 
-Optional target, **OFF by default** (`-DCYNEBYR_ENABLE_CYVEYL=ON`), built against **Cyveyl 2.0.1**
-(Cyprisme 0.5, CySkalyr 0.10): both work in Cyngine's frame and unit (+X forward, +Z up, cm), the
+Optional target, **OFF by default** (`-DCYNEBYR_ENABLE_CYVEYL=ON`), built against **Cyveyl 2.3**
+(Cyprisme 0.8, CySkalyr 0.12): both work in Cyngine's frame and unit (+X forward, +Z up, cm), the
 matrices of Cyveyl's camera snapshot are copied by columns, and sprite axes come from rows 1 (right) and
 2 (up) of its view matrix. Cyveyl 2.0's package embeds no slangc path: give one to its `ShaderSystem`. When a Cyveyl install is found
 next to the repository (`../Cyveyl/build/install`, plus `../Cyprism/build/install` for its

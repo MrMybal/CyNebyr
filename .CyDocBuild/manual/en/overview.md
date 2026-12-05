@@ -4,12 +4,12 @@ title: CyNebyr
 description: Build particle effects, smoke and fire with one graph and CPU, GPU or hybrid execution.
 section: Manual
 order: 0
-revision: 2
+revision: 3
 ---
 
 ## Start here {#start}
 
-CyNebyr 2.0.1 is Cyngine's C++20 VFX library. Engine and tools developers author a
+CyNebyr 2.0.2 is Cyngine's C++20 VFX library. Engine and tools developers author a
 `VfxSystem` containing emitters and optional fluid grids. The same typed module graph
 can run through the CPU SIMD simulator or compile to specialised Slang shaders.
 The host supplies rendering and any physics, audio or ECS integration.
@@ -23,11 +23,11 @@ The host supplies rendering and any physics, audio or ECS integration.
 
 | CMake target | Purpose | Requirements |
 | --- | --- | --- |
-| `CyNebyr::Core` | Graphs, compiler, CPU particles and fluids, runtime, asset codec | C++20, CySokl 0.2+, CySkalyr 0.10+ |
+| `CyNebyr::Core` | Graphs, compiler, CPU particles and fluids, runtime, asset codec | C++20, CySokl 0.3.1+, CySkalyr 0.12+ |
 | `CyNebyr::GpuShaders` | Slang library and shader include paths | Core |
 | `CyNebyr::CyNebyr` | Core and GpuShaders together | Core dependencies |
 | `CyNebyr::VulkanRunner` | Optional headless GPU runner | Vulkan 1.3, bundled volk and Vulkan-Headers |
-| `CyNebyr::CyveylExtension` | Optional Cyveyl renderer extension | Cyveyl 2.0.1+ and its dependencies |
+| `CyNebyr::CyveylExtension` | Optional Cyveyl renderer extension | Cyveyl 2.3 and its dependencies |
 
 The default CMake configure step performs no downloads. `Core` has no Vulkan or Cyveyl
 dependency. GPU and hybrid targets require a backend to consume the frame records;

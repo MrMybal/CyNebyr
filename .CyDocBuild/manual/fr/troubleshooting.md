@@ -5,18 +5,18 @@ description: Résoudre les paquets absents, effets invisibles, erreurs de shader
 section: Manuel
 parent: overview
 order: 90
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## CMake ne trouve pas les dépendances {#packages}
 
 Vérifier que CySokl et CySkalyr sont installés pour la plateforme cible. Ajouter
 leurs deux préfixes à `CMAKE_PREFIX_PATH`, ou fournir leurs dossiers de paquet
-`*_DIR`. Vérifier les versions minimales 0.2 et 0.10 respectivement et employer
+`*_DIR`. Vérifier les versions minimales 0.3.1 et 0.12 respectivement et employer
 deux dépendances statiques ou deux partagées. Relancer la configuration après
 correction ; CMake doit afficher les versions et types sélectionnés.
 
-Si l'extension Cyveyl est activée, fournir également Cyveyl 2.0.1+ et ses dépendances.
+Si l'extension Cyveyl est activée, fournir également Cyveyl 2.3 et ses dépendances.
 Une application utilisant seulement Core peut laisser l'extension désactivée.
 
 ## La simulation fonctionne mais rien n'apparaît {#invisible}

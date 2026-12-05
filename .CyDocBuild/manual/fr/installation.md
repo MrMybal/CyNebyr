@@ -5,13 +5,13 @@ description: Configurer CMake, sélectionner les backends optionnels et utiliser
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Prérequis {#requirements}
 
 Utiliser CMake 3.24 ou ultérieur et un compilateur C++20 tel que MSVC 2022, GCC ou
-Clang. Installer d'abord CySokl 0.2 ou ultérieur et CySkalyr 0.10 ou ultérieur.
+Clang. Installer d'abord CySokl 0.3.1 ou ultérieur et CySkalyr 0.12 ou ultérieur.
 Ces deux dépendances doivent être toutes deux statiques ou toutes deux partagées.
 CyNebyrCore est lui-même une bibliothèque statique. Employer des dépendances natives
 avec un compilateur, une architecture et une configuration de compilation compatibles.
@@ -66,7 +66,7 @@ exécute les suites sur un appareil connecté par ADB. Le preset CMake distinct
 | `CYNEBYR_BUILD_GPU_TESTS` | OFF | Exécuteur Vulkan sans fenêtre et suite de parité GPU |
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Exécutable de mesure |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Programmes d'exemple |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl nécessitant Cyveyl 2.0.1+ |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl nécessitant Cyveyl 2.3 |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | AddressSanitizer ; également UBSan avec les compilateurs compatibles hors MSVC |
 
 Le preset `windows-x64-gpu` ajoute les tests GPU et les mesures. Définir
@@ -80,7 +80,7 @@ Ajouter le préfixe d'installation CyNebyr et ceux des deux dépendances au
 `CMAKE_PREFIX_PATH` du projet consommateur, puis utiliser :
 
 ```cmake
-find_package(CyNebyr 2.0.1 CONFIG REQUIRED)
+find_package(CyNebyr 2.0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyNebyr::CyNebyr)
 ```
 

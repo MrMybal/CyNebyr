@@ -5,7 +5,7 @@ description: Identifier la licence de l'application et le rôle des dépendances
 section: Référence
 parent: overview
 order: 100
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Application {#application}
@@ -26,7 +26,7 @@ complet accompagne les sources dans `LICENSE` et ce manuel dans
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Apache-2.0 OR MIT | En-têtes Vulkan optionnels, sources incluses |
 | [Slang](https://github.com/shader-slang/slang) | Apache-2.0 WITH LLVM-exception ; conserver ses notices tierces | Compilateur de shaders externe optionnel, non inclus par CyNebyr |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | MIT | Lecteur de ce manuel et chaîne de génération |
-| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) (privé) | MIT | Runtime partagé optionnel pour instrumenter CyNebyr |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib/tree/v0.1.1) | MIT | Runtime partagé optionnel pour instrumenter CyNebyr |
 | [marked](https://github.com/markedjs/marked) | MIT | Compilation Markdown à la génération |
 | [Prism](https://github.com/PrismJS/prism) | MIT | Coloration du code à la génération |
 | [esbuild](https://github.com/evanw/esbuild) | MIT | Assemblage du lecteur à la génération |

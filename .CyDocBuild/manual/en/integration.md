@@ -5,15 +5,15 @@ description: Attach Cyveyl and connect physics, audio, ECS, asset codecs and sch
 section: Reference
 parent: overview
 order: 70
-revision: 1
+revision: 2
 ---
 
 ## Cyveyl renderer {#renderer}
 
 Build with `CYNEBYR_ENABLE_CYVEYL=ON` and link `CyNebyr::CyveylExtension`.
-The installed Cyveyl package must be 2.0.1 or later and supplies its own Cyprisme
-dependency. An extension compiled against Cyveyl 2.0.0 must be rebuilt because
-2.0.1 changed scene layouts. Supply a `slangc` path to Cyveyl's ShaderSystem through
+The installed Cyveyl package must be 2.3 (2.3.0 or a later 2.3 patch) and supplies
+its own Cyprisme 0.8 dependency. An extension compiled against an earlier Cyveyl must
+be rebuilt because 2.3.0 changed the renderer and scene layouts. Supply a `slangc` path to Cyveyl's ShaderSystem through
 `setSlangCompilerPath`, `CYVEYL_SLANGC` or `CYVEYL_SLANG_DIR`.
 
 ```cpp

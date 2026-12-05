@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyNebyr VERSION 2.0.1 LANGUAGES CXX)
+project(CyNebyr VERSION 2.0.2 LANGUAGES CXX)
 
 # CyNebyr — GPU Slang + CPU SIMD VFX engine of Cyngine (MIT, (c) 2026 MrMybal CyberAlien).
 # CyNebyr::Core is C++20: no Vulkan or Cyveyl/Cyphys/Cyprisme/CyKive; no default configure downloads.
@@ -48,8 +48,8 @@ else()
 endif()
 get_filename_component(_cyn_cysokl_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySokl/build/${_cyn_dep_prefix_name}" ABSOLUTE)
 get_filename_component(_cyn_cyskalyr_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySkalyr/build/${_cyn_dep_prefix_name}" ABSOLUTE)
-find_package(CySokl 0.2 CONFIG REQUIRED PATHS "${_cyn_cysokl_hint}")
-find_package(CySkalyr 0.10 CONFIG REQUIRED PATHS "${_cyn_cyskalyr_hint}")
+find_package(CySokl 0.3.1 CONFIG REQUIRED PATHS "${_cyn_cysokl_hint}")
+find_package(CySkalyr 0.12 CONFIG REQUIRED PATHS "${_cyn_cyskalyr_hint}")
 get_target_property(_cyn_cysokl_type CySokl::CySokl TYPE)
 get_target_property(_cyn_cyskalyr_type CySkalyr::CySkalyr TYPE)
 if(NOT _cyn_cysokl_type STREQUAL _cyn_cyskalyr_type)
@@ -279,9 +279,9 @@ if(CYNEBYR_ENABLE_CYVEYL)
             list(APPEND CMAKE_PREFIX_PATH "${_cyn_cyprisme_hint}")
         endif()
     endif()
-    # 2.0.1: GpuScene / RtScene changed layout (three private members); an extension built against 2.0.0
-    # does not match a 2.0.1 library. Cyveyl finds Cyprisme 0.5, CySkalyr 0.10 and CySokl 0.2 itself.
-    find_package(Cyveyl 2.0.1 CONFIG REQUIRED)
+    # 2.3.0: Renderer, GpuScene and TextureManager changed layout; an extension built against an earlier Cyveyl
+    # does not match a 2.3 library (SameMinorVersion). Cyveyl finds Cyprisme 0.8, CySkalyr 0.12 and CySokl 0.3.1 itself.
+    find_package(Cyveyl 2.3 CONFIG REQUIRED)
     message(STATUS "CyNebyr: building CyNebyr::CyveylExtension against Cyveyl ${Cyveyl_VERSION} (${Cyveyl_DIR})")
     add_library(CyNebyrCyveylExtension STATIC src/integration/CyveylVfxExtension.cpp)
     add_library(CyNebyr::CyveylExtension ALIAS CyNebyrCyveylExtension)
@@ -338,7 +338,7 @@ if(CYNEBYR_BUILD_TESTS)
         set_tests_properties(cynebyr_gpu_parity PROPERTIES ENVIRONMENT "${_cyn_gpu_env}" TIMEOUT 1800)
     endif()
     if(CYNEBYR_ENABLE_CYVEYL)
-        find_package(Cyprisme 0.5 CONFIG REQUIRED)
+        find_package(Cyprisme 0.8 CONFIG REQUIRED)
         cynebyr_add_test(cynebyr_cyveyl_integration tests/CyveylIntegration.cpp CyNebyr::CyveylExtension Cyprisme::Cook)
         target_compile_definitions(cynebyr_cyveyl_integration PRIVATE
             CYVEYL_SHADERS_DIR="${Cyveyl_SHADERS_DIR}"
@@ -380,7 +380,7 @@ if(CYNEBYR_BUILD_EXAMPLES)
     endforeach()
     if(CYNEBYR_ENABLE_CYVEYL)
         add_executable(cynebyr_cyveyl_extension_bootstrap examples/CyveylExtensionBootstrap.cpp)
-        find_package(Cyprisme 0.5 CONFIG REQUIRED)
+        find_package(Cyprisme 0.8 CONFIG REQUIRED)
         target_link_libraries(cynebyr_cyveyl_extension_bootstrap PRIVATE CyNebyr::CyveylExtension)
         target_compile_definitions(cynebyr_cyveyl_extension_bootstrap PRIVATE
             CYVEYL_SHADERS_DIR="${Cyveyl_SHADERS_DIR}"

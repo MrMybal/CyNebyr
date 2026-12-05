@@ -5,18 +5,18 @@ description: Resolve missing packages, invisible effects, shader failures and in
 section: Manual
 parent: overview
 order: 90
-revision: 1
+revision: 2
 ---
 
 ## CMake cannot find dependencies {#packages}
 
 Confirm that CySokl and CySkalyr were installed for the target platform. Add both
 install prefixes to `CMAKE_PREFIX_PATH`, or supply their `*_DIR` package directories.
-Check that versions meet 0.2 and 0.10 respectively and that both libraries use
+Check that versions meet 0.3.1 and 0.12 respectively and that both libraries use
 the same static/shared flavour. Reconfigure after correcting the paths; CMake
 should print the selected versions and dependency types.
 
-If the Cyveyl extension is enabled, also provide Cyveyl 2.0.1+ and its dependencies.
+If the Cyveyl extension is enabled, also provide Cyveyl 2.3 and its dependencies.
 A core-only application can leave the extension disabled.
 
 ## The simulation runs but nothing is visible {#invisible}

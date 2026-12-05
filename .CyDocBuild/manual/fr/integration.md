@@ -5,15 +5,16 @@ description: Brancher Cyveyl et relier physique, audio, ECS, codecs d'assets et 
 section: Référence
 parent: overview
 order: 70
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Moteur de rendu Cyveyl {#renderer}
 
 Compiler avec `CYNEBYR_ENABLE_CYVEYL=ON` et lier `CyNebyr::CyveylExtension`.
-Le paquet Cyveyl installé doit être en version 2.0.1 ou ultérieure et fournit sa
-propre dépendance Cyprisme. Une extension compilée contre Cyveyl 2.0.0 doit être
-recompilée, car 2.0.1 a modifié le stockage des scènes. Fournir un chemin `slangc`
+Le paquet Cyveyl installé doit être en version 2.3 (2.3.0 ou un correctif 2.3
+ultérieur) et fournit sa propre dépendance Cyprisme 0.8. Une extension compilée
+contre un Cyveyl antérieur doit être recompilée, car 2.3.0 a modifié le stockage
+du moteur de rendu et des scènes. Fournir un chemin `slangc`
 au ShaderSystem de Cyveyl via `setSlangCompilerPath`, `CYVEYL_SLANGC` ou
 `CYVEYL_SLANG_DIR`.
 
