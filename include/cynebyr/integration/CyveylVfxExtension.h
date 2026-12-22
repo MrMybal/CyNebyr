@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cynebyr::integration {
@@ -89,7 +90,8 @@ private:
     ::cyveyl::rhi::PipelineHandle spritePipeline(Program& p, ::cyveyl::rhi::Format format);
     EmitterState* emitterState(const GpuEmitterFrame& frame, ::cyveyl::Status& status);
     FluidState* fluidState(const GpuFluidFrame& frame, ::cyveyl::Status& status);
-    [[nodiscard]] const EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
+    [[nodiscard]] EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
+    [[nodiscard]] FluidState* findFluid(VfxInstanceHandle h, cysokl::u32 index) const;
     ::cyveyl::Status recordSimulation(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
     ::cyveyl::Status recordTransparent(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
     // Imports a buffer once per RenderGraph frame so every pass shares the same graph node
@@ -101,8 +103,9 @@ private:
     ::cyveyl::rhi::Device* device_ = nullptr;
     ::cyveyl::shader::ShaderSystem* shaders_ = nullptr;
     cysokl::u32 framesInFlight_ = 3;
-    std::vector<std::unique_ptr<EmitterState>> emitters_;
-    std::vector<std::unique_ptr<FluidState>> fluids_;
+    using StateKey = std::pair<decltype(VfxInstanceHandle::value), cysokl::u32>; // instance, emitter or fluid index
+    std::map<StateKey, std::unique_ptr<EmitterState>> emitters_;
+    std::map<StateKey, std::unique_ptr<FluidState>> fluids_;
     std::map<std::string, std::unique_ptr<Program>> programs_; // by shader file name, which names the source
     std::array<std::unique_ptr<UploadArena>, 3> uploads_; // one per frame in flight
     std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;

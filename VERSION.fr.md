@@ -59,6 +59,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   shaders et les pipelines sont maintenant communs à tous les effets de même source, au lieu d'être
   enregistrés à nouveau (ce qui détruisait ceux de l'effet précédent). Les fichiers de shader sont
   nommés par une empreinte de leur source. (B6)
+- Sur la carte graphique (extension Cyveyl), le parent d'un émetteur `SpawnFromEvents` et le fluide
+  de `SampleFluidVelocity` sont recherchés à chaque pas : un enfant déclaré avant son parent, ou
+  dont le parent ou le fluide était en pause à l'apparition de l'effet, ne reste plus sans
+  évènements ni vent. (B7)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

@@ -51,6 +51,10 @@ a bug-by-bug inventory.
   pipelines are now shared by every effect that runs the same source, instead of being registered
   again (which destroyed those of the previous effect). Shader files are named by a hash of the
   source. (B6)
+- On the GPU (Cyveyl extension), the parent of a `SpawnFromEvents` emitter and the fluid of
+  `SampleFluidVelocity` are looked up at every step: a child declared before its parent, or one
+  whose parent or fluid was paused when the effect appeared, no longer stays without events or wind.
+  (B7)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

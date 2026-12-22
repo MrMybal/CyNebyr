@@ -100,8 +100,6 @@ struct CyveylVfxExtension::EmitterState {
         tlas = 0, ribbonTable = 0, ribbonHeads = 0, ribbonVertices = 0, meshVertices = 0, dummy = 0;
     bool hasLights = false;
     bool hasTlasExport = false;
-    i32 parentState = -1;
-    i32 fluidState = -1;
     bool simulatedThisFrame = false;
     gpu::GpuBindlessTable table{};
 };
@@ -290,12 +288,12 @@ void CyveylVfxExtension::onUnregister() {
         return;
     }
     (void)device_->waitIdle();
-    for (auto& e : emitters_) {
+    for (auto& [key, e] : emitters_) {
         for (Owned& o : e->buffers) {
             device_->destroyBuffer(o.handle);
         }
     }
-    for (auto& f : fluids_) {
+    for (auto& [key, f] : fluids_) {
         for (Owned& o : f->buffers) {
             device_->destroyBuffer(o.handle);
         }
@@ -471,10 +469,8 @@ rhi::PipelineHandle CyveylVfxExtension::spritePipeline(Program& p, rhi::Format f
 }
 
 CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmitterFrame& frame, CyStatus& status) {
-    for (auto& e : emitters_) {
-        if (e->instance == frame.instance && e->emitterIndex == frame.emitterIndex) {
-            return e.get();
-        }
+    if (EmitterState* known = findEmitter(frame.instance, frame.emitterIndex)) {
+        return known;
     }
     VfxSystem* system = world_.system(frame.instance);
     if (system == nullptr || frame.emitterIndex >= system->emitters().size()) {
@@ -574,34 +570,15 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     if (st->program == nullptr) {
         return nullptr;
     }
-
-    // SpawnFromEvents parent (GPU -> GPU) and coupled fluid.
-    if (const SpawnFromEvents* sfe = emitter.graph.find<SpawnFromEvents>()) {
-        const i32 pi = system->emitterIndex(sfe->sourceEmitter);
-        for (std::size_t i = 0; i < emitters_.size(); ++i) {
-            if (emitters_[i]->instance == frame.instance && static_cast<i32>(emitters_[i]->emitterIndex) == pi) {
-                st->parentState = static_cast<i32>(i);
-            }
-        }
-    }
-    if (const SampleFluidVelocity* sf = emitter.graph.find<SampleFluidVelocity>()) {
-        const i32 fi = system->fluidIndex(sf->fluidName);
-        for (std::size_t i = 0; i < fluids_.size(); ++i) {
-            if (fluids_[i]->instance == frame.instance && static_cast<i32>(fluids_[i]->fluidIndex) == fi) {
-                st->fluidState = static_cast<i32>(i);
-            }
-        }
-    }
-    ++stats_.emitters;
-    emitters_.push_back(std::move(st));
-    return emitters_.back().get();
+    EmitterState* created = st.get();
+    emitters_.emplace(std::pair{frame.instance.value, frame.emitterIndex}, std::move(st));
+    stats_.emitters = static_cast<u32>(emitters_.size());
+    return created;
 }
 
 CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFrame& frame, CyStatus& status) {
-    for (auto& f : fluids_) {
-        if (f->instance == frame.instance && f->fluidIndex == frame.fluidIndex) {
-            return f.get();
-        }
+    if (FluidState* known = findFluid(frame.instance, frame.fluidIndex)) {
+        return known;
     }
     VfxSystem* system = world_.system(frame.instance);
     if (system == nullptr || frame.fluidIndex >= system->fluids().size()) {
@@ -660,9 +637,10 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
         }
         st->volume = volume->kernel("csVolumeRaymarch");
     }
-    ++stats_.fluids;
-    fluids_.push_back(std::move(st));
-    return fluids_.back().get();
+    FluidState* created = st.get();
+    fluids_.emplace(std::pair{frame.instance.value, frame.fluidIndex}, std::move(st));
+    stats_.fluids = static_cast<u32>(fluids_.size());
+    return created;
 }
 
 rg::RgBufferHandle CyveylVfxExtension::importOnce(rg::RenderGraph& graph, const void* ownedPtr) {
@@ -678,13 +656,14 @@ rg::RgBufferHandle CyveylVfxExtension::importOnce(rg::RenderGraph& graph, const 
     return h;
 }
 
-const CyveylVfxExtension::EmitterState* CyveylVfxExtension::findEmitter(VfxInstanceHandle h, u32 index) const {
-    for (const auto& e : emitters_) {
-        if (e->instance == h && e->emitterIndex == index) {
-            return e.get();
-        }
-    }
-    return nullptr;
+CyveylVfxExtension::EmitterState* CyveylVfxExtension::findEmitter(VfxInstanceHandle h, u32 index) const {
+    const auto it = emitters_.find({h.value, index});
+    return it != emitters_.end() ? it->second.get() : nullptr;
+}
+
+CyveylVfxExtension::FluidState* CyveylVfxExtension::findFluid(VfxInstanceHandle h, u32 index) const {
+    const auto it = fluids_.find({h.value, index});
+    return it != fluids_.end() ? it->second.get() : nullptr;
 }
 
 // ---- PreCullCompute: fluids then particles ------------------------------------------------------
@@ -783,6 +762,16 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         if (es == nullptr) {
             return s;
         }
+        // Looked up at every step: the parent may be declared after its child, and a parent or a fluid
+        // paused by the distance only gets its buffers once it runs.
+        const VfxSystem& system = *std::as_const(world_).system(frame.instance);
+        const VfxEmitter& emitter = system.emitters()[frame.emitterIndex];
+        const SpawnFromEvents* sfe = emitter.graph.find<SpawnFromEvents>();
+        const SampleFluidVelocity* sfv = emitter.graph.find<SampleFluidVelocity>();
+        const EmitterState* parent =
+            sfe != nullptr ? findEmitter(frame.instance, static_cast<u32>(system.emitterIndex(sfe->sourceEmitter))) : nullptr;
+        const FluidState* fluid =
+            sfv != nullptr ? findFluid(frame.instance, static_cast<u32>(system.fluidIndex(sfv->fluidName))) : nullptr;
         // Camera rows / LWC offsets from Cyveyl's camera snapshot (authoritative for rendering).
         gpu::GpuFrameConstants c = frame.constants;
         const WorldPos simOrigin = world_.simulationOrigin(frame.instance, frame.emitterIndex);
@@ -793,7 +782,7 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         }
         c.depthParams = {static_cast<f32>(bb.renderExtent.width), static_cast<f32>(bb.renderExtent.height), 0.0f,
                          bb.cameraUniforms.nearPlane};
-        if (es->fluidState >= 0 && fluids_[static_cast<u32>(es->fluidState)]->simulatedThisFrame) {
+        if (fluid != nullptr && fluid->simulatedThisFrame) {
             c.emitter.z |= gpu::CYN_FRAME_FLAG_FLUID_VALID;
         }
         if (bb.tlasBindlessIndex != cy::kInvalidBindlessIndex) {
@@ -804,10 +793,9 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         // Module values: setParam(), or fields written by the game through VfxWorld::system().
         std::vector<Upload> uploads;
         {
-            const VfxSystem& system = *std::as_const(world_).system(frame.instance);
             std::vector<gpu::float4> params;
             std::vector<gpu::float4> aux;
-            packParams(system.emitters()[frame.emitterIndex], es->shader.params, &system, params, aux);
+            packParams(emitter, es->shader.params, &system, params, aux);
             if (!sameBytes(params, es->paramValues)) {
                 s = stageUpload(slot, params.data(), params.size() * sizeof(gpu::float4), es->buffers[es->params].handle, uploads);
                 es->paramValues = std::move(params);
@@ -832,18 +820,16 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         setTable(t, gpu::CYN_TABLE_PARAMS, idx(es->params));
         setTable(t, gpu::CYN_TABLE_AUX, idx(es->aux));
         setTable(t, gpu::CYN_TABLE_EVENTS_OUT, idx(es->events));
-        if (es->parentState >= 0) {
-            const EmitterState& parent = *emitters_[static_cast<u32>(es->parentState)];
-            setTable(t, gpu::CYN_TABLE_EVENTS_IN, parent.buffers[parent.events].bindless);
-            setTable(t, gpu::CYN_TABLE_EVENTS_IN_COUNT, parent.buffers[parent.counters].bindless);
+        if (parent != nullptr) {
+            setTable(t, gpu::CYN_TABLE_EVENTS_IN, parent->buffers[parent->events].bindless);
+            setTable(t, gpu::CYN_TABLE_EVENTS_IN_COUNT, parent->buffers[parent->counters].bindless);
         } else {
             setTable(t, gpu::CYN_TABLE_EVENTS_IN, idx(es->dummy));
             setTable(t, gpu::CYN_TABLE_EVENTS_IN_COUNT, idx(es->dummy));
         }
         setTable(t, gpu::CYN_TABLE_INDIRECT, idx(es->indirect));
-        if (es->fluidState >= 0) {
-            const FluidState& fs = *fluids_[static_cast<u32>(es->fluidState)];
-            setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, fs.buffers[fs.vel].bindless);
+        if (fluid != nullptr) {
+            setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, fluid->buffers[fluid->vel].bindless);
         } else {
             setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, idx(es->dummy));
         }
@@ -864,14 +850,12 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         for (const Owned& o : es->buffers) {
             handles.push_back(importOnce(graph, &o));
         }
-        if (es->parentState >= 0) {
-            const EmitterState& parent = *emitters_[static_cast<u32>(es->parentState)];
-            handles.push_back(importOnce(graph, &parent.buffers[parent.events]));
-            handles.push_back(importOnce(graph, &parent.buffers[parent.counters]));
+        if (parent != nullptr) {
+            handles.push_back(importOnce(graph, &parent->buffers[parent->events]));
+            handles.push_back(importOnce(graph, &parent->buffers[parent->counters]));
         }
-        if (es->fluidState >= 0) {
-            const FluidState& fs = *fluids_[static_cast<u32>(es->fluidState)];
-            handles.push_back(importOnce(graph, &fs.buffers[fs.vel]));
+        if (fluid != nullptr) {
+            handles.push_back(importOnce(graph, &fluid->buffers[fluid->vel]));
         }
         const rg::RgBufferHandle indirect = handles[es->indirect];
         const rhi::BufferHandle indirectBuffer = es->buffers[es->indirect].handle;
@@ -947,8 +931,8 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
     const cy::Extent2D extent{bb.renderExtent.width, bb.renderExtent.height};
 
     if (config_.renderSprites) {
-        for (auto& esp : emitters_) {
-            EmitterState* es = esp.get();
+        for (auto& [key, state] : emitters_) {
+            EmitterState* es = state.get();
             if (!es->simulatedThisFrame || !es->program->hasSprite) {
                 continue;
             }
@@ -1025,8 +1009,8 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
     }
 
     if (config_.renderVolumes) {
-        for (auto& fsp : fluids_) {
-            FluidState* fs = fsp.get();
+        for (auto& [key, state] : fluids_) {
+            FluidState* fs = state.get();
             if (!fs->simulatedThisFrame || !fs->volume.valid()) {
                 continue;
             }
@@ -1106,10 +1090,10 @@ CyStatus CyveylVfxExtension::recordPasses(rr::RenderStage stage, rg::RenderGraph
     }
     switch (stage) {
     case rr::RenderStage::PreCullCompute:
-        for (auto& e : emitters_) {
+        for (auto& [key, e] : emitters_) {
             e->simulatedThisFrame = false;
         }
-        for (auto& f : fluids_) {
+        for (auto& [key, f] : fluids_) {
             f->simulatedThisFrame = false;
         }
         return recordSimulation(graph, bb);
@@ -1143,12 +1127,8 @@ rhi::BufferHandle CyveylVfxExtension::tlasInstanceBuffer(VfxInstanceHandle insta
 }
 
 rhi::BufferHandle CyveylVfxExtension::fluidScalarsBuffer(VfxInstanceHandle instance, u32 fluidIndex) const {
-    for (const auto& f : fluids_) {
-        if (f->instance == instance && f->fluidIndex == fluidIndex) {
-            return f->buffers[f->scal].handle;
-        }
-    }
-    return {};
+    const FluidState* fs = findFluid(instance, fluidIndex);
+    return fs != nullptr ? fs->buffers[fs->scal].handle : rhi::BufferHandle{};
 }
 
 } // namespace cynebyr::integration

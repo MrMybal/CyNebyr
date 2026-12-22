@@ -367,6 +367,80 @@ TEST_CASE("B6: a second extension on the same renderer leaves the effects of the
     CHECK_MSG(host.light(85, 128) > 1.0f, std::to_string(host.light(85, 128)));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B7: the parent emitter and the fluid were looked up once, when the child was created.
+TEST_CASE("B7: a child declared before its parent receives its events on the GPU") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    const VfxSystem ordered = cyntest::makeFireworkSystem(SimTarget::Gpu);
+    VfxSystem reversed("Reversed");
+    for (std::size_t i = ordered.emitters().size(); i-- > 0;) {
+        reversed.addEmitter(ordered.emitters()[i]);
+    }
+    VfxSystem reference = reversed;
+    for (VfxEmitter& e : reference.emitters()) {
+        e.target = SimTarget::Cpu;
+    }
+    VfxWorld world;
+    VfxWorld cpu;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(reversed, {});
+    const VfxInstanceHandle c = cpu.spawn(reference, {});
+    u32 best = 0;
+    for (u32 i = 0; i < 90; ++i) {
+        world.tick(kDt);
+        cpu.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+        const u32 expected = cpu.cpuSimulator(c, 0)->aliveCount();
+        best = std::max(best, expected);
+        if (i % 10 == 9) {
+            CHECK_MSG(aliveOnGpu(ext, h) == expected, std::to_string(aliveOnGpu(ext, h)) + " for " + std::to_string(expected));
+        }
+    }
+    CHECK_MSG(best > 100u, std::to_string(best));
+}
+
+TEST_CASE("B7: a fluid paused when the effect appeared moves its particles later") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys("Wind");
+    FluidGridDesc fluid = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 8).fluids()[0];
+    fluid.sources[0].radius = 60.0f;
+    fluid.sources[0].velocity = {0.0f, 0.0f, 600.0f};
+    sys.addFluid(fluid);
+    VfxEmitter e = makeStillSystem(50).emitters()[0];
+    *e.graph.find<InitSphere>() = InitSphere{{0.0f, 0.0f, 30.0f}, 5.0f, 0u, 0.0f, 0.0f};
+    *e.graph.find<KillBox>() = KillBox{{-100.0f, -100.0f, 0.0f}, {100.0f, 100.0f, 60.0f}, 0u};
+    e.add(SampleFluidVelocity{fluid.name, 20.0f});
+    e.lod.disableFluid3DDistance = 1000.0f;
+    e.lod.spawnRateScale = {1.0f, 1.0f, 1.0f, 1.0f};
+    sys.addEmitter(e);
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    VfxCamera camera;
+    camera.position = {-5000.0, 0.0, 0.0};
+    world.setCamera(camera);
+    for (int i = 0; i < 30; ++i) {
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    CHECK_MSG(aliveOnGpu(ext, h) == 50u, std::to_string(aliveOnGpu(ext, h)));
+    camera.position = kEye;
+    world.setCamera(camera);
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    CHECK_MSG(aliveOnGpu(ext, h) < 50u, std::to_string(aliveOnGpu(ext, h)));
+}
+
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }
 
 CYN_TEST_MAIN("cynebyr_cyveyl_effects")
