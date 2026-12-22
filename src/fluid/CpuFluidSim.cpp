@@ -75,6 +75,7 @@ Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
         return Status::error(StatusCode::InvalidArgument, "too many fluid sources (max 16)");
     }
     desc_ = desc;
+    rotation_ = {};
     sources_ = desc.sources;
     sources_.reserve(gpu::CYN_FLUID_MAX_SOURCES);
     jobs_ = jobs;
@@ -150,12 +151,22 @@ void CpuFluidSim::forCells(F&& f) {
     jobs.parallelFor(rows, 8u, body);
 }
 
+namespace {
+
+// The gravity in the axes of a turned grid.
+Vec3 downOf(const FluidGridDesc& d, const Quat& rotation) noexcept {
+    return rotation == Quat::identity() ? d.gravityDir : cyskalyr::rotate(cyskalyr::conjugate(rotation), d.gravityDir);
+}
+
+} // namespace
+
 void CpuFluidSim::step(f32 dt) {
     CYN_TRACE_SCOPE("CyNebyr.CpuFluidSim.step");
     if (cells_ == 0 || !(dt > 0.0f)) {
         return;
     }
     const FluidGridDesc& d = desc_;
+    const Vec3 down = downOf(d, rotation_);
     const Grid g{nx_, ny_, nz_, d.cellSize, 1.0f / d.cellSize, d.is3D()};
     const f32 halfInvH = 0.5f * g.invH;
     const bool is3D = g.is3D;
@@ -244,9 +255,9 @@ void CpuFluidSim::step(f32 dt) {
         s.x = s.x + d.smokePerFuel * burn;
         const f32 divSrc = d.expansion * burn / dt;
         const f32 b = (d.temperatureLift * (s.y - d.ambientTemperature) - d.densityWeight * s.x) * dt;
-        v.x = is3D ? v.x - d.gravityDir.x * b : 0.0f;
-        v.y = v.y - d.gravityDir.y * b;
-        v.z = v.z - d.gravityDir.z * b;
+        v.x = is3D ? v.x - down.x * b : 0.0f;
+        v.y = v.y - down.y * b;
+        v.z = v.z - down.z * b;
         v.x = v.x * fv;
         v.y = v.y * fv;
         v.z = v.z * fv;
@@ -453,7 +464,8 @@ Vec4 CpuFluidSim::sampleScalars(const Vec3& simPos) const noexcept {
     return sampleField(g, scalars_.data(), simPos - desc_.origin);
 }
 
-gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& d, f32 dt, f32 time) noexcept {
+gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& d, f32 dt, f32 time, const Quat& rotation) noexcept {
+    const Vec3 down = downOf(d, rotation);
     gpu::GpuFluidGridDesc g{};
     g.dims = {d.dimX, d.dimY, d.dimZ, d.is3D() ? 1u : 0u};
     g.cellDt = {d.cellSize, dt, 1.0f / d.cellSize, time};
@@ -464,7 +476,7 @@ gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& d, f32 dt, f32 time
     const u32 sources = d.sources.size() < gpu::CYN_FLUID_MAX_SOURCES ? static_cast<u32>(d.sources.size())
                                                                       : gpu::CYN_FLUID_MAX_SOURCES;
     g.solver = {(d.jacobiIterations + 1u) / 2u * 2u, d.maccormack, sources, 0u};
-    g.gravity = {d.gravityDir.x, d.gravityDir.y, d.gravityDir.z, d.maxVelocity};
+    g.gravity = {down.x, down.y, down.z, d.maxVelocity};
     return g;
 }
 

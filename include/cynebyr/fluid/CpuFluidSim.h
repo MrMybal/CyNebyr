@@ -46,6 +46,8 @@ public:
     // Values of `desc` may change between steps (hot reload); dimensions may not.
     void setDesc(const FluidGridDesc& desc) noexcept;
     void setJobSystem(IJobSystem* jobs) noexcept { jobs_ = jobs; }
+    // How the grid is turned in the world, where FluidGridDesc::gravityDir is a direction.
+    void setRotation(const cyskalyr::Quat& rotation) noexcept { rotation_ = rotation; }
     void step(cysokl::f32 dt);
     void computeStats() noexcept;
     void reset() noexcept;
@@ -69,6 +71,7 @@ private:
     void forCells(F&& f);
 
     FluidGridDesc desc_{};
+    cyskalyr::Quat rotation_{};
     std::vector<FluidSource> sources_; // reserved copy (no allocation in step)
     IJobSystem* jobs_ = nullptr;
     cysokl::u32 nx_ = 0;
@@ -88,7 +91,8 @@ private:
 };
 
 // Packs the GPU uniform block of FluidGrid2D3D.slang.
-[[nodiscard]] gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& desc, cysokl::f32 dt, cysokl::f32 time) noexcept;
+[[nodiscard]] gpu::GpuFluidGridDesc packFluidGridDesc(const FluidGridDesc& desc, cysokl::f32 dt, cysokl::f32 time,
+                                                      const cyskalyr::Quat& rotation = {}) noexcept; // as CpuFluidSim::setRotation()
 void packFluidSources(const FluidGridDesc& desc, std::vector<gpu::GpuFluidSource>& out);
 
 // Blackbody colour (Tanner Helland fit, normalised RGB) and fire emission (== VolumeRaymarch.slang).

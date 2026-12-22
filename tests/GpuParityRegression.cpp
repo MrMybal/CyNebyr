@@ -559,6 +559,155 @@ TEST_CASE("B12: a World emitter reads the fluid around its effect, as a Local on
     CHECK_MSG(worst < 1.0f, std::to_string(worst) + " cm");
 }
 
+// ---------------------------------------------------------------------------------------------
+// A2: rotation and scale of an effect.
+namespace {
+
+VfxPlacement placementAt(int frame) {
+    const Quat tilt = Quat::fromAxisAngle(Vec3::up(), 0.9f) * Quat::fromAxisAngle(Vec3::right(), -0.6f);
+    return {cyskalyr::normalize(Quat::fromAxisAngle(Vec3::up(), 0.04f * static_cast<f32>(frame)) * tilt),
+            2.0f + 0.01f * static_cast<f32>(frame)};
+}
+
+bool place(VfxWorld& world, VfxInstanceHandle h, const VfxPlacement& p) {
+    return world.setRotation(h, p.rotation) && world.setScale(h, p.scale);
+}
+
+} // namespace
+
+TEST_CASE("A2: an effect that turns and grows, CPU == GPU") {
+    if (!gpuReady()) {
+        return;
+    }
+    for (u32 which = 0; which < cyntest::kOrientedEmitters; ++which) {
+        for (const SimSpace space : {SimSpace::Local, SimSpace::World}) {
+            VfxWorld world;
+            VfxInstanceHandle h[2]{};
+            for (const SimTarget target : {SimTarget::Cpu, SimTarget::Gpu}) {
+                VfxEmitter e = cyntest::makeOrientedEmitter(which, target, space);
+                e.add(Gravity{{0.0f, 0.0f, -50.0f}});
+                e.add(Drag{0.2f, {10.0f, 0.0f, 0.0f}});
+                VfxSystem sys("Oriented");
+                sys.addEmitter(e);
+                h[target == SimTarget::Gpu] = world.spawn(sys, {100.0, 200.0, 0.0});
+            }
+            GpuEmitterSimulation sim;
+            const Status s = sim.initialize(runner(), world.system(h[1])->emitters()[0], world.system(h[1]), 0, toolchain());
+            CHECK_MSG(s.isOk(), s.message());
+            if (!s) {
+                return;
+            }
+            for (int f = 0; f < 60; ++f) {
+                CHECK(place(world, h[0], placementAt(f)) && place(world, h[1], placementAt(f)));
+                world.tick(1.0f / 60.0f);
+                runner().begin();
+                sim.recordFrame(world.gpuFrames()[0].constants);
+                CHECK(runner().submitAndWait().isOk());
+            }
+            std::vector<GpuParticleSample> gp;
+            CHECK(sim.readParticles(gp).isOk());
+            const CpuParticleSim& cpu = *world.cpuSimulator(h[0], 0);
+            const Stats st = compareParticles(cpu, gp);
+            CHECK_MSG(gp.size() == cpu.aliveCount() && st.matched == cpu.aliveCount() && st.medianErr < 0.1 && st.maxErr < 10.0,
+                      std::to_string(which) + (space == SimSpace::Local ? " local: " : " world: ") + std::to_string(gp.size()) +
+                          " alive for " + std::to_string(cpu.aliveCount()) + ", median " + std::to_string(st.medianErr) + ", max " +
+                          std::to_string(st.maxErr) + " cm");
+        }
+    }
+}
+
+TEST_CASE("A2: events and fluids of an effect that turns (GPU)") {
+    if (!gpuReady()) {
+        return;
+    }
+    // Sparks that stay where a motionless rocket ended, read one tick later or in the same one.
+    for (const bool childFirst : {false, true}) {
+        VfxEmitter rocket;
+        rocket.name = "Rocket";
+        rocket.target = SimTarget::Gpu;
+        rocket.capacity = 64;
+        rocket.localOffset = {10.0f, 20.0f, 30.0f};
+        rocket.add(SpawnBurst{0.0f, 10u, 0.0f, 1u});
+        rocket.add(InitLifetime{0.1f, 0.1f});
+        rocket.add(EmitEventOnDeath{64u});
+        VfxEmitter sparks;
+        sparks.name = "Sparks";
+        sparks.target = SimTarget::Gpu;
+        sparks.capacity = 64;
+        sparks.add(SpawnFromEvents{"Rocket", gpu::CYN_EVENT_DEATH, 1u, 64u, 0.0f});
+        sparks.add(InitLifetime{100.0f, 100.0f});
+        VfxSystem sys("Rocket");
+        sys.addEmitter(childFirst ? sparks : rocket);
+        sys.addEmitter(childFirst ? rocket : sparks);
+        VfxWorld world;
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        const VfxSystem& own = *world.system(h);
+        const u32 parent = childFirst ? 1u : 0u;
+        GpuEmitterSimulation sims[2];
+        CHECK(sims[parent].initialize(runner(), own.emitters()[parent], &own, static_cast<i32>(parent), toolchain()).isOk());
+        const Status s = sims[1u - parent].initialize(runner(), own.emitters()[1u - parent], &own, static_cast<i32>(1u - parent),
+                                                      toolchain(), &sims[parent]);
+        CHECK_MSG(s.isOk(), s.message());
+        if (!s) {
+            return;
+        }
+        for (int f = 0; f < 20; ++f) {
+            CHECK(place(world, h, placementAt(f * 5)));
+            world.tick(1.0f / 60.0f);
+            runner().begin();
+            for (const GpuEmitterFrame& frame : world.gpuFrames()) {
+                sims[frame.emitterIndex].recordFrame(frame.constants);
+            }
+            CHECK(runner().submitAndWait().isOk());
+        }
+        std::vector<GpuParticleSample> gp;
+        CHECK(sims[1u - parent].readParticles(gp).isOk());
+        CHECK_MSG(gp.size() == 10u, std::to_string(gp.size()));
+        const Vec3 expected = world.instancePlacement(h).toWorld({10.0f, 20.0f, 30.0f});
+        for (const GpuParticleSample& p : gp) {
+            CHECK_MSG(cyskalyr::length(p.position - expected) < 0.05f, std::to_string(cyskalyr::length(p.position - expected)));
+        }
+    }
+    // The same plume on both sides, lying on its side: buoyancy still goes up.
+    VfxSystem cpuSys = cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 16);
+    VfxSystem gpuSys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 16);
+    for (VfxSystem* sys : {&cpuSys, &gpuSys}) {
+        VfxEmitter embers = sys->emitters()[0];
+        embers.lod.maxDistance = 1.0e9f;
+        embers.space = SimSpace::World;
+        sys->emitters().clear();
+        sys->addEmitter(embers);
+    }
+    VfxWorld world;
+    const VfxInstanceHandle hc = world.spawn(cpuSys, {});
+    const VfxInstanceHandle hg = world.spawn(gpuSys, {});
+    const VfxPlacement p{Quat::fromAxisAngle(Vec3::right(), 1.2f), 1.5f};
+    CHECK(place(world, hc, p) && place(world, hg, p));
+    const VfxSystem& own = *world.system(hg);
+    GpuFluidSimulation fluid;
+    CHECK(fluid.initialize(runner(), own.fluids()[0], toolchain()).isOk());
+    GpuEmitterSimulation sim;
+    CHECK(sim.initialize(runner(), own.emitters()[0], &own, 0, toolchain(), nullptr, fluid.velocityBuffer()).isOk());
+    for (int f = 0; f < 60; ++f) {
+        world.tick(1.0f / 60.0f);
+        CHECK(world.gpuFluidFrames().size() == 1u && world.gpuFluidFrames()[0].placement == p);
+        runner().begin();
+        fluid.recordStep(1.0f / 60.0f, static_cast<f32>(f) / 60.0f, world.gpuFluidFrames()[0].placement.rotation);
+        gpu::GpuFrameConstants c = world.gpuFrames()[0].constants;
+        c.emitter.z |= gpu::CYN_FRAME_FLAG_FLUID_VALID;
+        sim.recordFrame(c);
+        CHECK(runner().submitAndWait().isOk());
+    }
+    std::vector<Vec4> velocity;
+    CHECK(fluid.readVelocity(velocity).isOk());
+    const f64 gap = relativeL2(velocity, world.cpuFluid(hc, 0)->velocity(), 4);
+    CHECK_MSG(gap < 0.05, std::to_string(gap));
+    std::vector<GpuParticleSample> gp;
+    CHECK(sim.readParticles(gp).isOk());
+    const Stats st = compareParticles(*world.cpuSimulator(hc, 0), gp);
+    CHECK_MSG(st.total > 200u && st.matched == st.total && st.medianErr < 0.5, std::to_string(st.medianErr) + " cm");
+}
+
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {
     if (!gpuReady()) {
         return;

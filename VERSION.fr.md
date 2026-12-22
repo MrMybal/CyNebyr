@@ -146,6 +146,21 @@ ces notes ne constituent pas un inventaire de chaque bug.
   sans rien relire : quand les dernières particules possibles ont   vécu leur durée. Un effet en
   boucle finit quand ses cadences passent à 0 ; un effet en pause à cause de la distance   n'est pas
   fini. Nouveau dans `VfxEmitter.h` : `spawnTimelineOver()`, `longestLifetime()`.
+- Un effet peut être tourné et agrandi (A2) : `VfxWorld::setRotation(handle, quaternion)`,
+  `setScale(handle, facteur)`,   `instancePlacement(handle)` ; le nouveau `VfxPlacement` est dans
+  `cynebyr/core/Placement.h`. C'est le même effet, vu   tourné et plus grand, au même rythme :
+  naissances, vitesses, tailles, forces, places des modules, grilles de fluide,   fumée dessinée,
+  rayon d'élimination. La gravité et le vent gardent leur direction dans le monde. Les particules
+  d'un   émetteur Local tournent avec lui ; celles d'un émetteur World naissent tournées et
+  agrandies, puis restent telles   quelles. Le processeur et la carte font la même chose. Un effet
+  ni tourné ni agrandi donne exactement les mêmes   particules qu'avant.   Pour les moteurs de rendu
+  : `GpuFrameConstants` passe à 304 octets (`rotation`, `turn`, `eventTurn`, le `w` de
+  `originShift`, `emitterOrigin` et `parentToSim`, drapeaux `CYN_FRAME_FLAG_PLACED`,
+  `_PLACED_MODULES`, `_TURNED`,   `_EVENTS_TURNED`) : les shaders sont à régénérer.
+  `GpuVolumeRenderDesc` est dans les axes et les unités de l'effet.   Nouveaux
+  `CpuStepContext::placement`, `change`, `parentChange`, `CpuFluidSim::setRotation()`,
+  `CpuParticleSim::defaultSize()` ; `packFluidGridDesc()` et `GpuFluidSimulation::recordStep()`
+  prennent la rotation.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

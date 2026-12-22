@@ -133,6 +133,19 @@ a bug-by-bug inventory.
   exist have lived their time. A looping effect ends when its rates are set to 0; an effect paused
   by its distance   is not finished. New in `VfxEmitter.h`: `spawnTimelineOver()`,
   `longestLifetime()`.
+- An effect can be turned and scaled (A2): `VfxWorld::setRotation(handle, quaternion)`,
+  `setScale(handle, factor)`,   `instancePlacement(handle)`; the new `VfxPlacement` is in
+  `cynebyr/core/Placement.h`. It is the same effect seen   turned and larger, at the same pace:
+  births, speeds, sizes, forces, places of the modules, fluid grids, drawn smoke,   culling radius.
+  Gravity and wind keep their direction in the world. The particles of a Local emitter turn with it;
+  those of a World one are born turned and scaled, then stay as they are. The CPU and the GPU do the
+  same. An effect that   is not placed gives exactly the same particles as before.   For the
+  backends: `GpuFrameConstants` grows to 304 bytes (`rotation`, `turn`, `eventTurn`, the `w` of
+  `originShift`,   `emitterOrigin` and `parentToSim`, flags `CYN_FRAME_FLAG_PLACED`,
+  `_PLACED_MODULES`, `_TURNED`, `_EVENTS_TURNED`): the   shaders are generated again.
+  `GpuVolumeRenderDesc` is in the axes and units of the effect. New   `CpuStepContext::placement`,
+  `change`, `parentChange`, `CpuFluidSim::setRotation()`, `CpuParticleSim::defaultSize()`;
+  `packFluidGridDesc()` and `GpuFluidSimulation::recordStep()` take the rotation.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

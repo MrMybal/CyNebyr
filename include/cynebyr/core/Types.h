@@ -7,6 +7,7 @@
 #include <cyskalyr/geom/Frustum.h>
 #include <cyskalyr/geom/Plane.h>
 #include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Quat.h>
 #include <cyskalyr/linear/Vec2.h>
 #include <cyskalyr/linear/Vec3.h>
 #include <cyskalyr/linear/Vec4.h>

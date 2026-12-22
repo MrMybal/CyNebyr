@@ -396,9 +396,9 @@ Status GpuFluidSimulation::initialize(VulkanRunner& runner, const FluidGridDesc&
     return set_.valid() ? Status::ok() : Status::error(StatusCode::GpuError, "fluid descriptor set");
 }
 
-void GpuFluidSimulation::recordStep(f32 dt, f32 time) {
+void GpuFluidSimulation::recordStep(f32 dt, f32 time, const Quat& rotation) {
     CYN_TRACE_SCOPE("CyNebyr.GpuFluidSimulation.recordStep");
-    const gpu::GpuFluidGridDesc d = packFluidGridDesc(desc_, dt, time);
+    const gpu::GpuFluidGridDesc d = packFluidGridDesc(desc_, dt, time, rotation);
     std::memcpy(runner_->mapped(descBuffer_), &d, sizeof(d));
     const u32 groups = (cells_ + 63u) / 64u;
     auto run = [&](PipelineId p) {

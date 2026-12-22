@@ -91,7 +91,7 @@ class GpuFluidSimulation {
 public:
     [[nodiscard]] Status initialize(VulkanRunner& runner, const FluidGridDesc& desc, const SlangToolchain& toolchain);
     // Records one solver step (writes the uniform block: one step per submission).
-    void recordStep(cysokl::f32 dt, cysokl::f32 time);
+    void recordStep(cysokl::f32 dt, cysokl::f32 time, const cyskalyr::Quat& rotation = {}); // as CpuFluidSim::setRotation()
     [[nodiscard]] Status readVelocity(std::vector<cyskalyr::Vec4>& out);
     [[nodiscard]] Status readScalars(std::vector<cyskalyr::Vec4>& out);
     [[nodiscard]] BufferId velocityBuffer() const noexcept { return velocity_; }

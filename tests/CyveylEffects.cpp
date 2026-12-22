@@ -74,6 +74,8 @@ public:
         CHECK_MSG(s.isOk(), s.message);
     }
 
+    bool openSky = false; // a depth buffer with nothing in it, that the volumes ask for
+
     // One frame seen from `eye` towards +X, waited for. Returns the status of the extension.
     // `lost`: the frame is recorded, then given up before it runs.
     cv::Status frame(CyveylVfxExtension& ext, const WorldPos& eye, bool lost = false) {
@@ -87,11 +89,23 @@ public:
             [hdr](const cv::graph::RenderGraphContext& ctx, rhi::CommandList& cmd) {
                 cmd.clearColorTexture(ctx.texture(hdr), rhi::TextureLayout::TransferDst, {{0.0f, 0.0f, 0.0f, 0.0f}});
             });
+        cv::graph::RgTextureHandle depth{};
+        if (openSky) {
+            depth = graph.importTexture("depth", depth_, depthDesc_, rhi::TextureLayout::Undefined, rhi::TextureLayout::TransferDst);
+            graph.addPass(
+                "clearDepth", rhi::QueueType::Graphics, [&](cv::graph::PassBuilder& b) { b.writeTransferTexture(depth); },
+                [depth](const cv::graph::RenderGraphContext& ctx, rhi::CommandList& cmd) {
+                    cmd.clearColorTexture(ctx.texture(depth), rhi::TextureLayout::TransferDst, {{0.0f, 0.0f, 0.0f, 0.0f}});
+                });
+        }
         cv::scene::Camera camera;
         camera.setPerspective(1.04719755f, kSize, kSize, 10.0f);
         camera.lookAt(eye, eye + WorldPos{100.0, 0.0, 0.0});
         cv::renderer::FrameBlackboard bb{};
         bb.hdrColorTarget = hdr;
+        if (openSky) {
+            bb.depthBuffer = depth;
+        }
         bb.renderExtent = {kSize, kSize};
         bb.displayExtent = {kSize, kSize};
         bb.frameSlot = frame_ % kFramesInFlight;
@@ -105,6 +119,7 @@ public:
         cu.view = camera.viewMatrix();
         cu.proj = camera.projectionMatrix(false);
         cu.viewProj = cu.proj * cu.view;
+        cu.invViewProj = cyskalyr::inverse(cu.viewProj);
         cu.prevViewProj = cu.viewProj;
         cu.nearPlane = 10.0f;
         cu.frameIndex = frame_;
@@ -206,6 +221,7 @@ public:
         }
         setTriangles({});
         device_->destroyTexture(hdr_);
+        device_->destroyTexture(depth_);
         shaders_->clear();
         (void)device_->waitIdle();
         CHECK_MSG(device_->validationErrorCount() == 0u, std::to_string(device_->validationErrorCount()));
@@ -239,12 +255,19 @@ private:
                          cv::rhi::TextureUsage::TransferDst;
         hdrDesc_.debugName = "hdr";
         hdr_ = device_->createTexture(hdrDesc_).takeValue();
+        depthDesc_.extent = hdrDesc_.extent;
+        depthDesc_.format = cv::rhi::Format::R32_FLOAT;
+        depthDesc_.usage = cv::rhi::TextureUsage::Sampled | cv::rhi::TextureUsage::TransferDst;
+        depthDesc_.debugName = "depth";
+        depth_ = device_->createTexture(depthDesc_).takeValue();
     }
 
     std::unique_ptr<cv::rhi::Device> device_;
     std::unique_ptr<cv::shader::ShaderSystem> shaders_;
     cv::rhi::TextureDesc hdrDesc_{};
     cv::rhi::TextureHandle hdr_{};
+    cv::rhi::TextureDesc depthDesc_{};
+    cv::rhi::TextureHandle depth_{};
     cv::rhi::AccelerationStructureHandle tlas_{}, blas_{};
     cv::rhi::BufferHandle corners_{}, indices_{};
     u32 frame_ = 0;
@@ -1012,6 +1035,72 @@ TEST_CASE("A1: no particle is left on the GPU when an effect is finished") {
         CHECK_MSG(ticks >= expected - 3u && ticks <= expected + 4u, std::to_string(ticks) + " for " + std::to_string(expected));
         CHECK(world.destroy(h));
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A2: rotation and scale of an effect.
+TEST_CASE("A2: sprites and smoke are drawn turned and scaled") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    host.openSky = true;
+    // A ball of burning gas 280 cm in front of the effect, sprites around it.
+    VfxSystem gas("Gas");
+    FluidGridDesc grid;
+    grid.name = "Gas";
+    grid.target = SimTarget::Gpu;
+    grid.dimX = grid.dimY = grid.dimZ = 16;
+    grid.cellSize = 10.0f;
+    grid.origin = {200.0f, -80.0f, -80.0f};
+    grid.temperatureLift = 0.0f;
+    grid.densityWeight = 0.0f;
+    FluidSource source;
+    source.position = {80.0f, 80.0f, 80.0f};
+    source.radius = 40.0f;
+    source.velocityRate = 0.0f;
+    source.densityRate = 10.0f;
+    source.temperature = 2.0f;
+    source.temperatureRate = 20.0f;
+    grid.sources.push_back(source);
+    gas.addFluid(grid);
+    VfxEmitter volume;
+    volume.name = "Volume";
+    volume.target = SimTarget::Gpu;
+    volume.add(SpawnRate{0.0f});
+    volume.add(BindVolume{"Gas", 0.04f, 0.7f, 0.01f});
+    gas.addEmitter(volume);
+    VfxSystem sprites = makeStillSystem(20);
+    sprites.emitters()[0].localOffset = {280.0f, 0.0f, 0.0f};
+    VfxSystem sized = sprites;
+    sized.emitters()[0].add(InitSize{20.0f, 60.0f});
+    for (const VfxSystem* sys : {&gas, &sprites, &sized}) {
+        const auto lightOf = [&](const WorldPos& at, const VfxPlacement& p, u32 first = 0, u32 last = 128) {
+            VfxWorld world;
+            CyveylVfxExtension ext(world, Host::config());
+            host.attach(ext);
+            const VfxInstanceHandle h = world.spawn(*sys, at);
+            CHECK(world.setRotation(h, p.rotation) && world.setScale(h, p.scale));
+            for (int i = 0; i < 8; ++i) {
+                world.tick(kDt);
+                CHECK(host.frame(ext, kEye).isOk());
+            }
+            CHECK((ext.stats().volumeDraws == 1u) == (sys == &gas));
+            return host.light(first, last);
+        };
+        const f32 plain = lightOf({}, {});
+        CHECK_MSG(plain > 1.0f, std::to_string(plain));
+        // Twice as large and as far: the same image. Turned round, and moved behind what it shows: the same too.
+        const f32 large = lightOf({300.0, 0.0, 0.0}, {{}, 2.0f});
+        CHECK_MSG(std::abs(large - plain) < 0.02f * plain, std::to_string(large) + " for " + std::to_string(plain));
+        const f32 round = lightOf({560.0, 0.0, 0.0}, {Quat::fromAxisAngle(Vec3::up(), cyskalyr::kPi), 1.0f});
+        CHECK_MSG(std::abs(round - plain) < 0.1f * plain, std::to_string(round) + " for " + std::to_string(plain));
+        // On the right of the image only, then out of it.
+        const VfxPlacement right{Quat::fromAxisAngle(Vec3::up(), 0.6f), 1.0f};
+        CHECK(lightOf({}, right, 0, 60) < 0.01f * plain && lightOf({}, right, 64, 128) > 0.3f * plain);
+        CHECK(lightOf({}, {Quat::fromAxisAngle(Vec3::up(), cyskalyr::kPi * 0.75f), 1.0f}) < 0.01f * plain);
+    }
+    host.openSky = false;
 }
 
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }

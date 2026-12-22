@@ -213,6 +213,61 @@ inline VfxEmitter makePlacedEmitter(u32 which, SimTarget target = SimTarget::Cpu
     return e;
 }
 
+// Each kind of birth and each module that holds a place, a direction or a length, at least once.
+constexpr u32 kOrientedEmitters = 7;
+inline VfxEmitter makeOrientedEmitter(u32 which, SimTarget target = SimTarget::Cpu, SimSpace space = SimSpace::Local) {
+    VfxEmitter e;
+    e.name = "Oriented";
+    e.space = space;
+    e.target = target;
+    e.capacity = 512;
+    e.lod.maxDistance = 1.0e9f;
+    e.lod.disableCollisionDistance = 1.0e9f;
+    e.lod.disableFluid3DDistance = 1.0e9f;
+    e.localOffset = {20.0f, -10.0f, 5.0f};
+    e.add(SpawnBurst{0.0f, 200u, 0.0f, 1u});
+    e.add(InitLifetime{100.0f, 100.0f});
+    if (which == 0) {
+        e.add(InitCone{{10.0f, 0.0f, 0.0f}, {1.0f, 0.2f, -0.3f}, 0.2f, 100.0f, 200.0f});
+        e.add(InitVelocity{{0.0f, 50.0f, 0.0f}, {10.0f, 20.0f, 30.0f}});
+        e.add(InitSize{5.0f, 15.0f});
+    } else if (which == 1) {
+        e.add(InitBox{{30.0f, 0.0f, 0.0f}, {50.0f, 20.0f, 5.0f}});
+        e.add(Vortex{{0.0f, 10.0f, 0.0f}, {0.0f, 0.6f, 0.8f}, 6.0f, 2.0f});
+    } else if (which == 2) {
+        InitMeshSurface mesh;
+        mesh.triangles = {{0.0f, 0.0f, 0.0f}, {80.0f, 0.0f, 10.0f}, {0.0f, 60.0f, 20.0f}};
+        mesh.normalSpeed = 40.0f;
+        e.add(mesh);
+        e.add(PointAttractor{{100.0f, 50.0f, 40.0f}, 300.0f, 150.0f, 10.0f});
+    } else if (which == 3) {
+        e.add(InitSphere{{}, 60.0f, 0u, 10.0f, 30.0f});
+        VectorField vf;
+        vf.field.nx = vf.field.ny = vf.field.nz = 4;
+        vf.field.boundsMin = {-100.0f, -200.0f, -50.0f};
+        vf.field.boundsMax = {200.0f, 100.0f, 150.0f};
+        vf.field.data.resize(64);
+        for (u32 i = 0; i < 64; ++i) {
+            vf.field.data[i] = {static_cast<f32>(i % 4) - 1.0f, static_cast<f32>(i / 4 % 4) - 1.5f, 0.5f};
+        }
+        vf.strength = 100.0f;
+        e.add(vf);
+    } else if (which == 4) {
+        e.add(InitSphere{{0.0f, 0.0f, 30.0f}, 60.0f, 1u, 10.0f, 30.0f});
+        e.add(CurlNoise3D{80.0f, 0.004f, {0.1f, 0.0f, 0.25f}});
+        e.add(Drag{0.4f, {}});
+    } else if (which == 5) {
+        e.add(InitSphere{{0.0f, 0.0f, 50.0f}, 40.0f, 0u, 0.0f, 20.0f});
+        e.add(InitVelocity{{0.0f, 0.0f, -100.0f}, {}});
+        e.add(PlaneCollision{cyskalyr::normalize(Vec3{0.1f, -0.2f, 1.0f}), 10.0f, 0.5f, 0.1f, 3.0f});
+    } else {
+        e.add(InitBox{{}, {50.0f, 50.0f, 50.0f}});
+        e.add(InitVelocity{{40.0f, 0.0f, 0.0f}, {}});
+        e.add(KillBox{{-60.0f, -40.0f, -30.0f}, {90.0f, 100.0f, 100.0f}, 0u});
+    }
+    return e;
+}
+
 // Smoke + embers coupled to a 3D Eulerian fire grid.
 inline VfxSystem makeSmokeAndFireSystem(SimTarget target = SimTarget::Cpu, u32 dim = 24) {
     VfxSystem sys("SmokeAndFire");

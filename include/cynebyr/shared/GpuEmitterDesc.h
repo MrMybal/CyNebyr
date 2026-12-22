@@ -59,24 +59,31 @@ CYN_CONST(uint, CYN_FRAME_FLAG_DEPTH_VALID, 2u);      // depth buffer bound & va
 CYN_CONST(uint, CYN_FRAME_FLAG_TLAS_VALID, 4u);       // TLAS bound & valid
 CYN_CONST(uint, CYN_FRAME_FLAG_FLUID_VALID, 8u);      // fluid velocity grid bound
 CYN_CONST(uint, CYN_FRAME_FLAG_EVENTS_TO_CPU, 16u);   // copy events to the readback ring
+CYN_CONST(uint, CYN_FRAME_FLAG_PLACED, 32u);          // the effect is turned or scaled: rotation, emitterOrigin.w
+CYN_CONST(uint, CYN_FRAME_FLAG_PLACED_MODULES, 64u);  // and so is all that its modules hold (Local emitter)
+CYN_CONST(uint, CYN_FRAME_FLAG_TURNED, 128u);         // Local emitter turned or scaled since its last step: turn, originShift.w
+CYN_CONST(uint, CYN_FRAME_FLAG_EVENTS_TURNED, 256u);  // and since the events of its Local parent: eventTurn, parentToSim.w
 
-// Per-dispatch uniform block. 256 bytes, std140 == scalar layout (all members are 16-byte vectors).
+// Per-dispatch uniform block. 304 bytes, std140 == scalar layout (all members are 16-byte vectors).
 struct GpuFrameConstants {
     float4 time;          // x = dt, y = simulation time, z = LOD spawn scale, w = 1/dt
     uint4 frame;          // x = tick, y = CPU-timeline spawn count, z = spawn base particle id, w = capacity
     uint4 emitter;        // x = seed, y = emitter index, z = CYN_FRAME_FLAG_*, w = GPU event buffer capacity
-    float4 originShift;   // xyz = floating-origin delta subtracted from WorldSpace particles this frame
-    float4 emitterOrigin; // xyz = emitter spawn origin in simulation space
+    float4 originShift;   // xyz = floating-origin delta subtracted from WorldSpace particles this frame, w = growth (CYN_FRAME_FLAG_TURNED)
+    float4 emitterOrigin; // xyz = emitter spawn origin in simulation space, w = scale of the effect (CYN_FRAME_FLAG_PLACED)
     float4 simToCamera;   // xyz = offset simulation space -> camera-relative render space
     float4 viewProj[4];   // camera-relative view-projection columns (clip = sum_i col_i * float4(p,1)[i])
     float4 depthParams;   // x = width, y = height, z = Hi-Z mip count, w = near plane (reversed-Z infinite projection)
     uint4 eventSpawn;     // x = particles per parent event, y = event type filter, z = max event spawns, w = first event-spawn particle id
     float4 eventSpawnParams; // x = velocity inheritance, y = parent event buffer capacity (0: no new event), zw = reserved
-    float4 parentToSim;   // xyz = added to the parent's event positions: parent simulation space -> this one
+    float4 parentToSim;   // xyz = added to the parent's event positions: parent simulation space -> this one, w = growth (CYN_FRAME_FLAG_EVENTS_TURNED)
     float4 worldToSim;    // xyz = added to the places the modules hold: 0 for a Local emitter, - floating origin for a World one
     float4 systemToSim;   // xyz = place of the effect in simulation space (its fluids are around it): 0 for a Local emitter
+    float4 rotation;      // CYN_FRAME_FLAG_PLACED: unit quaternion, effect -> world axes
+    float4 turn;          // CYN_FRAME_FLAG_TURNED: unit quaternion, what the living particles turn by
+    float4 eventTurn;     // CYN_FRAME_FLAG_EVENTS_TURNED: unit quaternion, what the parent's events turn by
 };
-CYN_SIZE_CHECK(GpuFrameConstants, 256);
+CYN_SIZE_CHECK(GpuFrameConstants, 304);
 
 // VkDrawIndirectCommand (16 B) followed by VkDispatchIndirectCommand + alive count (16 B).
 struct GpuIndirectArgs {
@@ -184,6 +191,9 @@ CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, eventSpawnParams, 192);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, parentToSim, 208);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, worldToSim, 224);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, systemToSim, 240);
+CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, rotation, 256);
+CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, turn, 272);
+CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, eventTurn, 288);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuIndirectArgs, dispatchX, 16);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuTlasInstance, packed, 48);
 #endif

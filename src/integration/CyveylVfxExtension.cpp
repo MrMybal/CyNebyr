@@ -1587,19 +1587,23 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
             if (fs->failed || fs->lastTick == 0 || fs->lastTick != world_.tickCount() || !fs->volume.valid()) {
                 continue;
             }
-            const Vec3 gridMin = cyskalyr::toCameraRelative(world_.instancePosition(fs->instance), camera) + fs->desc.origin;
+            // The rays are brought to the axes and units of the effect, where the grid is straight.
+            const VfxPlacement placement = world_.instancePlacement(fs->instance);
+            const Vec3 gridMin = placement.toEffect(cyskalyr::toCameraRelative(world_.instancePosition(fs->instance), camera)) + fs->desc.origin;
             gpu::GpuVolumeRenderDesc vd{};
             const Vec3 ext = fs->desc.extent();
             vd.gridMinCamRel = {gridMin.x, gridMin.y, gridMin.z, fs->desc.cellSize};
             vd.gridMaxCamRel = {gridMin.x + ext.x, gridMin.y + ext.y, gridMin.z + ext.z,
                                 fs->desc.cellSize * 0.75f};
             vd.extinction = {fs->volumeParams.extinction, fs->volumeParams.albedo, fs->volumeParams.emissionScale, 0.001f};
-            const Vec3 l = cyskalyr::normalizeOr(config_.volumeLightDir, cyskalyr::Vec3::up());
+            const Vec3 l = placement.turnBack(cyskalyr::normalizeOr(config_.volumeLightDir, cyskalyr::Vec3::up()));
             vd.lightDir = {l.x, l.y, l.z, 4.0f};
             vd.lightColor = {config_.volumeLightColor.x, config_.volumeLightColor.y, config_.volumeLightColor.z,
                              config_.volumeAmbient};
             for (u32 k = 0; k < 4; ++k) {
-                vd.invViewProj[k] = column(bb.cameraUniforms.invViewProj, k);
+                const gpu::float4 c = column(bb.cameraUniforms.invViewProj, k);
+                const Vec3 xyz = placement.toEffect({c.x, c.y, c.z});
+                vd.invViewProj[k] = {xyz.x, xyz.y, xyz.z, c.w};
             }
             vd.params = {extent.width, extent.height, 256u, 1u};
             std::memcpy(fs->buffers[fs->volumeRing[slot]].mapped, &vd, sizeof(vd));

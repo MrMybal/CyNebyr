@@ -64,6 +64,11 @@ GPU → CPU: the backend copies each frame's event buffer into one of N host-vis
   the current origin at every step, on the CPU (f64) and in the generated shaders
   (`GpuFrameConstants::worldToSim`). Fluid grids and bound velocity fields are around the effect for both
   (`systemToSim`).
+* `setRotation()` and `setScale()` turn and enlarge an instance around its position (`VfxPlacement`). Particles
+  always live in the axes of the world, in centimetres: nothing changes for who draws them. Births are placed
+  when they happen. For a LocalSpace emitter the update modules work on a copy brought back to the axes and units of
+  the effect, whose speed changes are then placed, and the living particles follow each turn (`turn`). Gravity and
+  wind are directions of the world; a scale also applies to them, so that the effect keeps its shape and its pace.
 * Each instance has its own origin, moved by `spawn()` and `setPosition()` when the instance is farther
   than `rebaseDistance` (204800 cm = 2048 m) from it; no camera is needed (dedicated server) and the
   particles are the same whatever is looked at. The origin is snapped to a 6400 cm (64 m) grid

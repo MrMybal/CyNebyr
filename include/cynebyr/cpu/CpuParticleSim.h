@@ -4,7 +4,7 @@
 // step()). Evaluates the exact same VfxModuleGraph that SlangCodegen compiles for the GPU.
 //
 // Frame order (identical in the generated Slang kernels):
-//   1. floating-origin shift (WorldSpace emitters)
+//   1. floating-origin shift (WorldSpace emitters), turn of the effect since the last step (LocalSpace ones)
 //   2. update  : age += dt, Update modules in stage order, p += v * dt, Collision modules,
 //                death = age >= lifetime || KillBox
 //   3. events  : OnCollision (index order), OnDeath (index order) then swap-remove compaction
@@ -15,6 +15,7 @@
 #include "cynebyr/core/Cpu.h"
 #include "cynebyr/core/FrameAllocator.h"
 #include "cynebyr/core/JobSystem.h"
+#include "cynebyr/core/Placement.h"
 #include "cynebyr/core/Status.h"
 #include "cynebyr/cpu/EventSink.h"
 #include "cynebyr/cpu/PhysicsCollisionHook.h"
@@ -26,11 +27,16 @@
 
 namespace cynebyr {
 
+namespace simd {
+struct Vec3Streams;
+}
+
 // Velocity field the simulator can sample (CpuFluidSim implements it: fluid -> particle coupling).
 class IVfxVelocityField {
 public:
     virtual ~IVfxVelocityField() = default;
-    // `systemPos` is relative to the effect (VfxWorld::instancePosition), whatever the space of the emitter.
+    // `systemPos` is relative to the effect (VfxWorld::instancePosition), whatever the space of the emitter, and
+    // so is the velocity: in its axes and units, before its rotation and its scale (VfxPlacement).
     // Must be thread-safe (read-only) and allocation-free.
     [[nodiscard]] virtual cyskalyr::Vec3 sampleVelocity(const cyskalyr::Vec3& systemPos) const noexcept = 0;
 };
@@ -59,6 +65,9 @@ struct CpuStepContext {
     bool fluidEnabled = true;
     std::span<const VfxEvent> parentEvents{}; // events of the SpawnFromEvents source emitter
     cyskalyr::Vec3 parentToSim{};            // added to their positions: parent space -> simulation space
+    VfxPlacement placement{};               // of the effect: for what is born, and for the modules
+    VfxPlacement change{};                  // of a Local emitter since its last step: its particles follow
+    VfxPlacement parentChange{};            // of the effect since the parentEvents, between two Local emitters
 };
 
 struct CpuSimStats {
@@ -113,6 +122,8 @@ public:
     [[nodiscard]] cysokl::u32 particleId(cysokl::u32 index) const noexcept;
     [[nodiscard]] cyskalyr::Vec3 position(cysokl::u32 index) const noexcept;
     [[nodiscard]] cyskalyr::Vec3 velocity(cysokl::u32 index) const noexcept;
+    // Size (cm) of the particles when there is no AttributeId::Size.
+    [[nodiscard]] cysokl::f32 defaultSize() const noexcept { return defaultSize_; }
     [[nodiscard]] cyskalyr::Aabb computeBounds() const noexcept;
 
 private:
@@ -129,6 +140,9 @@ private:
     [[nodiscard]] cysokl::f32* attr(AttributeId id, cysokl::u32 c = 0) noexcept { return s(layout_.stream(id) + c); }
 
     void updateRange(const CpuStepContext& ctx, cysokl::u32 begin, cysokl::u32 end, cysokl::u32 worker) noexcept;
+    // The Update modules, on places and speeds that may be copies in the axes of the effect.
+    void updateModules(const CpuStepContext& ctx, cysokl::u32 begin, cysokl::u32 end, const simd::Vec3Streams& places,
+                       const simd::Vec3Streams& speeds) noexcept;
     void physicsRange(const CpuStepContext& ctx, const VfxModule& module, cysokl::u32 begin, cysokl::u32 end, cysokl::u32 worker) noexcept;
     void emitEvent(VfxEventType type, cysokl::u32 index, const CpuStepContext& ctx, cysokl::u32& budget) noexcept;
     void copyParticle(cysokl::u32 dst, cysokl::u32 src) noexcept;
@@ -143,6 +157,7 @@ private:
     cysokl::u32 capacity_ = 0;
     cysokl::u32 paddedCapacity_ = 0;
     cysokl::u32 alive_ = 0;
+    cysokl::f32 defaultSize_ = kDefaultParticleSize;
     std::size_t moduleCount_ = 0;
     std::vector<Op> spawnOps_;
     std::vector<Op> initOps_;

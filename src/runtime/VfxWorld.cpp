@@ -24,6 +24,7 @@ struct VfxWorld::EmitterRuntime {
     // the turn of its parent (the previous tick's) or after it (this tick's), hence each event once.
     bool stepped = false;
     Vec3 pendingShift{};
+    VfxPlacement placement{}; // of the effect at its last step
     f32 lowRateAccum = 0.0f;
     EmitterRuntimeInfo info{};
     i32 parentIndex = -1; // SpawnFromEvents source emitter
@@ -48,6 +49,7 @@ struct VfxWorld::Instance {
     VfxInstanceHandle handle{};
     VfxSystem system;
     WorldPos position{};
+    VfxPlacement placement{};
     WorldPos origin{}; // of its WorldSpace particles (VfxWorldConfig::originPerInstance)
     std::vector<EmitterRuntime> emitters;
     std::vector<std::unique_ptr<CpuFluidSim>> fluids; // nullptr for GPU fluids
@@ -93,6 +95,21 @@ bool isFed(const FluidGridDesc& d) noexcept {
 }
 
 constexpr f32 kSmokeGone = 0.001f;
+
+gpu::float4 packQuat(const Quat& q) noexcept {
+    return {q.x, q.y, q.z, q.w};
+}
+
+void packTurn(GpuEmitterFrame& f) noexcept {
+    gpu::GpuFrameConstants& c = f.constants;
+    const VfxPlacement change = f.placement.since(f.formerPlacement);
+    c.emitter.z &= ~gpu::CYN_FRAME_FLAG_TURNED;
+    if (!change.isIdentity()) {
+        c.emitter.z |= gpu::CYN_FRAME_FLAG_TURNED;
+        c.turn = packQuat(change.rotation);
+        c.originShift.w = change.scale;
+    }
+}
 
 } // namespace
 
@@ -219,6 +236,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     inst.autoDestroy = config_.autoDestroy;
     inst.system = system;
     inst.position = position;
+    inst.placement = {};
     inst.origin = originNear(position, {});
     inst.emitters.clear();
     inst.emitters.resize(inst.system.emitters().size());
@@ -353,6 +371,25 @@ bool VfxWorld::setPosition(VfxInstanceHandle h, const WorldPos& position) {
     return true;
 }
 
+bool VfxWorld::setRotation(VfxInstanceHandle h, const Quat& rotation) noexcept {
+    Instance* inst = find(h);
+    const Quat unit = cyskalyr::normalizeOr(rotation, Quat{0.0f, 0.0f, 0.0f, 0.0f});
+    if (inst == nullptr || unit == Quat{0.0f, 0.0f, 0.0f, 0.0f}) {
+        return false;
+    }
+    inst->placement.rotation = unit;
+    return true;
+}
+
+bool VfxWorld::setScale(VfxInstanceHandle h, f32 scale) noexcept {
+    Instance* inst = find(h);
+    if (inst == nullptr || !(scale > 0.0f) || !std::isfinite(scale)) {
+        return false;
+    }
+    inst->placement.scale = scale;
+    return true;
+}
+
 Status VfxWorld::setParam(VfxInstanceHandle h, std::string_view name, Vec4 value) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.setParam");
     Instance* inst = find(h);
@@ -431,6 +468,11 @@ WorldPos VfxWorld::instancePosition(VfxInstanceHandle h) const noexcept {
     return inst != nullptr ? inst->position : WorldPos{};
 }
 
+VfxPlacement VfxWorld::instancePlacement(VfxInstanceHandle h) const noexcept {
+    const Instance* inst = find(h);
+    return inst != nullptr ? inst->placement : VfxPlacement{};
+}
+
 void VfxWorld::bindVelocityField(VfxInstanceHandle h, u32 emitterIndex, const IVfxVelocityField* field) noexcept {
     Instance* inst = find(h);
     if (inst != nullptr && emitterIndex < inst->emitters.size()) {
@@ -461,25 +503,30 @@ void VfxWorld::consumeGpuFrames(u64 worldTick) {
     gpuFluidFrames_.erase(gpuFluidFrames_.begin(), std::find_if_not(gpuFluidFrames_.begin(), gpuFluidFrames_.end(), done));
 }
 
-// The particles on the GPU still have to follow the origin moves of the steps they will never run.
+// The particles on the GPU still have to follow the moves of the origin, and the turns of the effect, of the
+// steps they will never run.
 void VfxWorld::dropGpuFrames(u64 upToTick) {
     const auto kept = std::find_if(gpuFrames_.begin(), gpuFrames_.end(), [=](const GpuEmitterFrame& f) { return f.worldTick > upToTick; });
-    for (auto f = gpuFrames_.begin(); f != kept; ++f) {
+    for (auto f = kept; f != gpuFrames_.begin();) { // the oldest last: its former placement is the one that counts
+        --f;
         const gpu::float4 shift = f->constants.originShift;
-        if (Instance* inst = find(f->instance)) { // they did not live this time
+        Instance* inst = find(f->instance);
+        if (inst != nullptr) { // they did not live this time
             inst->emitters[f->emitterIndex].sinceSpawn -= f->constants.time.x;
-        }
-        if (shift.x == 0.0f && shift.y == 0.0f && shift.z == 0.0f) {
-            continue;
         }
         const auto next = std::find_if(kept, gpuFrames_.end(), [&](const GpuEmitterFrame& n) {
             return n.instance == f->instance && n.emitterIndex == f->emitterIndex;
         });
         if (next != gpuFrames_.end()) {
             gpu::float4& to = next->constants.originShift;
-            to = {to.x + shift.x, to.y + shift.y, to.z + shift.z, 0.0f};
-        } else if (Instance* inst = find(f->instance)) {
+            to = {to.x + shift.x, to.y + shift.y, to.z + shift.z, to.w};
+            if (f->formerPlacement != f->placement) {
+                next->formerPlacement = f->formerPlacement;
+                packTurn(*next);
+            }
+        } else if (inst != nullptr) {
             inst->emitters[f->emitterIndex].pendingShift += Vec3{shift.x, shift.y, shift.z};
+            inst->emitters[f->emitterIndex].placement = f->formerPlacement;
         }
     }
     for (const GpuFluidFrame& f : gpuFluidFrames_) {
@@ -599,8 +646,9 @@ void VfxWorld::tick(f32 dt) {
                 frame.instance = inst->handle;
                 frame.fluidIndex = f;
                 frame.worldTick = tick_;
-                frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f].time);
-                frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + fd.origin;
+                frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f].time, inst->placement.rotation);
+                frame.placement = inst->placement;
+                frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + inst->placement.toWorld(fd.origin);
                 gpuFluidFrames_.push_back(frame);
             }
             f32& left = inst->fluidTime[f].left;
@@ -646,6 +694,7 @@ void VfxWorld::runPlan(Instance& inst, f32 dt, IJobSystem* jobs) {
         if (const FluidGridDesc& fd = inst.system.fluids()[f]; fluid.desc() != fd) { // values changed in game
             fluid.setDesc(fd);
         }
+        fluid.setRotation(inst.placement.rotation);
         fluid.setJobSystem(jobs);
         fluid.step(dt);
     }
@@ -715,7 +764,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     const Vec3 camRel = cyskalyr::toCameraRelative(inst.position, camera_.position);
     const bool culled = e.lod.cullBehavior != CullBehavior::None &&
                         (d > e.lod.maxDistance ||
-                         (e.lod.frustumCulling != 0 && sphereOutside(camera_.frustum, camRel, e.boundsRadius)));
+                         (e.lod.frustumCulling != 0 && sphereOutside(camera_.frustum, camRel, e.boundsRadius * inst.placement.scale)));
     info.culled = culled;
     info.rateScale = e.lod.spawnRateScale[level] * (rt.cpu ? cpuBudgetScale : gpuBudgetScale);
     info.collisions = d <= e.lod.disableCollisionDistance;
@@ -754,7 +803,11 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     rt.spawn.nextParticleId += rt.eventReserve;
 
     const Vec3 systemToSim = e.space == SimSpace::World ? cyskalyr::toCameraRelative(inst.position, info.simOrigin) : Vec3{};
-    const Vec3 spawnOrigin = systemToSim + e.localOffset;
+    const VfxPlacement& placement = inst.placement;
+    const Vec3 spawnOrigin = systemToSim + placement.toWorld(e.localOffset);
+    // The particles of a World emitter do not turn with the effect.
+    const VfxPlacement formerPlacement = e.space == SimSpace::World ? placement : rt.placement;
+    rt.placement = placement;
     const Vec3 shift = rt.pendingShift;
     rt.pendingShift = {};
     const u32 tick = info.tick++;
@@ -767,9 +820,13 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         parent = nullptr;
     }
     Vec3 parentToSim{};
-    if (parent != nullptr && (e.space == SimSpace::World ||
-                              inst.system.emitters()[static_cast<u32>(rt.parentIndex)].space == SimSpace::World)) {
-        parentToSim = cyskalyr::toCameraRelative(parent->info.simOrigin, info.simOrigin);
+    VfxPlacement parentChange{};
+    if (parent != nullptr) {
+        if (e.space == SimSpace::World || inst.system.emitters()[static_cast<u32>(rt.parentIndex)].space == SimSpace::World) {
+            parentToSim = cyskalyr::toCameraRelative(parent->info.simOrigin, info.simOrigin);
+        } else {
+            parentChange = placement.since(parent->placement);
+        }
     }
 
     if (rt.cpu) {
@@ -790,6 +847,9 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.fluidEnabled = info.fluids;
         rt.readsParent = parent != nullptr && parent->cpu;
         ctx.parentToSim = parentToSim;
+        ctx.placement = placement;
+        ctx.change = placement.since(formerPlacement);
+        ctx.parentChange = parentChange;
         rt.plan = EmitterRuntime::Plan::Step;
         rt.stepped = true;
         const u64 work = static_cast<u64>(rt.sim.aliveCount()) + spawnCount + 16u;
@@ -815,6 +875,8 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         f.lodLevel = level;
         f.worldTick = tick_;
         f.simOrigin = info.simOrigin;
+        f.placement = placement;
+        f.formerPlacement = formerPlacement;
         gpu::GpuFrameConstants& c = f.constants;
         c.time = {stepDt, rt.spawn.time, info.rateScale, stepDt > 0.0f ? 1.0f / stepDt : 0.0f};
         c.frame = {tick, spawnCount, spawnBase, e.capacity};
@@ -822,9 +884,17 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         if (e.target == SimTarget::Hybrid) {
             flags |= gpu::CYN_FRAME_FLAG_EVENTS_TO_CPU;
         }
+        if (!placement.isIdentity()) {
+            flags |= gpu::CYN_FRAME_FLAG_PLACED | (e.space == SimSpace::Local ? gpu::CYN_FRAME_FLAG_PLACED_MODULES : 0u);
+        }
+        if (!parentChange.isIdentity()) {
+            flags |= gpu::CYN_FRAME_FLAG_EVENTS_TURNED;
+        }
         c.emitter = {e.seed, index, flags, eventBufferCapacity(e)};
         c.originShift = {shift.x, shift.y, shift.z, 0.0f};
-        c.emitterOrigin = {spawnOrigin.x, spawnOrigin.y, spawnOrigin.z, 0.0f};
+        c.emitterOrigin = {spawnOrigin.x, spawnOrigin.y, spawnOrigin.z, placement.scale};
+        c.rotation = packQuat(placement.rotation);
+        packTurn(f);
         c.systemToSim = {systemToSim.x, systemToSim.y, systemToSim.z, 0.0f};
         if (e.space == SimSpace::World) {
             const Vec3 worldToSim = cyskalyr::toCameraRelative(WorldPos{}, info.simOrigin);
@@ -837,7 +907,8 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
             const u32 parentCapacity =
                 parent != nullptr ? eventBufferCapacity(inst.system.emitters()[static_cast<u32>(rt.parentIndex)]) : 0u;
             c.eventSpawnParams = {sfe->velocityInherit, static_cast<f32>(parentCapacity), 0.0f, 0.0f};
-            c.parentToSim = {parentToSim.x, parentToSim.y, parentToSim.z, 0.0f};
+            c.parentToSim = {parentToSim.x, parentToSim.y, parentToSim.z, parentChange.scale};
+            c.eventTurn = packQuat(parentChange.rotation);
         }
         gpuFrames_.push_back(f);
         rt.stepped = true;

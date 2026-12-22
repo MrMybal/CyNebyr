@@ -285,7 +285,8 @@ void CpuParticleSim::emitEvent(VfxEventType type, u32 index, const CpuStepContex
 
 void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3& inheritVelocity,
                                   const CpuStepContext& ctx) noexcept {
-    (void)ctx;
+    const bool placed = !ctx.placement.isIdentity();
+    const auto place = [&](const Vec3& v) { return placed ? ctx.placement.toWorld(v) : v; };
     const u32 seed = emitter_->seed;
     Vec3 pos = origin;
     Vec3 vel = inheritVelocity;
@@ -308,8 +309,8 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             // Random draws keep their former axes (docs/FrameAndUnits.md): the same particles.
             const Vec3 dir{0.0f - u, sq * sc.cos, sq * sc.sin};
             const f32 r = im.surfaceOnly != 0 ? im.radius : im.radius * cyskalyr::cbrt(rnd(seed, id, mi, 2));
-            pos = origin + im.center + dir * r;
-            vel = vel + dir * cyskalyr::lerp(im.radialSpeedMin, im.radialSpeedMax, rnd(seed, id, mi, 3));
+            pos = origin + place(im.center) + place(dir * r);
+            vel = vel + place(dir * cyskalyr::lerp(im.radialSpeedMin, im.radialSpeedMax, rnd(seed, id, mi, 3)));
             break;
         }
         case ModuleType::InitCone: {
@@ -324,15 +325,15 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             const Vec3 t = cyskalyr::normalizeOr(cyskalyr::cross(axis, up), Vec3{});
             const Vec3 b = cyskalyr::cross(t, axis);
             const Vec3 dir = t * (st * sc.cos) + axis * ct + b * (st * sc.sin);
-            pos = origin + im.apex;
-            vel = vel + dir * cyskalyr::lerp(im.speedMin, im.speedMax, rnd(seed, id, mi, 2));
+            pos = origin + place(im.apex);
+            vel = vel + place(dir * cyskalyr::lerp(im.speedMin, im.speedMax, rnd(seed, id, mi, 2)));
             break;
         }
         case ModuleType::InitBox: {
             const auto& im = std::get<InitBox>(m);
             const Vec3 r{0.0f - (rnd(seed, id, mi, 2) * 2.0f - 1.0f), rnd(seed, id, mi, 0) * 2.0f - 1.0f,
                          rnd(seed, id, mi, 1) * 2.0f - 1.0f};
-            pos = origin + im.center + r * im.extents;
+            pos = origin + place(im.center) + place(r * im.extents);
             break;
         }
         case ModuleType::InitMeshSurface: {
@@ -363,15 +364,15 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
             const Vec3& c = im.triangles[lo * 3 + 2];
             // Front faces are clockwise (a, b, c): r1 goes along a -> c, r2 along a -> b, the same
             // points as before the change of handedness, which reversed the vertex order.
-            pos = origin + a + (c - a) * r1 + (b - a) * r2;
-            vel = vel + cyskalyr::normalizeOr(cyskalyr::cross(b - a, c - a), Vec3{}) * im.normalSpeed;
+            pos = origin + place(a) + place((c - a) * r1) + place((b - a) * r2);
+            vel = vel + place(cyskalyr::normalizeOr(cyskalyr::cross(b - a, c - a), Vec3{}) * im.normalSpeed);
             break;
         }
         case ModuleType::InitVelocity: {
             const auto& im = std::get<InitVelocity>(m);
             const Vec3 r{0.0f - (rnd(seed, id, mi, 2) * 2.0f - 1.0f), rnd(seed, id, mi, 0) * 2.0f - 1.0f,
                          rnd(seed, id, mi, 1) * 2.0f - 1.0f};
-            vel = vel + im.velocity + r * im.randomness;
+            vel = vel + place(im.velocity) + place(r * im.randomness);
             break;
         }
         case ModuleType::InitLifetime: {
@@ -422,7 +423,7 @@ void CpuParticleSim::initParticle(u32 i, u32 id, const Vec3& origin, const Vec3&
         attr(AttributeId::Color, 3)[i] = color.w;
     }
     if (layout_.has(AttributeId::Size)) {
-        attr(AttributeId::Size)[i] = size;
+        attr(AttributeId::Size)[i] = size * ctx.placement.scale;
     }
     if (layout_.has(AttributeId::SizeScale)) {
         attr(AttributeId::SizeScale)[i] = 1.0f;
@@ -459,6 +460,7 @@ void CpuParticleSim::physicsRange(const CpuStepContext& ctx, const VfxModule& mo
         radius = ph->radius;
         mask = ph->collisionMask;
     }
+    radius = radius * ctx.placement.scale;
     const u32 p = layout_.stream(AttributeId::Position);
     const u32 v = layout_.stream(AttributeId::Velocity);
     f32* px = s(p);
@@ -489,50 +491,49 @@ void CpuParticleSim::physicsRange(const CpuStepContext& ctx, const VfxModule& mo
     }
 }
 
-void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 worker) noexcept {
-    CYN_TRACE_SCOPE("CyNebyr.CpuParticleSim.updateRange");
+void CpuParticleSim::updateModules(const CpuStepContext& ctx, u32 b, u32 e, const simd::Vec3Streams& P,
+                                   const simd::Vec3Streams& Vv) noexcept {
     const simd::Kernels& k = K(kernels_);
     const u32 n = e - b;
     const f32 dt = ctx.dt;
-    const u32 sp = layout_.stream(AttributeId::Position);
-    const u32 sv = layout_.stream(AttributeId::Velocity);
-    f32* px = s(sp) + b;
-    f32* py = s(sp + 1) + b;
-    f32* pz = s(sp + 2) + b;
-    f32* vx = s(sv) + b;
-    f32* vy = s(sv + 1) + b;
-    f32* vz = s(sv + 2) + b;
-    f32* age = attr(AttributeId::Age) + b;
+    const f32* px = P.x;
+    const f32* py = P.y;
+    const f32* pz = P.z;
+    f32* vx = Vv.x;
+    f32* vy = Vv.y;
+    f32* vz = Vv.z;
+    const f32* age = attr(AttributeId::Age) + b;
     const f32* life = attr(AttributeId::Lifetime) + b;
-    const simd::Vec3Streams P{px, py, pz};
-    const simd::Vec3Streams Vv{vx, vy, vz};
 
     // The places held by the modules of a World emitter are absolute: brought to the current origin.
-    const WorldPos worldOrigin = emitter_->space == SimSpace::World ? ctx.simOrigin : WorldPos{};
-    const Vec3 toSim = cyskalyr::toCameraRelative(WorldPos{}, worldOrigin);
-
-    std::fill(flags_.data() + b, flags_.data() + e, 0u);
-    k.addScalar(age, dt, n);
+    const bool world = emitter_->space == SimSpace::World;
+    const Vec3 toSim = world ? cyskalyr::toCameraRelative(WorldPos{}, ctx.simOrigin) : Vec3{};
+    // Those of a Local one are in the axes and units of the effect, as P and Vv then are. What has a direction in
+    // the world, or a length without a place, follows here.
+    const bool placed = !ctx.placement.isIdentity();
+    const f32 scale = world ? ctx.placement.scale : 1.0f;
+    const auto ofWorld = [&](const Vec3& v) { return world || !placed ? v * scale : ctx.placement.turnBack(v); };
 
     for (const Op& op : updateOps_) {
         const VfxModule& m = emitter_->graph[op.moduleIndex];
         switch (op.type) {
         case ModuleType::Gravity: {
-            const Vec3& a = std::get<Gravity>(m).acceleration;
+            const Vec3 a = ofWorld(std::get<Gravity>(m).acceleration);
             k.accelerate(Vv, a.x, a.y, a.z, dt, n);
             break;
         }
         case ModuleType::Drag: {
             const auto& d = std::get<Drag>(m);
-            k.drag(Vv, d.wind.x, d.wind.y, d.wind.z, cyskalyr::saturate(d.coefficient * dt), n);
+            const Vec3 wind = ofWorld(d.wind);
+            k.drag(Vv, wind.x, wind.y, wind.z, cyskalyr::saturate(d.coefficient * dt), n);
             break;
         }
         case ModuleType::CurlNoise3D: {
             const auto& c = std::get<CurlNoise3D>(m);
-            const f32 sdt = c.strength * dt;
+            const f32 sdt = c.strength * scale * dt;
             const Vec3 scroll = c.scroll * ctx.time;
             // SIMD curl noise, bit-exact with noise::curl (see SimdGeneric.h CurlOps).
-            k.curl(px, py, pz, Vv, c.frequency, scroll.x, scroll.y, scroll.z, sdt, n);
+            k.curl(px, py, pz, Vv, c.frequency / scale, scroll.x, scroll.y, scroll.z, sdt, n);
             break;
         }
         case ModuleType::Vortex: {
@@ -567,7 +568,9 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
             const f32 kk = cyskalyr::saturate(std::get<SampleFluidVelocity>(m).strength * dt);
             const Vec3& at = ctx.systemToSim;
             for (u32 i = 0; i < n; ++i) {
-                const Vec3 u = velocityField_->sampleVelocity({px[i] - at.x, py[i] - at.y, pz[i] - at.z});
+                const Vec3 place{px[i] - at.x, py[i] - at.y, pz[i] - at.z};
+                const Vec3 u = world && placed ? ctx.placement.toWorld(velocityField_->sampleVelocity(ctx.placement.toEffect(place)))
+                                               : velocityField_->sampleVelocity(place);
                 vx[i] = vx[i] + (u.x - vx[i]) * kk;
                 vy[i] = vy[i] + (u.y - vy[i]) * kk;
                 vz[i] = vz[i] + (u.z - vz[i]) * kk;
@@ -605,6 +608,79 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
         default: break; // KillBox is evaluated in the death phase
         }
     }
+}
+
+void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 worker) noexcept {
+    CYN_TRACE_SCOPE("CyNebyr.CpuParticleSim.updateRange");
+    const simd::Kernels& k = K(kernels_);
+    const u32 n = e - b;
+    const f32 dt = ctx.dt;
+    const u32 sp = layout_.stream(AttributeId::Position);
+    const u32 sv = layout_.stream(AttributeId::Velocity);
+    f32* px = s(sp) + b;
+    f32* py = s(sp + 1) + b;
+    f32* pz = s(sp + 2) + b;
+    f32* vx = s(sv) + b;
+    f32* vy = s(sv + 1) + b;
+    f32* vz = s(sv + 2) + b;
+    f32* age = attr(AttributeId::Age) + b;
+    const f32* life = attr(AttributeId::Lifetime) + b;
+    const simd::Vec3Streams P{px, py, pz};
+    const simd::Vec3Streams Vv{vx, vy, vz};
+    const auto set = [](f32* x, f32* y, f32* z, u32 i, const Vec3& v) {
+        x[i] = v.x;
+        y[i] = v.y;
+        z[i] = v.z;
+    };
+
+    if (!ctx.change.isIdentity()) {
+        for (u32 i = 0; i < n; ++i) {
+            set(px, py, pz, i, ctx.change.toWorld({px[i], py[i], pz[i]}));
+            set(vx, vy, vz, i, ctx.change.toWorld({vx[i], vy[i], vz[i]}));
+        }
+        if (layout_.has(AttributeId::Size)) {
+            f32* size = attr(AttributeId::Size) + b;
+            for (u32 i = 0; i < n; ++i) {
+                size[i] = size[i] * ctx.change.scale;
+            }
+        }
+    }
+
+    std::fill(flags_.data() + b, flags_.data() + e, 0u);
+    k.addScalar(age, dt, n);
+
+    const bool world = emitter_->space == SimSpace::World;
+    const bool placedModules = !world && !ctx.placement.isIdentity();
+    if (!placedModules) {
+        updateModules(ctx, b, e, P, Vv);
+    } else {
+        // In the axes and units of the effect. Only what the modules add to the speeds comes back: a particle that
+        // nothing moves does not drift by a rounding error at each step.
+        constexpr u32 kBlock = 256;
+        alignas(64) f32 place[3][kBlock];
+        alignas(64) f32 speed[3][kBlock];
+        alignas(64) f32 former[3][kBlock];
+        for (u32 at = 0; at < n; at += kBlock) {
+            const u32 count = n - at < kBlock ? n - at : kBlock;
+            for (u32 i = 0; i < count; ++i) {
+                const u32 j = at + i;
+                set(place[0], place[1], place[2], i, ctx.placement.toEffect({px[j], py[j], pz[j]}));
+                const Vec3 v = ctx.placement.toEffect({vx[j], vy[j], vz[j]});
+                set(speed[0], speed[1], speed[2], i, v);
+                set(former[0], former[1], former[2], i, v);
+            }
+            updateModules(ctx, b + at, b + at + count, {place[0], place[1], place[2]}, {speed[0], speed[1], speed[2]});
+            for (u32 i = 0; i < count; ++i) {
+                const u32 j = at + i;
+                const Vec3 added = ctx.placement.toWorld(
+                    {speed[0][i] - former[0][i], speed[1][i] - former[1][i], speed[2][i] - former[2][i]});
+                set(vx, vy, vz, j, Vec3{vx[j], vy[j], vz[j]} + added);
+            }
+        }
+    }
+
+    const WorldPos worldOrigin = world ? ctx.simOrigin : WorldPos{};
+    const Vec3 toSim = cyskalyr::toCameraRelative(WorldPos{}, worldOrigin);
 
     k.integrate(P, vx, vy, vz, dt, n);
 
@@ -614,11 +690,13 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
         for (const Op& op : collisionOps_) {
             const VfxModule& m = emitter_->graph[op.moduleIndex];
             if (const auto* pc = std::get_if<PlaneCollision>(&m)) {
-                const f32 offset = static_cast<f32>(static_cast<f64>(pc->offset) + worldOrigin.x * static_cast<f64>(pc->normal.x) +
-                                                    worldOrigin.y * static_cast<f64>(pc->normal.y) +
-                                                    worldOrigin.z * static_cast<f64>(pc->normal.z));
-                const simd::PlaneParams pp{pc->normal.x, pc->normal.y, pc->normal.z, offset,
-                                           pc->radius,  pc->restitution, pc->friction};
+                const Vec3 normal = placedModules ? cyskalyr::rotate(ctx.placement.rotation, pc->normal) : pc->normal;
+                const f32 away = placedModules ? pc->offset * ctx.placement.scale : pc->offset;
+                const f32 offset = static_cast<f32>(static_cast<f64>(away) + worldOrigin.x * static_cast<f64>(normal.x) +
+                                                    worldOrigin.y * static_cast<f64>(normal.y) +
+                                                    worldOrigin.z * static_cast<f64>(normal.z));
+                const simd::PlaneParams pp{normal.x, normal.y, normal.z, offset,
+                                           pc->radius * ctx.placement.scale, pc->restitution, pc->friction};
                 k.plane(P, Vv, pp, out, n);
             } else if (config_.physics != nullptr) {
                 physicsRange(ctx, m, b, e, worker);
@@ -635,8 +713,9 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
         const Vec3 boxMin = kb.boxMin + toSim;
         const Vec3 boxMax = kb.boxMax + toSim;
         for (u32 i = 0; i < n; ++i) {
-            const bool inside = px[i] >= boxMin.x && px[i] <= boxMax.x && py[i] >= boxMin.y && py[i] <= boxMax.y &&
-                                pz[i] >= boxMin.z && pz[i] <= boxMax.z;
+            const Vec3 p = placedModules ? ctx.placement.toEffect({px[i], py[i], pz[i]}) : Vec3{px[i], py[i], pz[i]};
+            const bool inside = p.x >= boxMin.x && p.x <= boxMax.x && p.y >= boxMin.y && p.y <= boxMax.y &&
+                                p.z >= boxMin.z && p.z <= boxMax.z;
             if (inside == (kb.killInside != 0)) {
                 flags_[b + i] |= simd::kFlagDead;
             }
@@ -652,6 +731,7 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
         return; // topology changed: initialize() must be called again
     }
     applyOriginShift(ctx.originShift);
+    defaultSize_ = kDefaultParticleSize * ctx.placement.scale;
 
     // ---- 2. update (parallel, per chunk) ----
     if (alive_ > 0) {
@@ -666,7 +746,7 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
     for (u32 i = 0; i < alive_; ++i) {
         if ((flags_[i] & simd::kFlagCollided) != 0) {
             ++stats_.collisions;
-            if (onCollision_ != nullptr && colSpeed_[i] >= onCollision_->minImpactSpeed) {
+            if (onCollision_ != nullptr && colSpeed_[i] >= onCollision_->minImpactSpeed * ctx.placement.scale) {
                 emitEvent(VfxEventType::Collision, i, ctx, collisionBudget);
             }
         }
@@ -699,10 +779,13 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
     if (spawnFromEvents_ != nullptr && !ctx.parentEvents.empty()) {
         u32 total = 0;
         const u32 filter = spawnFromEvents_->eventType;
+        const bool follow = !ctx.parentChange.isIdentity();
         for (const VfxEvent& pe : ctx.parentEvents) {
             if (filter != gpu::CYN_EVENT_ANY && static_cast<u32>(pe.type) != filter) {
                 continue;
             }
+            const Vec3 from = follow ? ctx.parentChange.toWorld(pe.position) : pe.position;
+            const Vec3 speed = follow ? ctx.parentChange.toWorld(pe.velocity) : pe.velocity;
             for (u32 j = 0; j < spawnFromEvents_->countPerEvent; ++j) {
                 if (total >= spawnFromEvents_->maxSpawnsPerFrame) {
                     break;
@@ -711,8 +794,8 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
                     ++stats_.spawnDropped;
                     continue;
                 }
-                initParticle(alive_, ctx.eventSpawnBaseId + total, pe.position + ctx.parentToSim,
-                             pe.velocity * spawnFromEvents_->velocityInherit, ctx);
+                initParticle(alive_, ctx.eventSpawnBaseId + total, from + ctx.parentToSim,
+                             speed * spawnFromEvents_->velocityInherit, ctx);
                 ++alive_;
                 ++total;
             }

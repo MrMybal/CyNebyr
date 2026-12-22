@@ -1268,4 +1268,298 @@ TEST_CASE("A1: a finished effect goes away by itself when asked") {
     CHECK(!VfxWorld().setAutoDestroy({}, true));
 }
 
+// ---------------------------------------------------------------------------------------------
+// A2: an effect had a position only. Turning the flame of an engine took another effect.
+namespace {
+
+VfxPlacement tilted(f32 scale = 2.5f) {
+    return {cyskalyr::normalize(Quat::fromAxisAngle(Vec3::up(), 0.9f) * Quat::fromAxisAngle(Vec3::right(), -0.6f)), scale};
+}
+
+bool place(VfxWorld& world, VfxInstanceHandle h, const VfxPlacement& p) {
+    return world.setRotation(h, p.rotation) && world.setScale(h, p.scale);
+}
+
+// Largest distance (cm) between the particles of `placed` and those of `plain`, once these are placed.
+f64 worstPlacement(const CpuParticleSim& plain, const CpuParticleSim& placed, const VfxPlacement& p) {
+    if (plain.aliveCount() != placed.aliveCount() || plain.aliveCount() == 0) {
+        return 1e300;
+    }
+    f64 worst = 0.0;
+    for (u32 i = 0; i < plain.aliveCount(); ++i) {
+        if (plain.particleId(i) != placed.particleId(i)) {
+            return 1e300;
+        }
+        worst = std::max(worst, static_cast<f64>(cyskalyr::length(p.toWorld(plain.position(i)) - placed.position(i))));
+        worst = std::max(worst, 0.1 * static_cast<f64>(cyskalyr::length(p.toWorld(plain.velocity(i)) - placed.velocity(i))));
+        if (plain.layout().has(AttributeId::Size)) {
+            worst = std::max(worst, std::abs(static_cast<f64>(plain.stream(AttributeId::Size)[i]) * p.scale -
+                                             placed.stream(AttributeId::Size)[i]));
+        }
+    }
+    return worst;
+}
+
+} // namespace
+
+TEST_CASE("A2: a turned and scaled effect is the same one, seen turned and larger") {
+    for (u32 which = 0; which < cyntest::kOrientedEmitters; ++which) {
+        for (const bool moving : {false, true}) {
+            VfxSystem sys("Oriented");
+            sys.addEmitter(cyntest::makeOrientedEmitter(which));
+            VfxWorld world;
+            const VfxInstanceHandle plain = world.spawn(sys, {});
+            const VfxInstanceHandle placed = world.spawn(sys, {});
+            VfxPlacement p = tilted();
+            CHECK(place(world, placed, p));
+            for (int i = 0; i < 90; ++i) {
+                if (moving) { // the living particles go with it
+                    p.rotation = cyskalyr::normalize(Quat::fromAxisAngle(Vec3::up(), 0.05f) * p.rotation);
+                    p.scale = 2.0f + 0.01f * static_cast<f32>(i);
+                    CHECK(place(world, placed, p));
+                }
+                const cyntest::AllocCount allocations;
+                world.tick(kDt);
+                CHECK(allocations.count() == 0u);
+            }
+            const f64 gap = worstPlacement(*world.cpuSimulator(plain, 0), *world.cpuSimulator(placed, 0), p);
+            CHECK_MSG(gap < 0.2, std::to_string(which) + (moving ? " (moving): " : ": ") + std::to_string(gap) + " cm");
+        }
+    }
+}
+
+TEST_CASE("A2: the particles of a World emitter are born turned and scaled, then live in the world") {
+    // Those without a module that has a place in the world: it would keep it.
+    for (const u32 which : {0u, 4u}) {
+        VfxEmitter e = cyntest::makeOrientedEmitter(which, SimTarget::Cpu, SimSpace::World);
+        if (which == 0) {
+            e.add(Gravity{});
+            e.add(Drag{0.5f, {30.0f, 0.0f, 10.0f}});
+        }
+        VfxSystem sys("Oriented");
+        sys.addEmitter(e);
+        VfxWorld world;
+        const VfxInstanceHandle plain = world.spawn(sys, {});
+        const VfxInstanceHandle large = world.spawn(sys, {});
+        CHECK(world.setScale(large, 3.0f));
+        for (int i = 0; i < 60; ++i) {
+            world.tick(kDt);
+        }
+        const f64 gap = worstPlacement(*world.cpuSimulator(plain, 0), *world.cpuSimulator(large, 0), {{}, 3.0f});
+        CHECK_MSG(gap < 0.2, std::to_string(which) + ": " + std::to_string(gap) + " cm");
+    }
+    // An engine: its flame leaves along the axis of the effect, and does not turn with it afterwards.
+    VfxEmitter flame;
+    flame.name = "Flame";
+    flame.space = SimSpace::World;
+    flame.capacity = 1024;
+    flame.localOffset = {100.0f, 0.0f, 0.0f};
+    flame.add(SpawnRate{600.0f});
+    flame.add(InitCone{{}, {1.0f, 0.0f, 0.0f}, 0.0f, 300.0f, 300.0f});
+    flame.add(InitLifetime{100.0f, 100.0f});
+    VfxSystem engine("Engine");
+    engine.addEmitter(flame);
+    VfxWorld world;
+    const WorldPos at{1000.0, 2000.0, 3000.0};
+    const VfxInstanceHandle h = world.spawn(engine, at);
+    CHECK(world.setRotation(h, Quat::fromAxisAngle(Vec3::up(), cyskalyr::kPi * 0.5f)));
+    world.tick(kDt);
+    const CpuParticleSim& sim = *world.cpuSimulator(h, 0);
+    const u32 before = sim.aliveCount();
+    CHECK(before > 5u);
+    CHECK(farthestFrom(world, h, 0, at + WorldPos{0.0, 100.0, 0.0}) < 0.01);
+    CHECK(world.setRotation(h, Quat::identity()));
+    world.tick(kDt);
+    CHECK(sim.aliveCount() > before);
+    for (u32 i = 0; i < sim.aliveCount(); ++i) {
+        const Vec3 expected = sim.particleId(i) < before ? Vec3{0.0f, 300.0f, 0.0f} : Vec3{300.0f, 0.0f, 0.0f};
+        CHECK(cyskalyr::length(sim.velocity(i) - expected) < 0.01f);
+    }
+}
+
+TEST_CASE("A2: gravity and wind keep their direction in the world") {
+    for (const SimSpace space : {SimSpace::Local, SimSpace::World}) {
+        VfxEmitter e = makeBurstEmitter("Drop", 10, 100.0f);
+        e.space = space;
+        e.add(Gravity{});
+        VfxEmitter blown = makeBurstEmitter("Blown", 10, 100.0f);
+        blown.space = space;
+        blown.add(Drag{100.0f, {50.0f, 20.0f, 0.0f}});
+        VfxSystem sys("Weather");
+        sys.addEmitter(e);
+        sys.addEmitter(blown);
+        VfxWorld world;
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        CHECK(place(world, h, tilted(2.0f)));
+        for (int i = 0; i < 31; ++i) { // the first one gives birth
+            world.tick(kDt);
+        }
+        const Vec3 fall = world.cpuSimulator(h, 0)->velocity(0);
+        CHECK_MSG(cyskalyr::length(fall - Vec3{0.0f, 0.0f, -981.0f}) < 0.5f, std::to_string(fall.x) + " " + std::to_string(fall.z));
+        CHECK(cyskalyr::length(world.cpuSimulator(h, 1)->velocity(0) - Vec3{100.0f, 40.0f, 0.0f}) < 0.1f);
+    }
+}
+
+TEST_CASE("A2: the fluid grids turn with the effect, their smoke still rises") {
+    // Nothing pulls on the gas: the same plume, turned, for the particles of both spaces.
+    VfxSystem still = cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 16);
+    still.fluids()[0].temperatureLift = 0.0f;
+    still.fluids()[0].densityWeight = 0.0f;
+    VfxEmitter embers = still.emitters()[0];
+    still.emitters().clear(); // without the one that draws the smoke
+    still.addEmitter(embers);
+    embers.name = "WorldEmbers";
+    embers.space = SimSpace::World;
+    still.addEmitter(embers);
+    VfxWorld world;
+    const VfxInstanceHandle plain = world.spawn(still, {});
+    const VfxInstanceHandle placed = world.spawn(still, {});
+    CHECK(place(world, placed, tilted()));
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+    }
+    for (u32 e = 0; e < 2; ++e) {
+        const f64 gap = worstPlacement(*world.cpuSimulator(plain, e), *world.cpuSimulator(placed, e), tilted());
+        CHECK_MSG(gap < 0.5, std::to_string(e) + ": " + std::to_string(gap) + " cm");
+    }
+    // Hot gas in the middle of a grid lying on its side.
+    VfxSystem hot("Hot");
+    FluidGridDesc grid;
+    grid.name = "Gas";
+    grid.dimX = grid.dimY = grid.dimZ = 16;
+    grid.cellSize = 10.0f;
+    grid.origin = {-80.0f, -80.0f, -80.0f};
+    grid.temperatureLift = 400.0f;
+    FluidSource source;
+    source.position = {80.0f, 80.0f, 80.0f};
+    source.radius = 25.0f;
+    source.velocityRate = 0.0f;
+    source.temperature = 4.0f;
+    source.temperatureRate = 10.0f;
+    grid.sources.push_back(source);
+    hot.addFluid(grid);
+    hot.addEmitter(makeBurstEmitter("Any", 1));
+    const VfxInstanceHandle h = world.spawn(hot, {});
+    const Quat onItsSide = Quat::fromAxisAngle(Vec3::right(), cyskalyr::kPi * 0.5f);
+    CHECK(world.setRotation(h, onItsSide));
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+    }
+    const CpuFluidSim& gas = *world.cpuFluid(h, 0);
+    Vec3 middle{};
+    f32 heat = 0.0f;
+    for (u32 c = 0; c < gas.cellCount(); ++c) {
+        const Vec3 cell{static_cast<f32>(c % 16) * 10.0f - 75.0f, static_cast<f32>(c / 16 % 16) * 10.0f - 75.0f,
+                        static_cast<f32>(c / 256) * 10.0f - 75.0f};
+        middle += cell * gas.scalars()[c].y;
+        heat += gas.scalars()[c].y;
+    }
+    middle = cyskalyr::rotate(onItsSide, middle / heat); // in the world
+    CHECK_MSG(middle.z > 5.0f && std::abs(middle.x) < 0.5f && std::abs(middle.y) < 0.5f,
+              std::to_string(middle.x) + " " + std::to_string(middle.y) + " " + std::to_string(middle.z));
+}
+
+TEST_CASE("A2: sub-emitters are born where the parent died, in an effect that turns") {
+    const WorldPos at{500.0, 2000.0, 300.0};
+    for (const bool childFirst : {false, true}) {
+        VfxWorld world;
+        const VfxInstanceHandle h = world.spawn(makeRocketSystem(SimSpace::Local, SimSpace::Local, childFirst), at);
+        VfxPlacement p = tilted();
+        for (int i = 0; i < 20; ++i) {
+            p.rotation = cyskalyr::normalize(Quat::fromAxisAngle(Vec3::up(), 0.2f) * p.rotation);
+            CHECK(place(world, h, p));
+            world.tick(kDt);
+        }
+        const f64 away = farthestFrom(world, h, childFirst ? 0u : 1u, at + WorldPos(p.toWorld({10.0f, 20.0f, 30.0f})));
+        CHECK_MSG(away < 0.1, (childFirst ? "child first: " : "") + std::to_string(away) + " cm away");
+    }
+}
+
+TEST_CASE("A2: a paused effect finds its particles where it is when it goes on") {
+    VfxSystem sys("Oriented");
+    sys.addEmitter(cyntest::makeOrientedEmitter(1));
+    sys.emitters()[0].lod.cullBehavior = CullBehavior::Pause;
+    sys.emitters()[0].lod.maxDistance = 5000.0f;
+    VfxWorld world;
+    const VfxInstanceHandle plain = world.spawn(sys, {});
+    const VfxInstanceHandle placed = world.spawn(sys, {});
+    for (int i = 0; i < 40; ++i) {
+        if (i == 10) {
+            world.setCamera(VfxCamera{.position = {10000.0, 0.0, 0.0}});
+            CHECK(place(world, placed, tilted(0.5f)));
+        } else if (i == 20) {
+            world.setCamera({});
+            CHECK(place(world, placed, tilted()));
+        }
+        world.tick(kDt);
+    }
+    const f64 gap = worstPlacement(*world.cpuSimulator(plain, 0), *world.cpuSimulator(placed, 0), tilted());
+    CHECK_MSG(gap < 0.2, std::to_string(gap) + " cm");
+}
+
+TEST_CASE("A2: the turns of the GPU steps given up are not lost") {
+    VfxSystem sys("Oriented");
+    sys.addEmitter(cyntest::makeOrientedEmitter(0, SimTarget::Gpu));
+    VfxWorldConfig cfg;
+    cfg.maxQueuedGpuTicks = 4;
+    VfxWorld world(cfg);
+    world.queueGpuFrames(true);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    VfxPlacement now;
+    Vec3 mark{100.0f, 20.0f, -30.0f}; // carried by the steps that are run
+    const Vec3 start = mark;
+    const auto run = [&] {
+        for (const GpuEmitterFrame& f : world.gpuFrames()) {
+            if ((f.constants.emitter.z & gpu::CYN_FRAME_FLAG_TURNED) != 0u) {
+                const gpu::float4 q = f.constants.turn;
+                mark = cyskalyr::rotate(Quat{q.x, q.y, q.z, q.w}, mark * f.constants.originShift.w);
+            }
+        }
+        world.consumeGpuFrames(world.tickCount());
+    };
+    for (int i = 0; i < 30; ++i) {
+        now.rotation = cyskalyr::normalize(Quat::fromAxisAngle(i % 2 == 0 ? Vec3::up() : Vec3::right(), 0.3f) * now.rotation);
+        now.scale = 1.0f + 0.1f * static_cast<f32>(i % 7);
+        CHECK(place(world, h, now));
+        world.tick(kDt);
+        if (i == 5) {
+            run();
+        } else if (i == 17) {
+            world.consumeGpuFrames(0); // nothing
+        }
+    }
+    CHECK(world.stats().droppedGpuFrames > 10u);
+    run();
+    CHECK_MSG(cyskalyr::length(mark - now.toWorld(start)) < 0.01f, std::to_string(cyskalyr::length(mark - now.toWorld(start))));
+}
+
+TEST_CASE("A2: culling follows the scale, and what is no placement is refused") {
+    VfxSystem sys("Oriented");
+    VfxEmitter e = makeBurstEmitter("Ball", 10, 100.0f);
+    e.boundsRadius = 100.0f;
+    e.lod.frustumCulling = 1;
+    e.lod.cullBehavior = CullBehavior::Pause;
+    sys.addEmitter(e);
+    VfxWorld world;
+    VfxCamera camera;
+    for (Plane& p : camera.frustum.planes) {
+        p = Plane{{0.0f, 1.0f, 0.0f}, 0.0f}; // sees what is on its right
+    }
+    world.setCamera(camera);
+    const VfxInstanceHandle h = world.spawn(sys, {0.0, -150.0, 0.0});
+    world.tick(kDt);
+    CHECK(world.emitterInfo(h, 0).culled);
+    CHECK(world.setScale(h, 2.0f));
+    world.tick(kDt);
+    CHECK(!world.emitterInfo(h, 0).culled);
+
+    const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+    const f32 inf = std::numeric_limits<f32>::infinity();
+    CHECK(!world.setScale(h, 0.0f) && !world.setScale(h, -1.0f) && !world.setScale(h, nan) && !world.setScale(h, inf));
+    CHECK(!world.setRotation(h, {0.0f, 0.0f, 0.0f, 0.0f}) && !world.setRotation(h, {nan, 0.0f, 0.0f, 1.0f}));
+    CHECK(!world.setScale({}, 1.0f) && !world.setRotation({}, Quat::identity()));
+    CHECK(world.setRotation(h, {0.0f, 0.0f, 3.0f, 0.0f})); // of any length
+    CHECK(world.instancePlacement(h) == (VfxPlacement{{0.0f, 0.0f, 1.0f, 0.0f}, 2.0f}));
+}
+
 CYN_TEST_MAIN("cynebyr_world")

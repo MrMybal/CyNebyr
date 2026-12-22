@@ -45,6 +45,7 @@ struct GpuFluidSource {
 CYN_SIZE_CHECK(GpuFluidSource, 64);
 
 // Ray-march parameters for VolumeRaymarch.slang (camera-relative render space).
+// In the axes and units of the effect: the grid is straight there, whatever the rotation and the scale of the effect.
 struct GpuVolumeRenderDesc {
     float4 gridMinCamRel;    // xyz = grid min corner relative to camera, w = cell size
     float4 gridMaxCamRel;    // xyz = grid max corner relative to camera, w = step size (cm)

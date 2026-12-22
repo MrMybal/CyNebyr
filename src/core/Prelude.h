@@ -18,6 +18,7 @@ using cysokl::u8;
 using cyskalyr::Aabb;
 using cyskalyr::Frustum;
 using cyskalyr::Plane;
+using cyskalyr::Quat;
 using cyskalyr::Vec2;
 using cyskalyr::Vec3;
 using cyskalyr::Vec4;

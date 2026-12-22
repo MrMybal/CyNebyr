@@ -63,7 +63,7 @@ struct FluidGridDesc {
     cysokl::u32 jacobiIterations = 30;
     cysokl::u32 maccormack = 0;
     cysokl::f32 maxVelocity = 5000.0f;   // CFL safety clamp (cm/s)
-    cyskalyr::Vec3 gravityDir{0.0f, 0.0f, -1.0f};
+    cyskalyr::Vec3 gravityDir{0.0f, 0.0f, -1.0f}; // in the world, however the effect is turned
     std::vector<FluidSource> sources;
 
     [[nodiscard]] bool is3D() const noexcept { return dimX > 1; }

@@ -11,6 +11,7 @@
 //     consumed by a GPU backend (CyNebyr::VulkanRunner, CyNebyr::CyveylExtension).
 
 #include "cynebyr/core/JobSystem.h"
+#include "cynebyr/core/Placement.h"
 #include "cynebyr/core/Status.h"
 #include "cynebyr/cpu/CpuParticleSim.h"
 #include "cynebyr/fluid/CpuFluidSim.h"
@@ -63,6 +64,8 @@ struct GpuEmitterFrame {
     cysokl::u32 lodLevel = 0;
     cysokl::u64 worldTick = 0;       // tick() that made this step: VfxWorld::tickCount() at that time
     cyskalyr::DVec3 simOrigin{};     // absolute position of the origin of the particles during this step
+    VfxPlacement placement{};        // of the effect during this step,
+    VfxPlacement formerPlacement{};  // and when the living particles made their last one (Local emitter)
     gpu::GpuFrameConstants constants{};
 };
 
@@ -72,7 +75,8 @@ struct GpuFluidFrame {
     cysokl::u32 fluidIndex = 0;
     cysokl::u64 worldTick = 0; // as GpuEmitterFrame::worldTick
     gpu::GpuFluidGridDesc desc{};
-    cyskalyr::Vec3 gridOriginCamRel{}; // grid min corner relative to the camera (volume ray-march)
+    cyskalyr::Vec3 gridOriginCamRel{}; // first corner of the grid relative to the camera (volume ray-march)
+    VfxPlacement placement{};          // of the effect: how the grid is turned and scaled from there
 };
 
 struct EmitterRuntimeInfo {
@@ -117,6 +121,15 @@ public:
     // Destroys the effect at the end of the tick that finishes it, after its last events.
     bool setAutoDestroy(VfxInstanceHandle h, bool enabled) noexcept;
     bool setPosition(VfxInstanceHandle h, const cyskalyr::DVec3& position);
+    // Turns the effect, or makes it larger, around its position (no rotation and 1 at first), as of the next tick.
+    // It is the same effect seen turned and `scale` times larger, at the same pace: places, directions, speeds,
+    // accelerations, sizes, fluid grids. Only gravity and wind (Gravity, Drag, FluidGridDesc::gravityDir) keep the
+    // direction they have in the world. The particles of a Local emitter turn and grow with it, living ones
+    // included; those of a World one are born turned and scaled, then stay as they are, and the modules that hold a
+    // place in the world keep it. The LOD distances are not scaled. false for an invalid handle, or a value that is
+    // not a rotation / not a finite scale above 0.
+    bool setRotation(VfxInstanceHandle h, const cyskalyr::Quat& rotation) noexcept;
+    bool setScale(VfxInstanceHandle h, cysokl::f32 scale) noexcept;
     Status setParam(VfxInstanceHandle h, std::string_view name, cyskalyr::Vec4 value);
     [[nodiscard]] VfxSystem* system(VfxInstanceHandle h) noexcept;
     [[nodiscard]] const VfxSystem* system(VfxInstanceHandle h) const noexcept;
@@ -155,6 +168,7 @@ public:
     [[nodiscard]] cyskalyr::DVec3 simulationOrigin(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
     void bindVelocityField(VfxInstanceHandle h, cysokl::u32 emitterIndex, const IVfxVelocityField* field) noexcept;
     [[nodiscard]] cyskalyr::DVec3 instancePosition(VfxInstanceHandle h) const noexcept;
+    [[nodiscard]] VfxPlacement instancePlacement(VfxInstanceHandle h) const noexcept; // its rotation and scale
     [[nodiscard]] const VfxWorldStats& stats() const noexcept { return stats_; }
 
 private:

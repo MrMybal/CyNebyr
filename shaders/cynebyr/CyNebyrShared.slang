@@ -156,6 +156,13 @@ float3 cynCross(float3 a, float3 b)
     return float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
 
+// Unit quaternion (== cyskalyr::rotate).
+float3 cynRotate(float4 q, float3 v)
+{
+    float3 t = cynCross(q.xyz, v) * 2.0;
+    return v + (t * q.w + cynCross(q.xyz, t));
+}
+
 float3 cynNormalizeSafe(float3 v)
 {
     float len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);

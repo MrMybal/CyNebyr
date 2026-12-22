@@ -144,6 +144,72 @@ uint cynParamU(uint slot)
     return asuint(gParams[slot].x);
 }
 
+// ---- Rotation and scale of the effect (== cynebyr::VfxPlacement) ------------------------------
+bool cynPlaced()
+{
+    return (gFrame.emitter.z & CYN_FRAME_FLAG_PLACED) != 0u;
+}
+
+// Whether the modules work in the axes and units of the effect (Local emitter), or in those of the world.
+bool cynPlacedModules()
+{
+    return (gFrame.emitter.z & CYN_FRAME_FLAG_PLACED_MODULES) != 0u;
+}
+
+float cynScale()
+{
+    return cynPlaced() ? gFrame.emitterOrigin.w : 1.0;
+}
+
+// Place relative to the effect, direction or speed: of the effect -> in the world.
+float3 cynToWorld(float3 v)
+{
+    return cynPlaced() ? cynRotate(gFrame.rotation, v * gFrame.emitterOrigin.w) : v;
+}
+
+float3 cynTurnBack(float3 v)
+{
+    return cynRotate(float4(0.0 - gFrame.rotation.xyz, gFrame.rotation.w), v);
+}
+
+float3 cynToEffect(float3 v)
+{
+    return cynPlaced() ? cynTurnBack(v) / gFrame.emitterOrigin.w : v;
+}
+
+// In the simulation -> where the modules work, scale of the lengths they hold there without a place, and
+// directions of the world (gravity, wind).
+float3 cynToModules(float3 v)
+{
+    return cynPlacedModules() ? cynToEffect(v) : v;
+}
+
+float cynFreeScale()
+{
+    return cynPlacedModules() ? 1.0 : cynScale();
+}
+
+float3 cynOfWorld(float3 v)
+{
+    return cynPlacedModules() ? cynTurnBack(v) : v * cynScale();
+}
+
+// What the living particles of a Local emitter turn by, as the effect did since their last step.
+float3 cynFollow(float3 v)
+{
+    return (gFrame.emitter.z & CYN_FRAME_FLAG_TURNED) != 0u ? cynRotate(gFrame.turn, v * gFrame.originShift.w) : v;
+}
+
+float cynGrowth()
+{
+    return (gFrame.emitter.z & CYN_FRAME_FLAG_TURNED) != 0u ? gFrame.originShift.w : 1.0;
+}
+
+float3 cynEventFollow(float3 v)
+{
+    return (gFrame.emitter.z & CYN_FRAME_FLAG_EVENTS_TURNED) != 0u ? cynRotate(gFrame.eventTurn, v * gFrame.parentToSim.w) : v;
+}
+
 // ---- Slot management ---------------------------------------------------------------------------
 void cynRuntimeBeginFrame()
 {

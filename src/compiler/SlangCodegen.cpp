@@ -329,9 +329,9 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float3 dir = float3(0.0 - u, sq * cos(phi), sq * sin(phi));");
             s.line("float r = " + P.ui("surfaceOnly") + " != 0u ? " + P.f("radius") + " : " + P.f("radius") +
                    " * pow(" + rng(2) + ", 1.0 / 3.0);");
-            s.line("p.position = origin + " + P.v3("center") + " + dir * r;");
-            s.line("p.velocity = p.velocity + dir * cynLerp(" + P.f("radialSpeedMin") + ", " + P.f("radialSpeedMax") +
-                   ", " + rng(3) + ");");
+            s.line("p.position = origin + cynToWorld(" + P.v3("center") + ") + cynToWorld(dir * r);");
+            s.line("p.velocity = p.velocity + cynToWorld(dir * cynLerp(" + P.f("radialSpeedMin") + ", " + P.f("radialSpeedMax") +
+                   ", " + rng(3) + "));");
             break;
         case ModuleType::InitCone:
             s.line("float3 axis = cynNormalizeSafe(" + P.v3("axis") + ");");
@@ -343,14 +343,14 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float3 t = cynNormalizeSafe(cynCross(axis, up));");
             s.line("float3 b = cynCross(t, axis);");
             s.line("float3 dir = t * (st * cos(phi)) + axis * ct + b * (st * sin(phi));");
-            s.line("p.position = origin + " + P.v3("apex") + ";");
-            s.line("p.velocity = p.velocity + dir * cynLerp(" + P.f("speedMin") + ", " + P.f("speedMax") + ", " +
-                   rng(2) + ");");
+            s.line("p.position = origin + cynToWorld(" + P.v3("apex") + ");");
+            s.line("p.velocity = p.velocity + cynToWorld(dir * cynLerp(" + P.f("speedMin") + ", " + P.f("speedMax") + ", " +
+                   rng(2) + "));");
             break;
         case ModuleType::InitBox:
             s.line("float3 r = float3(0.0 - (" + rng(2) + " * 2.0 - 1.0), " + rng(0) + " * 2.0 - 1.0, " + rng(1) +
                    " * 2.0 - 1.0);");
-            s.line("p.position = origin + " + P.v3("center") + " + r * " + P.v3("extents") + ";");
+            s.line("p.position = origin + cynToWorld(" + P.v3("center") + ") + cynToWorld(r * " + P.v3("extents") + ");");
             break;
         case ModuleType::InitMeshSurface: {
             const u32 slot = P.slot("triangles");
@@ -370,15 +370,15 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("float3 a = gAux[auxBase + lo * 3u].xyz;");
             s.line("float3 b = gAux[auxBase + lo * 3u + 1u].xyz;");
             s.line("float3 c = gAux[auxBase + lo * 3u + 2u].xyz;");
-            s.line("p.position = origin + a + (c - a) * r1 + (b - a) * r2;");
-            s.line("p.velocity = p.velocity + cynNormalizeSafe(cynCross(b - a, c - a)) * " + P.f("normalSpeed") + ";");
+            s.line("p.position = origin + cynToWorld(a) + cynToWorld((c - a) * r1) + cynToWorld((b - a) * r2);");
+            s.line("p.velocity = p.velocity + cynToWorld(cynNormalizeSafe(cynCross(b - a, c - a)) * " + P.f("normalSpeed") + ");");
             s.close();
             break;
         }
         case ModuleType::InitVelocity:
             s.line("float3 r = float3(0.0 - (" + rng(2) + " * 2.0 - 1.0), " + rng(0) + " * 2.0 - 1.0, " + rng(1) +
                    " * 2.0 - 1.0);");
-            s.line("p.velocity = p.velocity + " + P.v3("velocity") + " + r * " + P.v3("randomness") + ";");
+            s.line("p.velocity = p.velocity + cynToWorld(" + P.v3("velocity") + ") + cynToWorld(r * " + P.v3("randomness") + ");");
             break;
         case ModuleType::InitLifetime:
             s.line("p.lifetime = cynLerp(" + P.f("min") + ", " + P.f("max") + ", " + rng(0) + ");");
@@ -401,6 +401,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         }
         s.close();
     }
+    if (hasSize) s.line("p.size = p.size * cynScale();");
     s.line("return p;");
     s.close();
     s.line();
@@ -410,7 +411,15 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.line("float dt = gFrame.time.x;");
     s.line("float time = gFrame.time.y;");
     s.line("p.position = p.position - gFrame.originShift.xyz; // floating origin rebase");
+    s.line("p.position = cynFollow(p.position); // the effect turned, its particles with it");
+    s.line("p.velocity = cynFollow(p.velocity);");
+    if (hasSize) s.line("p.size = p.size * cynGrowth();");
     s.line("p.age = p.age + dt;");
+    s.line("float3 simPosition = p.position;");
+    s.line("float3 simVelocity = p.velocity;");
+    s.line("p.position = cynToModules(p.position);");
+    s.line("p.velocity = cynToModules(p.velocity);");
+    s.line("float3 formerVelocity = p.velocity;");
     for (const u32 i : order) {
         const VfxModule& m = e.graph[i];
         if (moduleStage(m) != ModuleStage::Update || moduleType(m) == ModuleType::KillBox) {
@@ -420,15 +429,15 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         s.open("// " + std::string(moduleName(m)) + "#" + std::to_string(i));
         switch (moduleType(m)) {
         case ModuleType::Gravity:
-            s.line("p.velocity = cynAccelerate(p.velocity, " + P.v3("acceleration") + ", dt);");
+            s.line("p.velocity = cynAccelerate(p.velocity, cynOfWorld(" + P.v3("acceleration") + "), dt);");
             break;
         case ModuleType::Drag:
-            s.line("p.velocity = cynDrag(p.velocity, " + P.v3("wind") + ", cynClamp01(" + P.f("coefficient") + " * dt));");
+            s.line("p.velocity = cynDrag(p.velocity, cynOfWorld(" + P.v3("wind") + "), cynClamp01(" + P.f("coefficient") + " * dt));");
             break;
         case ModuleType::CurlNoise3D:
-            s.line("float sdt = " + P.f("strength") + " * dt;");
+            s.line("float sdt = " + P.f("strength") + " * cynFreeScale() * dt;");
             s.line("float3 sc = " + P.v3("scroll") + " * time;");
-            s.line("float fq = " + P.f("frequency") + ";");
+            s.line("float fq = " + P.f("frequency") + " / cynFreeScale();");
             s.line("float3 q = float3(p.position.x * fq + sc.x, p.position.y * fq + sc.y, p.position.z * fq + sc.z);");
             s.line("float3 cv = cynCurlWorld(q);");
             s.line("p.velocity = float3(p.velocity.x + cv.x * sdt, p.velocity.y + cv.y * sdt, p.velocity.z + cv.z * sdt);");
@@ -454,8 +463,10 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         case ModuleType::SampleFluidVelocity: {
             const u32 slot = P.slot("_fluidGrid");
             s.open("if ((gFrame.emitter.z & CYN_FRAME_FLAG_FLUID_VALID) != 0u)");
+            s.line("float3 at = p.position - gFrame.systemToSim.xyz;");
             s.line("float3 uf = cynSampleFluidVelocity(asuint(cynP(" + u(slot) + ")), cynP(" + u(slot + 1) + ").w, cynP(" +
-                   u(slot + 1) + ").xyz, p.position - gFrame.systemToSim.xyz);");
+                   u(slot + 1) + ").xyz, cynPlacedModules() ? at : cynToEffect(at));");
+            s.line("uf = cynPlacedModules() ? uf : cynToWorld(uf);");
             s.line("float k = cynClamp01(" + P.f("strength") + " * dt);");
             s.line("p.velocity = float3(p.velocity.x + (uf.x - p.velocity.x) * k, p.velocity.y + (uf.y - p.velocity.y) * k, "
                    "p.velocity.z + (uf.z - p.velocity.z) * k);");
@@ -480,6 +491,8 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         }
         s.close();
     }
+    s.line("p.position = simPosition;");
+    s.line("p.velocity = cynPlacedModules() ? simVelocity + cynToWorld(p.velocity - formerVelocity) : p.velocity;");
     s.line("p.position = float3(p.position.x + p.velocity.x * dt, p.position.y + p.velocity.y * dt, p.position.z + p.velocity.z * dt);");
     bool anyCollision = false;
     for (const u32 i : order) {
@@ -496,9 +509,11 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("// " + std::string(moduleName(m)) + "#" + std::to_string(i));
             switch (moduleType(m)) {
             case ModuleType::PlaneCollision:
-                s.line("cynPlaneCollide(p.position, p.velocity, " + P.v3("normal") + ", " + P.f("offset") +
-                       " - dot(gFrame.worldToSim.xyz, " + P.v3("normal") + "), " +
-                       P.f("radius") + ", " + P.f("restitution") + ", " + P.f("friction") + ", col);");
+                s.line("float3 planeNormal" + u(i) + " = cynPlacedModules() ? cynRotate(gFrame.rotation, " + P.v3("normal") + ") : " +
+                       P.v3("normal") + ";");
+                s.line("cynPlaneCollide(p.position, p.velocity, planeNormal" + u(i) + ", " + P.f("offset") +
+                       " * (cynPlacedModules() ? cynScale() : 1.0) - dot(gFrame.worldToSim.xyz, planeNormal" + u(i) + "), " +
+                       P.f("radius") + " * cynScale(), " + P.f("restitution") + ", " + P.f("friction") + ", col);");
                 break;
             case ModuleType::DepthCollision:
                 s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_DEPTH_VALID) != 0u) cynDepthCollide(p.position, p.velocity, dt, " +
@@ -510,7 +525,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
                 break;
             case ModuleType::RayQueryCollision:
                 s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_TLAS_VALID) != 0u) cynRayQueryCollide(p.position, p.velocity, dt, " +
-                       P.f("radius") + ", " + P.f("restitution") + ", " + P.f("friction") + ", col);");
+                       P.f("radius") + " * cynScale(), " + P.f("restitution") + ", " + P.f("friction") + ", col);");
                 break;
             default: break;
             }
@@ -527,8 +542,8 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         s.open("// KillBox#" + std::to_string(i));
         s.line("float3 bmin = " + P.v3("boxMin") + " + gFrame.worldToSim.xyz;");
         s.line("float3 bmax = " + P.v3("boxMax") + " + gFrame.worldToSim.xyz;");
-        s.line("bool inside = p.position.x >= bmin.x && p.position.x <= bmax.x && p.position.y >= bmin.y && "
-               "p.position.y <= bmax.y && p.position.z >= bmin.z && p.position.z <= bmax.z;");
+        s.line("float3 at = cynToModules(p.position);");
+        s.line("bool inside = at.x >= bmin.x && at.x <= bmax.x && at.y >= bmin.y && at.y <= bmax.y && at.z >= bmin.z && at.z <= bmax.z;");
         s.line("if (inside == (" + P.ui("killInside") + " != 0u)) dead = true;");
         s.close();
     }
@@ -560,7 +575,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.line("CYN_ATOMIC_ADD_NORET(gCounters, CYN_COUNTER_COLLISIONS, 1u);");
     if (onCollision != nullptr) {
         const ParamRef P{pl, onCollisionIdx};
-        s.line("if (col.speed >= " + P.f("minImpactSpeed") + ") cynEmitEvent(CYN_EVENT_COLLISION, CYN_COUNTER_EVENTS_COLLISION, " +
+        s.line("if (col.speed >= " + P.f("minImpactSpeed") + " * cynScale()) cynEmitEvent(CYN_EVENT_COLLISION, CYN_COUNTER_EVENTS_COLLISION, " +
                P.ui("maxPerFrame") + ", p.id, p.position, p.age, p.velocity, col.speed, col.normal, p.lifetime);");
     }
     s.close();
@@ -607,8 +622,8 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         s.line("uint j = k - spawnable;");
         s.line("GpuVfxEvent ev = gEventsIn[j / max(gFrame.eventSpawn.x, 1u)];");
         s.line("id = gFrame.eventSpawn.w + j;");
-        s.line("origin = ev.positionAge.xyz + gFrame.parentToSim.xyz;");
-        s.line("inherit = ev.velocitySpeed.xyz * gFrame.eventSpawnParams.x;");
+        s.line("origin = cynEventFollow(ev.positionAge.xyz) + gFrame.parentToSim.xyz;");
+        s.line("inherit = cynEventFollow(ev.velocitySpeed.xyz) * gFrame.eventSpawnParams.x;");
         s.close();
     }
     s.line("Particle p = cynInitParticle(id, origin, inherit);");
@@ -632,7 +647,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.line();
 
     // ---- Entry points: renderers ----
-    const std::string sizeExpr = std::string(hasSize ? "p.size" : "CYN_DEFAULT_PARTICLE_SIZE") + " * " + (hasScale ? "p.sizeScale" : "1.0");
+    const std::string sizeExpr = std::string(hasSize ? "p.size" : "CYN_DEFAULT_PARTICLE_SIZE * cynScale()") + " * " + (hasScale ? "p.sizeScale" : "1.0");
     const std::string colorExpr = hasColor ? "p.color" : "float4(1.0, 1.0, 1.0, 1.0)";
     const std::string rotExpr = hasRot ? "p.rotation" : "0.0";
     for (u32 i = 0; i < e.graph.size(); ++i) {
@@ -650,10 +665,10 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("[shader(\"fragment\")]");
             if (options_.spriteMotionVectors) {
                 s.open("CynSpriteTargets fsSprite(CynSpriteVaryings v)");
-                s.line("return cynShadeSprite(v, " + P.f("softness") + ");");
+                s.line("return cynShadeSprite(v, " + P.f("softness") + " * cynScale());");
             } else {
                 s.open("float4 fsSprite(CynSpriteVaryings v) : SV_Target0");
-                s.line("return cynShadeSprite(v, " + P.f("softness") + ").color;");
+                s.line("return cynShadeSprite(v, " + P.f("softness") + " * cynScale()).color;");
             }
             s.close();
             entry("vsSprite", ShaderStage::Vertex, 0);
