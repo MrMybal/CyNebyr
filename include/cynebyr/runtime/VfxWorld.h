@@ -66,6 +66,7 @@ struct GpuEmitterFrame {
     cyskalyr::DVec3 simOrigin{};     // absolute position of the origin of the particles during this step
     VfxPlacement placement{};        // of the effect during this step,
     VfxPlacement formerPlacement{};  // and when the living particles made their last one (Local emitter)
+    cysokl::u32 onceSpawned = 0;     // of constants.frame.y, those asked for again if this step is given up
     gpu::GpuFrameConstants constants{};
 };
 
@@ -116,7 +117,8 @@ public:
     // Whether the effect is over, as of the last tick: nothing more can be born (rates, bursts, events) and nothing is
     // left, neither particles nor smoke. Also true once it is destroyed. A looping effect never is, unless the game
     // sets its rates to 0; nor is one paused by its distance (CullBehavior::Pause), which goes on later. On the GPU
-    // the particles are not counted: they are gone when the last ones that may exist have lived their time.
+    // the particles are not counted: they are gone when the last ones that may exist have lived their time. The time
+    // of the steps given up (queueGpuFrames) is not lived, but no effect waits for it longer than the life of a particle.
     [[nodiscard]] bool isFinished(VfxInstanceHandle h) const noexcept;
     // Destroys the effect at the end of the tick that finishes it, after its last events.
     bool setAutoDestroy(VfxInstanceHandle h, bool enabled) noexcept;

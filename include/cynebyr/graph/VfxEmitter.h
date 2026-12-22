@@ -64,6 +64,7 @@ struct EmitterSpawnState {
     std::array<cysokl::u32, kMaxBurstModules> burstsFired{};
     bool finished = false;
     cysokl::f64 preciseTime = 0.0; // see advanceClock()
+    cysokl::u32 onceSpawned = 0;   // of the last step, the particles of the bursts that do not come again
 
     void reset() noexcept { *this = EmitterSpawnState{}; }
 };
@@ -90,8 +91,9 @@ inline constexpr cysokl::f32 kMinBurstInterval = 1.0e-4f;
 inline constexpr cysokl::f32 kMinLoopDuration = 1.0e-4f;
 
 // Advances `state` by dt and returns the number of particles to spawn this frame.
-// `rateScale` = LOD x budget multiplier applied to continuous rates (bursts are scaled too).
-// Held at 0xFFFFFFFF.
+// `rateScale` = LOD x budget multiplier applied to continuous rates (bursts are scaled too, and keep a particle).
+// At 0, a burst that does not come again (not repeated for ever, emitter not looping) waits for a scale above 0, for
+// as long as its particles would have lived. The result is held at 0xFFFFFFFF.
 [[nodiscard]] cysokl::u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, cysokl::f32 dt,
                                        cysokl::f32 rateScale) noexcept;
 

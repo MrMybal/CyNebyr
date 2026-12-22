@@ -1625,4 +1625,114 @@ TEST_CASE("B18: a killed GPU emitter clears its particles once, at the first ste
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// B19: an explosion that could not have its particles in time never had them.
+TEST_CASE("B19: an explosion asked for while the budget is reached comes when there is room") {
+    VfxWorldConfig cfg;
+    cfg.maxCpuParticles = 1000;
+    cfg.autoDestroy = true;
+    VfxWorld world(cfg);
+    (void)world.spawn(only(makeBurstEmitter("Crowd", 1000, 0.5f, 2000)), {});
+    world.tick(kDt);
+    const VfxInstanceHandle h = world.spawn(only(makeBurstEmitter("Explosion", 50, 2.0f)), {});
+    const VfxInstanceHandle brief = world.spawn(only(makeBurstEmitter("Flash", 50, 0.1f)), {}); // over before there is room
+    world.tick(kDt);
+    CHECK(world.cpuSimulator(h, 0)->aliveCount() == 0u);
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(world.system(brief) == nullptr);
+    CHECK(world.system(h) != nullptr && world.cpuSimulator(h, 0)->aliveCount() == 50u);
+    for (int i = 0; i < 120; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(world.system(h) == nullptr);
+}
+
+TEST_CASE("B19: an effect too far for any particle is over after their time") {
+    for (const bool gpuToo : {false, true}) {
+        const VfxSystem sys = only(makeBurstEmitter("Explosion", 50, 1.0f));
+        VfxWorldConfig cfg;
+        cfg.autoDestroy = true;
+        VfxWorld world(cfg);
+        world.setCamera(VfxCamera{.position = {50000.0, 0.0, 0.0}}); // level 3
+        const VfxInstanceHandle h = world.spawn(gpuToo ? onGpu(sys) : sys, {});
+        for (int i = 0; i < 50; ++i) {
+            world.tick(kDt);
+        }
+        CHECK(world.system(h) != nullptr);
+        for (int i = 0; i < 30; ++i) {
+            world.tick(kDt);
+        }
+        CHECK(world.system(h) == nullptr);
+    }
+}
+
+// The same loss on the GPU, when the step of the burst is given up because nobody runs the steps.
+TEST_CASE("B19: the bursts of the GPU steps given up come with the next ones") {
+    VfxEmitter e = makeBurstEmitter("Explosion", 50, 1.0f);
+    e.target = SimTarget::Gpu;
+    e.add(SpawnBurst{0.05f, 7u, 0.0f, 1u});
+    e.add(SpawnRate{60.0f});
+    e.add(SpawnBurst{0.0f, 3u, 0.1f, 0u}); // comes again
+    e.duration = 0.2f;
+    e.looping = 0;
+    for (const int idle : {0, 30, 600}) { // ticks without rendering
+        VfxWorldConfig cfg;
+        cfg.maxQueuedGpuTicks = 4;
+        cfg.autoDestroy = true;
+        VfxWorld world(cfg);
+        world.queueGpuFrames(true);
+        const VfxInstanceHandle h = world.spawn(only(e), {});
+        for (int i = 0; i < idle; ++i) {
+            world.tick(kDt);
+        }
+        CHECK((world.system(h) == nullptr) == (idle == 600)); // nothing waits for ever
+        std::vector<bool> ids(4096, false);
+        u32 born = 0;
+        u32 twice = 0;
+        for (int i = 0; i < 30; ++i) {
+            world.tick(kDt);
+            for (const GpuEmitterFrame& f : world.gpuFrames()) {
+                born += f.constants.frame.y;
+                for (u32 k = 0; k < f.constants.frame.y; ++k) {
+                    const u32 id = f.constants.frame.z + k;
+                    twice += id >= ids.size() || ids[id] ? 1u : 0u;
+                    if (id < ids.size()) {
+                        ids[id] = true;
+                    }
+                }
+            }
+            world.consumeGpuFrames(world.tickCount());
+        }
+        CHECK(twice == 0u);
+        const u32 expected = idle == 0 ? 57u + 12u + 6u : idle == 30 ? 57u : 0u; // the rate and the last burst are not made up for
+        CHECK_MSG(born >= expected && born <= expected + 4u, std::to_string(idle) + ": " + std::to_string(born));
+    }
+    // Killed by the distance before it was run: it does not come back.
+    VfxEmitter killed = makeBurstEmitter("Killed", 50, 10.0f);
+    killed.target = SimTarget::Gpu;
+    killed.lod.maxDistance = 5000.0f;
+    killed.lod.cullBehavior = CullBehavior::Kill;
+    for (const bool kill : {false, true}) {
+        VfxWorldConfig cfg;
+        cfg.maxQueuedGpuTicks = 4;
+        VfxWorld world(cfg);
+        world.queueGpuFrames(true);
+        (void)world.spawn(only(killed), {});
+        world.tick(kDt);
+        world.setCamera(VfxCamera{.position = {kill ? 10000.0 : 0.0, 0.0, 0.0}});
+        world.tick(kDt);
+        world.setCamera({});
+        u32 born = 0;
+        for (int i = 0; i < 20; ++i) {
+            world.tick(kDt);
+        }
+        for (const GpuEmitterFrame& f : world.gpuFrames()) {
+            born += f.constants.frame.y;
+        }
+        CHECK_MSG(born == (kill ? 0u : 50u), std::to_string(born));
+    }
+}
+
 CYN_TEST_MAIN("cynebyr_world")

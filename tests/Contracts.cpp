@@ -318,6 +318,95 @@ TEST_CASE("B16: the bursts of every loop are fired, whatever the step") {
     }
 }
 
+// B19: a burst whose time came while nothing could be born (budget reached, effect too far) was lost for good.
+TEST_CASE("B19: a burst that does not come again waits, for as long as its particles would have lived") {
+    constexpr f32 kStep = 1.0f / 60.0f;
+    VfxEmitter once;
+    once.add(InitLifetime{0.5f, 1.0f});
+    once.add(SpawnBurst{0.1f, 20u, 0.0f, 1u});
+    VfxEmitter shots = once;
+    *shots.graph.find<SpawnBurst>() = SpawnBurst{0.1f, 5u, 0.05f, 4u};
+    VfxEmitter brief = once; // over before the burst can be fired
+    brief.duration = 0.2f;
+    brief.looping = 0;
+    VfxEmitter late = once;
+    late.startDelay = 0.2f;
+    const std::pair<const char*, const VfxEmitter*> all[] = {{"once", &once}, {"shots", &shots}, {"brief", &brief}, {"late", &late}};
+    for (const auto& [which, e] : all) {
+        for (const f32 age : {0.0f, 2000.0f}) { // f64 beyond 1024 s
+            for (const int held : {0, 30, 60, 120}) { // steps
+                VfxEmitter emitter = *e;
+                emitter.startDelay += age;
+                EmitterSpawnState s;
+                s.time = age;
+                u32 during = 0;
+                u32 after = 0;
+                for (int i = 0; i < held; ++i) {
+                    during += advanceSpawnTimeline(emitter, s, kStep, 0.0f);
+                }
+                CHECK(during == 0u);
+                const std::string name = std::string(which) + ", held for " + std::to_string(held) + " steps after " + std::to_string(age);
+                CHECK_MSG(spawnTimelineOver(emitter, s) == (held == 120), name); // 1 s after the last shot at 0.3 s
+                for (int i = 0; i < 60; ++i) {
+                    after += advanceSpawnTimeline(emitter, s, kStep, 1.0f);
+                }
+                CHECK_MSG(after == (held == 120 ? 0u : 20u), name + ": " + std::to_string(after));
+                CHECK_MSG(spawnTimelineOver(emitter, s), name);
+            }
+        }
+    }
+    // One that comes again goes on with its rhythm, without what it missed.
+    VfxEmitter endless = once;
+    *endless.graph.find<SpawnBurst>() = SpawnBurst{0.0f, 5u, 0.1f, 0u};
+    VfxEmitter looping = once;
+    looping.duration = 0.1f;
+    looping.looping = 1;
+    *looping.graph.find<SpawnBurst>() = SpawnBurst{0.0f, 5u, 0.0f, 1u};
+    for (const VfxEmitter& e : {endless, looping}) {
+        EmitterSpawnState s;
+        for (int i = 0; i < 40; ++i) {
+            CHECK(advanceSpawnTimeline(e, s, 0.025f, 0.0f) == 0u);
+        }
+        u32 after = 0;
+        for (int i = 0; i < 40; ++i) {
+            after += advanceSpawnTimeline(e, s, 0.025f, 1.0f);
+        }
+        CHECK_MSG(after >= 45u && after <= 55u, std::to_string(after));
+    }
+    // Shots that fall on the end of the emitter, however rounded.
+    for (int tenths = 1; tenths < 40; ++tenths) {
+        VfxEmitter e = once;
+        e.looping = 0;
+        e.duration = static_cast<f32>(tenths) * 0.1f;
+        *e.graph.find<SpawnBurst>() = SpawnBurst{0.0f, 1u, 0.1f, static_cast<u32>(tenths) + 1u};
+        for (const f32 scale : {0.0f, 1.0f}) {
+            EmitterSpawnState s;
+            u32 total = 0;
+            for (int i = 0; i < 6 * tenths + 90; ++i) {
+                total += advanceSpawnTimeline(e, s, kStep, scale);
+            }
+            CHECK_MSG(s.finished && spawnTimelineOver(e, s), std::to_string(tenths) + " shots at " + std::to_string(scale));
+            CHECK_MSG(scale == 0.0f ? total == 0u : total + 1u >= static_cast<u32>(tenths) + 1u, std::to_string(total));
+        }
+    }
+    // A step longer than the lives loses nothing.
+    EmitterSpawnState s;
+    CHECK(advanceSpawnTimeline(once, s, 5.0f, 1.0f) == 20u);
+}
+
+TEST_CASE("B19: a burst made smaller by the distance or the budget keeps a particle") {
+    VfxEmitter e;
+    e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
+    e.add(SpawnBurst{0.0f, 100u, 0.0f, 1u});
+    e.add(SpawnBurst{0.0f, 0u, 0.0f, 1u});
+    for (const f32 scale : {0.25f, 0.001f}) {
+        EmitterSpawnState s;
+        const u32 expected = scale == 0.25f ? 26u : 2u;
+        const u32 got = advanceSpawnTimeline(e, s, 1.0f / 60.0f, scale);
+        CHECK_MSG(got == expected, std::to_string(got) + " for " + std::to_string(expected));
+    }
+}
+
 TEST_CASE("B15: the shots counted at once are those counted one by one") {
     u32 seed = 1u;
     const auto next = [&seed] { return static_cast<f32>(seed = seed * 1664525u + 1013904223u) / 4294967296.0f; };

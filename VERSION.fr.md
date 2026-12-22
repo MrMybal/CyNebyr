@@ -179,6 +179,13 @@ ces notes ne constituent pas un inventaire de chaque bug.
   figées quand l'effet   était de nouveau à portée. Le premier pas qui suit porte l'ordre
   (`CYN_FRAME_FLAG_CLEAR`, lu par les shaders générés,   à régénérer) ; un moteur de rendu n'a rien
   à faire. Un effet simulé au ralenti (`TickLowRate`) est dessiné à chaque   image, depuis B9.
+- Une rafale qui ne revient pas n'est plus perdue quand son heure vient alors que rien ne peut
+  naître (B19) : budget   processeur atteint, effet à un niveau de détail dont le `spawnRateScale`
+  est 0. Elle attend, aussi longtemps que ses   particules auraient vécu, et l'effet aussi avant
+  `isFinished()` ; les rafales qui reviennent gardent leur rythme. De   même pour les rafales des
+  pas de la carte abandonnés faute d'être joués (`maxQueuedGpuTicks`), qui viennent avec le   pas
+  suivant (`GpuEmitterFrame::onceSpawned`). Une rafale réduite par la distance ou le budget garde au
+  moins une   particule.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

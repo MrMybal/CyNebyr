@@ -34,6 +34,8 @@ struct VfxWorld::EmitterRuntime {
     u32 stillTicks = 0;    // for how many ticks nothing is left, nor to come but from events
     f32 sinceSpawn = 0.0f; // GPU: simulated time since a particle may have been born last,
     f32 longestLife = 0.0f; // and the longest life of those born until then
+    f32 givenUp = 0.0f;     // GPU: time of the steps given up since the timeline had particles born last,
+    u32 bornAgain = 0;      // and what the bursts of these steps still have to give
 
     // What planEmitter() decided for the simulator, done by runPlan().
     enum class Plan : u8 { Nothing, Step, Clear };
@@ -513,7 +515,19 @@ void VfxWorld::dropGpuFrames(u64 upToTick) {
         const gpu::float4 shift = f->constants.originShift;
         Instance* inst = find(f->instance);
         if (inst != nullptr) { // they did not live this time
-            inst->emitters[f->emitterIndex].sinceSpawn -= f->constants.time.x;
+            EmitterRuntime& rt = inst->emitters[f->emitterIndex];
+            const bool waits = rt.givenUp <= rt.longestLife;
+            if (waits) {
+                rt.givenUp += f->constants.time.x;
+                rt.sinceSpawn -= f->constants.time.x;
+            }
+            const auto kills = [&](const GpuEmitterFrame& n) {
+                return n.instance == f->instance && n.emitterIndex == f->emitterIndex &&
+                       (n.constants.emitter.z & gpu::CYN_FRAME_FLAG_CLEAR) != 0u;
+            };
+            if (waits && f->onceSpawned != 0 && !rt.clear && std::none_of(kept, gpuFrames_.end(), kills)) {
+                rt.bornAgain += cyskalyr::min(f->onceSpawned, 0xFFFFFFFFu - rt.bornAgain);
+            }
         }
         const auto next = std::find_if(kept, gpuFrames_.end(), [&](const GpuEmitterFrame& n) {
             return n.instance == f->instance && n.emitterIndex == f->emitterIndex;
@@ -784,6 +798,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
                 rt.plan = EmitterRuntime::Plan::Clear;
             } else {
                 rt.clear = true;
+                rt.bornAgain = 0;
             }
             return;
         case CullBehavior::TickLowRate:
@@ -801,7 +816,13 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     info.simOrigin = e.space == SimSpace::World ? worldSpaceOrigin(inst) : inst.position;
 
     // ---- timeline ----
-    const u32 spawnCount = advanceSpawnTimeline(e, rt.spawn, stepDt, info.rateScale);
+    u32 spawnCount = advanceSpawnTimeline(e, rt.spawn, stepDt, info.rateScale);
+    if (spawnCount != 0) {
+        rt.givenUp = 0.0f;
+    }
+    const u32 again = cyskalyr::min(rt.bornAgain, 0xFFFFFFFFu - spawnCount);
+    rt.bornAgain = 0;
+    spawnCount += again;
     const u32 spawnBase = rt.spawn.nextParticleId;
     rt.spawn.nextParticleId += spawnCount;
     const u32 eventBase = rt.spawn.nextParticleId;
@@ -882,6 +903,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         f.simOrigin = info.simOrigin;
         f.placement = placement;
         f.formerPlacement = formerPlacement;
+        f.onceSpawned = again + cyskalyr::min(rt.spawn.onceSpawned, 0xFFFFFFFFu - again);
         gpu::GpuFrameConstants& c = f.constants;
         c.time = {stepDt, rt.spawn.time, info.rateScale, stepDt > 0.0f ? 1.0f / stepDt : 0.0f};
         c.frame = {tick, spawnCount, spawnBase, e.capacity};

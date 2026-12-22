@@ -164,6 +164,13 @@ a bug-by-bug inventory.
   (`CYN_FRAME_FLAG_CLEAR`, read by the generated shaders, which   are to be generated again); a
   backend has nothing to do. An effect stepped at a low rate (`TickLowRate`) is drawn at   every
   frame, since B9.
+- A burst that does not come again is no longer lost when its time comes while nothing can be born
+  (B19): CPU budget   reached, effect at a level of detail whose `spawnRateScale` is 0. It waits,
+  for as long as its particles would have   lived, and so does the effect before `isFinished()`; the
+  bursts that come again go on with their rhythm. So do the   bursts of the GPU steps given up
+  because nobody ran them (`maxQueuedGpuTicks`), which come with the next step
+  (`GpuEmitterFrame::onceSpawned`). A burst made smaller by the distance or the budget keeps one
+  particle at the least.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
