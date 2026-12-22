@@ -57,6 +57,7 @@ struct CpuStepContext {
     cysokl::u32 spawnCount = 0;           // timeline spawns this frame
     cysokl::u32 spawnBaseId = 0;          // first particle id of the timeline spawns
     cysokl::u32 eventSpawnBaseId = 0;     // first particle id of event spawns (SpawnFromEvents)
+    cysokl::u32 eventSpawnIds = 0xFFFFFFFFu; // how many ids are kept for them: no more are born
     cyskalyr::Vec3 spawnOrigin{};           // emitter origin in simulation space
     cyskalyr::Vec3 originShift{};           // floating-origin delta subtracted from every particle
     cyskalyr::DVec3 simOrigin{};         // absolute position of the simulation-space origin (physics hook, places of a World emitter)

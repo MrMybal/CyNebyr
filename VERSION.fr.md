@@ -200,6 +200,16 @@ ces notes ne constituent pas un inventaire de chaque bug.
   comptent les effets créés   à la même place : la poignée d'un effet détruit redevenait valide pour
   un autre au bout de 4096, soit quelques   minutes de tir. Changement d'API pour le code qui copie
   la valeur dans 32 bits ; `VfxEvent` garde sa taille (son   champ `reserved` disparaît).
+- Les tailles d'un effet en cours sont celles de son `spawn()` (B23), quoi que le jeu écrive ensuite
+  dans   `VfxWorld::system()` : `capacity`, `maxPerFrame` des événements, `maxSpawnsPerFrame`,
+  dimensions d'un fluide ; et   `maxLights`, `ribbonCount` et `maxSegments` une fois son shader
+  généré. Moins est pris en compte pour les cinq   derniers, plus ne l'est pas. Elles étaient relues
+  à chaque pas alors que les tampons gardaient leur taille : une   `capacity` plus grande faisait
+  disparaître les particules dans Cyveyl, des événements dépassaient leur tampon, et   plus de
+  naissances par événement donnaient le même identifiant à plusieurs particules, sur le processeur
+  aussi. Pour   un moteur de rendu : allouer selon `frame.w` et `emitter.w` du premier
+  `GpuFrameConstants`, et `dims` du premier   `GpuFluidGridDesc`, qui ne changent pas. Les autres
+  réglages d'un fluide dont on change les dimensions sont   maintenant suivis.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

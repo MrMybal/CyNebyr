@@ -14,6 +14,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -401,6 +402,37 @@ TEST_CASE("B11: the generated source does not depend on the name of the emitter"
     CHECK(!contains(hostile.source, "injected"));
     CHECK(hostile.source == plain.source);
     CHECK(hostile.emitterName == e.name);
+}
+
+// B23: these sizes were sent again as they had become, for buffers made with the former ones.
+TEST_CASE("B23: the values sent to the shaders stay within the buffers made for them") {
+    VfxEmitter e;
+    e.target = SimTarget::Gpu;
+    e.add(InitRibbon{4u});
+    e.add(BindRibbon{0u, 0.2f, 1.0f, 16u});
+    e.add(BindLight{4.0f, 10.0f, 8u});
+    const GeneratedEmitterShader shader = gen(e);
+    const auto sent = [&](u32 module, const char* field) {
+        std::vector<gpu::float4> params;
+        packParams(e, shader.params, nullptr, params);
+        const ParamSlot* slot = shader.params.find(module, field);
+        CHECK(slot != nullptr);
+        u32 value = 0;
+        if (slot != nullptr) {
+            std::memcpy(&value, &params[slot->slot].x, sizeof(value));
+        }
+        return value;
+    };
+    for (const u32 factor : {1u, 1000u}) { // more is held, less is taken
+        e.graph.find<InitRibbon>()->ribbonCount = 4u * factor;
+        e.graph.find<BindRibbon>()->maxSegments = 16u * factor;
+        e.graph.find<BindLight>()->maxLights = 8u * factor;
+        CHECK_MSG(sent(0, "ribbonCount") == 4u, std::to_string(sent(0, "ribbonCount")));
+        CHECK_MSG(sent(1, "maxSegments") == 16u, std::to_string(sent(1, "maxSegments")));
+        CHECK_MSG(sent(2, "maxLights") == 8u, std::to_string(sent(2, "maxLights")));
+    }
+    e.graph.find<BindLight>()->maxLights = 3u;
+    CHECK(sent(2, "maxLights") == 3u);
 }
 
 CYN_TEST_MAIN("cynebyr_slang_codegen")

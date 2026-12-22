@@ -29,6 +29,9 @@ struct VfxWorld::EmitterRuntime {
     bool clear = false; // GPU: its next step has to kill what lives there (CullBehavior::Kill)
     EmitterRuntimeInfo info{};
     i32 parentIndex = -1; // SpawnFromEvents source emitter
+    // As they were at spawn(), like the buffers of whoever simulates it, whatever the game does to them since.
+    u32 capacity = 0;
+    u32 eventCapacity = 0;
     u32 eventReserve = 0; // ids reserved per frame for event spawns
     // For isFinished().
     u32 stillTicks = 0;    // for how many ticks nothing is left, nor to come but from events
@@ -61,6 +64,7 @@ struct VfxWorld::Instance {
         f64 preciseTime = 0.0;
         bool plannedStep = false; // CPU, for runPlan()
         f32 left = 0.0f; // of what the sources brought, at most: 1 as long as one is on
+        gpu::uint4 dims{}; // of the grid, as it was at spawn()
     };
     std::vector<FluidRuntime> fluidTime;
     u64 work = 0;      // of the planned steps, about: in particles
@@ -265,6 +269,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     inst.fluidTime.assign(inst.system.fluids().size(), {});
     std::size_t gpuFluids = 0;
     for (const FluidGridDesc& fd : inst.system.fluids()) {
+        inst.fluidTime[inst.fluids.size()].dims = {fd.dimX, fd.dimY, fd.dimZ, fd.is3D() ? 1u : 0u};
         if (fd.target == SimTarget::Cpu) {
             std::unique_ptr<CpuFluidSim> sim = takeSpare(true, CpuFluidSim::memoryFor(fd)).fluid;
             if (sim == nullptr) {
@@ -288,6 +293,8 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
         const VfxEmitter& e = inst.system.emitters()[i];
         EmitterRuntime& rt = inst.emitters[i];
         rt.cpu = e.target == SimTarget::Cpu;
+        rt.capacity = e.capacity;
+        rt.eventCapacity = eventBufferCapacity(e);
         rt.info.simOrigin = e.space == SimSpace::World ? worldSpaceOrigin(inst) : position;
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
             rt.parentIndex = inst.system.emitterIndex(sfe->sourceEmitter);
@@ -639,7 +646,7 @@ void VfxWorld::tick(f32 dt) {
         if (inst->alive) {
             for (u32 i = 0; i < inst->emitters.size(); ++i) {
                 if (!inst->emitters[i].cpu) {
-                    gpuCapacity += inst->system.emitters()[i].capacity;
+                    gpuCapacity += inst->emitters[i].capacity;
                 }
             }
         }
@@ -666,7 +673,7 @@ void VfxWorld::tick(f32 dt) {
         for (u32 f = 0; f < inst->fluids.size(); ++f) {
             const FluidGridDesc& fd = inst->system.fluids()[f];
             inst->fluidTime[f].plannedStep = false;
-            if (fd.is3D() && d > fluidLimit) {
+            if (inst->fluidTime[f].dims.w != 0u && d > fluidLimit) {
                 continue;
             }
             if (inst->fluids[f] != nullptr) {
@@ -680,6 +687,7 @@ void VfxWorld::tick(f32 dt) {
                 frame.fluidIndex = f;
                 frame.worldTick = tick_;
                 frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f].time, inst->placement.rotation);
+                frame.desc.dims = inst->fluidTime[f].dims;
                 frame.placement = inst->placement;
                 frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + inst->placement.toWorld(fd.origin);
                 gpuFluidFrames_.push_back(frame);
@@ -881,6 +889,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.spawnCount = spawnCount;
         ctx.spawnBaseId = spawnBase;
         ctx.eventSpawnBaseId = eventBase;
+        ctx.eventSpawnIds = rt.eventReserve;
         ctx.spawnOrigin = spawnOrigin;
         ctx.originShift = shift;
         ctx.simOrigin = info.simOrigin;
@@ -894,7 +903,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.parentChange = parentChange;
         rt.plan = EmitterRuntime::Plan::Step;
         rt.stepped = true;
-        const u64 work = static_cast<u64>(rt.sim.aliveCount()) + cyskalyr::min(spawnCount, e.capacity) + 16u;
+        const u64 work = static_cast<u64>(rt.sim.aliveCount()) + cyskalyr::min(spawnCount, rt.capacity) + 16u;
         inst.work += work;
         inst.splitWork += work > config_.grain ? work : 0u;
     } else {
@@ -922,7 +931,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         f.onceSpawned = again + cyskalyr::min(rt.spawn.onceSpawned, 0xFFFFFFFFu - again);
         gpu::GpuFrameConstants& c = f.constants;
         c.time = {stepDt, rt.spawn.time, info.rateScale, stepDt > 0.0f ? 1.0f / stepDt : 0.0f};
-        c.frame = {tick, spawnCount, spawnBase, e.capacity};
+        c.frame = {tick, spawnCount, spawnBase, rt.capacity};
         u32 flags = info.collisions ? gpu::CYN_FRAME_FLAG_COLLISIONS : 0u;
         if (e.target == SimTarget::Hybrid) {
             flags |= gpu::CYN_FRAME_FLAG_EVENTS_TO_CPU;
@@ -937,7 +946,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         if (!parentChange.isIdentity()) {
             flags |= gpu::CYN_FRAME_FLAG_EVENTS_TURNED;
         }
-        c.emitter = {e.seed, index, flags, eventBufferCapacity(e)};
+        c.emitter = {e.seed, index, flags, rt.eventCapacity};
         c.originShift = {shift.x, shift.y, shift.z, 0.0f};
         c.emitterOrigin = {spawnOrigin.x, spawnOrigin.y, spawnOrigin.z, placement.scale};
         c.rotation = packQuat(placement.rotation);
@@ -950,9 +959,8 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         const Vec3 simToCam = cyskalyr::toCameraRelative(info.simOrigin, camera_.position);
         c.simToCamera = {simToCam.x, simToCam.y, simToCam.z, 0.0f};
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
-            c.eventSpawn = {sfe->countPerEvent, sfe->eventType, sfe->maxSpawnsPerFrame, eventBase};
-            const u32 parentCapacity =
-                parent != nullptr ? eventBufferCapacity(inst.system.emitters()[static_cast<u32>(rt.parentIndex)]) : 0u;
+            c.eventSpawn = {sfe->countPerEvent, sfe->eventType, cyskalyr::min(sfe->maxSpawnsPerFrame, rt.eventReserve), eventBase};
+            const u32 parentCapacity = parent != nullptr ? parent->eventCapacity : 0u;
             c.eventSpawnParams = {sfe->velocityInherit, static_cast<f32>(parentCapacity), 0.0f, 0.0f};
             c.parentToSim = {parentToSim.x, parentToSim.y, parentToSim.z, parentChange.scale};
             c.eventTurn = packQuat(parentChange.rotation);

@@ -1838,4 +1838,79 @@ TEST_CASE("B22: an event names its effect, however many came before") {
     CHECK(mine == 1u);
 }
 
+// ---------------------------------------------------------------------------------------------
+// B23: sizes the game changes while an effect plays were read again at each step, its buffers were not made again.
+TEST_CASE("B23: the sizes of a playing effect are those it was made with") {
+    VfxEmitter parent = makeBurstEmitter("Parent", 10, 0.1f, 32);
+    parent.add(EmitEventOnDeath{8u});
+    VfxEmitter child = makeBurstEmitter("Child", 0, 0.5f, 64);
+    child.add(SpawnFromEvents{.sourceEmitter = "Parent", .countPerEvent = 4u, .maxSpawnsPerFrame = 8u});
+    VfxSystem sys("Sizes");
+    sys.addEmitter(parent);
+    sys.addEmitter(child);
+    sys = onGpu(sys);
+    FluidGridDesc grid;
+    grid.target = SimTarget::Gpu;
+    grid.dimX = grid.dimY = grid.dimZ = 8;
+    sys.addFluid(grid);
+    for (const u32 factor : {1u, 16u}) {
+        VfxWorld world;
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        for (int i = 0; i < 3; ++i) {
+            world.tick(kDt);
+            CHECK(world.gpuFrames().size() == 2u && world.gpuFluidFrames().size() == 1u);
+            if (world.gpuFrames().size() != 2u) {
+                return;
+            }
+            const gpu::GpuFrameConstants& p = world.gpuFrames()[0].constants;
+            const gpu::GpuFrameConstants& c = world.gpuFrames()[1].constants;
+            const std::string when = "x" + std::to_string(factor) + ", step " + std::to_string(i);
+            CHECK_MSG(p.frame.w == 32u && c.frame.w == 64u, when);
+            CHECK_MSG(p.emitter.w == 8u, when);
+            CHECK_MSG(i == 0 || c.eventSpawnParams.y == 8.0f, when);
+            CHECK_MSG(c.eventSpawn.z == 8u, when); // ids are kept for as many
+            const gpu::GpuFluidGridDesc& g = world.gpuFluidFrames()[0].desc;
+            CHECK_MSG(g.dims.x == 8u && g.dims.y == 8u && g.dims.z == 8u && g.dims.w == 1u, when);
+            VfxSystem& live = *world.system(h);
+            if (i == 1) {
+                live.emitters()[0].capacity *= factor;
+                live.emitters()[1].capacity *= factor;
+                live.emitters()[0].graph.find<EmitEventOnDeath>()->maxPerFrame *= factor;
+                live.emitters()[1].graph.find<SpawnFromEvents>()->maxSpawnsPerFrame *= factor;
+                live.fluids()[0].dimY *= factor;
+            }
+        }
+        // Less is possible.
+        world.system(h)->emitters()[1].graph.find<SpawnFromEvents>()->maxSpawnsPerFrame = 2u;
+        world.tick(kDt);
+        CHECK(world.gpuFrames()[1].constants.eventSpawn.z == 2u);
+    }
+}
+
+TEST_CASE("B23: no two particles share an id once an effect asks for more spawns from its events") {
+    VfxEmitter parent = makeBurstEmitter("Parent", 0, 0.02f, 256);
+    parent.add(SpawnRate{1200.0f});
+    parent.add(EmitEventOnDeath{64u});
+    VfxEmitter child = makeBurstEmitter("Child", 0, 0.3f, 8192);
+    child.add(SpawnFromEvents{.sourceEmitter = "Parent", .countPerEvent = 4u, .maxSpawnsPerFrame = 8u});
+    VfxSystem sys("Ids");
+    sys.addEmitter(parent);
+    sys.addEmitter(child);
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    world.system(h)->emitters()[1].graph.find<SpawnFromEvents>()->maxSpawnsPerFrame = 1000u;
+    for (int i = 0; i < 30; ++i) {
+        world.tick(kDt);
+    }
+    const CpuParticleSim& sim = *world.cpuSimulator(h, 1);
+    std::vector<u32> ids;
+    for (u32 k = 0; k < sim.aliveCount(); ++k) {
+        ids.push_back(sim.particleId(k));
+    }
+    std::sort(ids.begin(), ids.end());
+    CHECK(ids.size() > 100u);
+    const auto twice = ids.end() - std::unique(ids.begin(), ids.end());
+    CHECK_MSG(twice == 0, std::to_string(twice) + " of " + std::to_string(ids.size()));
+}
+
 CYN_TEST_MAIN("cynebyr_world")

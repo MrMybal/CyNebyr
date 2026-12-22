@@ -1038,6 +1038,72 @@ TEST_CASE("A1: no particle is left on the GPU when an effect is finished") {
 }
 
 // ---------------------------------------------------------------------------------------------
+// B23: sizes changed in game, before or after the buffers are made.
+TEST_CASE("B23: an effect whose sizes change in game keeps its buffers and its particles") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys = makeStillSystem(20);
+    VfxEmitter& e = sys.emitters()[0];
+    e.add(BindLight{4.0f, 10.0f, 8u});
+    e.add(EmitEventOnSpawn{4u});
+    f32 expected = 0.0f;
+    for (const int change : {-1, 0, 2}) { // never, before the first frame, later
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        for (int i = 0; i < 5; ++i) {
+            world.tick(kDt);
+            if (i == change) {
+                VfxEmitter& live = world.system(h)->emitters()[0];
+                live.capacity = 8192;
+                live.graph.find<BindLight>()->maxLights = 4096u;
+                live.graph.find<EmitEventOnSpawn>()->maxPerFrame = 4096u;
+            }
+            CHECK(host.frame(ext, kEye).isOk());
+            std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+            CHECK(ext.readCounters(h, 0, counters).isOk());
+            const std::string when = std::to_string(change) + ", frame " + std::to_string(i);
+            CHECK_MSG(counters[gpu::CYN_COUNTER_ALIVE_OUT] == 20u, when);
+            CHECK_MSG(counters[gpu::CYN_COUNTER_EVENTS_DROPPED] == (i == 0 ? 16u : 0u), when);
+        }
+        expected = change < 0 ? host.light() : expected;
+        CHECK_MSG(std::abs(host.light() - expected) < 0.01f * expected, std::to_string(host.light()) + " for " + std::to_string(expected));
+    }
+}
+
+TEST_CASE("B23: a fluid whose dimensions change in game keeps its grid") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    host.openSky = true;
+    const VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 16); // smoke, and particles it carries
+    f32 expected = 0.0f;
+    for (const int change : {-1, 0, 10}) { // never, before the first frame, later
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        for (int i = 0; i < 40; ++i) {
+            world.tick(kDt);
+            if (i == change) {
+                world.system(h)->fluids()[0].dimX = 40;
+                world.system(h)->fluids()[0].dimZ = 6;
+            }
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        CHECK(ext.stats().volumeDraws == 1u && aliveOnGpu(ext, h) > 100u);
+        expected = change < 0 ? host.light() : expected;
+        CHECK_MSG(expected > 1.0f && std::abs(host.light() - expected) < 1.0e-3f * expected,
+                  std::to_string(change) + ": " + std::to_string(host.light()) + " for " + std::to_string(expected));
+    }
+    host.openSky = false;
+}
+
+// ---------------------------------------------------------------------------------------------
 // B18: CullBehavior::Kill did nothing to the particles on the GPU: they came back frozen.
 TEST_CASE("B18: an effect killed by its distance comes back without its former particles") {
     Host& host = Host::get();

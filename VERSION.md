@@ -184,6 +184,15 @@ a bug-by-bug inventory.
   count the effects   made in the same place: the handle of a destroyed effect became valid again
   for another one after 4096 of them, a few   minutes of gunfire. API change for the code that
   copies the value in 32 bits; `VfxEvent` keeps its size (its   `reserved` field is gone).
+- The sizes of a playing effect are those it had at `spawn()` (B23), whatever the game writes in
+  `VfxWorld::system()`   since: `capacity`, `maxPerFrame` of the events, `maxSpawnsPerFrame`,
+  dimensions of a fluid; and `maxLights`,   `ribbonCount` and `maxSegments` once its shader is
+  generated. Less is taken into account for the last five, more is   not. They were read again at
+  each step while the buffers kept their first size: a larger `capacity` made the   particles
+  disappear in Cyveyl, more events went past their buffer, and more spawns from events gave the same
+  id to   several particles, on the CPU too. For a backend: allocate from `frame.w` and `emitter.w`
+  of the first   `GpuFrameConstants`, and `dims` of the first `GpuFluidGridDesc`, which do not
+  change. The other settings of a fluid   whose dimensions are changed are now followed.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

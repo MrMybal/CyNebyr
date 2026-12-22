@@ -787,7 +787,7 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
             }
             const Vec3 from = follow ? ctx.parentChange.toWorld(pe.position) : pe.position;
             const Vec3 speed = follow ? ctx.parentChange.toWorld(pe.velocity) : pe.velocity;
-            const u32 most = spawnFromEvents_->maxSpawnsPerFrame;
+            const u32 most = cyskalyr::min(spawnFromEvents_->maxSpawnsPerFrame, ctx.eventSpawnIds);
             const u32 allowed = cyskalyr::min(spawnFromEvents_->countPerEvent, total < most ? most - total : 0u);
             const u32 born = cyskalyr::min(allowed, capacity_ - alive_);
             if (born < allowed) {

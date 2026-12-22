@@ -108,7 +108,8 @@ struct CyveylVfxExtension::EmitterState {
     bool failed = false; // could not be created: nothing else is set, skipped until the instance goes
     std::string name;
     GeneratedEmitterShader shader{};
-    u32 capacity = 0;
+    u32 capacity = 0;      // these two as the world has them since spawn(), or 0: as the system says
+    u32 eventCapacity = 0;
     u32 parity = 0;
     u64 lastTick = 0;                 // of its last step (0: none yet, nothing to draw)
     WorldPos simOrigin{};             // of the particles since that step
@@ -153,6 +154,7 @@ struct CyveylVfxExtension::FluidState {
     bool failed = false; // as EmitterState::failed
     FluidGridDesc desc{};
     std::vector<gpu::GpuFluidSource> sourceValues; // last sent to the sources buffer
+    gpu::uint4 dims{};        // of the grid, as EmitterState::capacity
     bool initialized = false; // as EmitterState::initialized
     bool committedInitialized = false;
     u64 lastTick = 0;
@@ -740,6 +742,8 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
         state = std::make_unique<EmitterState>();
         state->instance = frame.instance;
         state->emitterIndex = frame.emitterIndex;
+        state->capacity = frame.constants.frame.w;
+        state->eventCapacity = frame.constants.emitter.w;
         const VfxSystem* system = std::as_const(world_).system(frame.instance);
         const CyStatus s = system != nullptr ? createEmitter(*state, *system) : cyError("unknown effect");
         if (!s) {
@@ -760,7 +764,6 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
     }
     const VfxEmitter& emitter = system.emitters()[st->emitterIndex];
     st->name = emitter.name;
-    st->capacity = emitter.capacity;
 
     SlangCodegenOptions options;
     options.limits = world_.config().limits;
@@ -770,6 +773,10 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
     const Status gs = SlangCodegen(options).generate(emitter, &system, static_cast<i32>(st->emitterIndex), st->shader);
     if (!gs) {
         return cyError(gs.message());
+    }
+    if (st->capacity == 0) {
+        st->capacity = emitter.capacity;
+        st->eventCapacity = st->shader.eventCapacity;
     }
 
     // ---- buffers ----
@@ -788,8 +795,8 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
     if (s) s = d.allocate(st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "dead", st->dead);
     if (s) s = d.allocate(st->buffers, static_cast<u64>(st->shader.params.slotCount) * 16u, false, false, base + "params", st->params);
     if (s) s = d.allocate(st->buffers, sizeof(gpu::GpuIndirectArgs), false, true, base + "indirect", st->indirect);
-    if (s && st->shader.eventCapacity != 0) {
-        s = d.allocate(st->buffers, static_cast<u64>(st->shader.eventCapacity) * sizeof(gpu::GpuVfxEvent), false, false, base + "events", st->events);
+    if (s && st->eventCapacity != 0) {
+        s = d.allocate(st->buffers, static_cast<u64>(st->eventCapacity) * sizeof(gpu::GpuVfxEvent), false, false, base + "events", st->events);
     }
     if (const BindLight* bl = emitter.graph.find<BindLight>(); s && bl != nullptr) {
         const u64 maxLights = bl->maxLights == 0 ? 1u : bl->maxLights;
@@ -835,6 +842,7 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
         state = std::make_unique<FluidState>();
         state->instance = frame.instance;
         state->fluidIndex = frame.fluidIndex;
+        state->dims = frame.desc.dims;
         const VfxSystem* system = std::as_const(world_).system(frame.instance);
         const CyStatus s = system != nullptr ? createFluid(*state, *system) : cyError("unknown effect");
         if (!s) {
@@ -853,6 +861,11 @@ CyStatus CyveylVfxExtension::createFluid(FluidState& state, const VfxSystem& sys
         return cyError("unknown fluid");
     }
     st->desc = system.fluids()[st->fluidIndex];
+    if (st->dims.x != 0) {
+        st->desc.dimX = st->dims.x;
+        st->desc.dimY = st->dims.y;
+        st->desc.dimZ = st->dims.z;
+    }
     for (const VfxEmitter& e : system.emitters()) {
         if (const BindVolume* bv = e.graph.find<BindVolume>(); bv != nullptr && bv->fluidName == st->desc.name) {
             st->volumeParams = *bv;
@@ -1139,9 +1152,12 @@ void CyveylVfxExtension::recordFluidStep(rg::RenderGraph& graph, u32 slot, const
     }
     // Values may change in game, not the size of the grid (as CpuFluidSim::setDesc).
     const VfxSystem& system = *std::as_const(world_).system(ff.instance);
-    const FluidGridDesc& live = system.fluids()[ff.fluidIndex];
+    FluidGridDesc live = system.fluids()[ff.fluidIndex];
+    live.dimX = fs->desc.dimX;
+    live.dimY = fs->desc.dimY;
+    live.dimZ = fs->desc.dimZ;
     std::vector<Upload> uploads;
-    if (live.validGrid() && live.dimX == fs->desc.dimX && live.dimY == fs->desc.dimY && live.dimZ == fs->desc.dimZ) {
+    if (live.validGrid()) {
         fs->desc = live;
         fs->packed = ff.desc;
         std::vector<gpu::GpuFluidSource> sources;
@@ -1273,6 +1289,9 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
         const bool sendAux = s && es->large != nullptr && !es->large->sent;
         std::vector<gpu::float4> params;
         std::vector<gpu::float4> aux;
+        if (fluid != nullptr) {
+            es->shader.params.fluidDims = {fluid->desc.dimX, fluid->desc.dimY, fluid->desc.dimZ};
+        }
         if (sendAux) {
             packParams(emitter, es->shader.params, &system, params, aux);
         } else {

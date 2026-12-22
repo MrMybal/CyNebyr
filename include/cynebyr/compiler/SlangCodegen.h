@@ -17,6 +17,7 @@
 #include "cynebyr/shared/GpuEmitterDesc.h"
 #include "cynebyr/shared/GpuFluidDesc.h"
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -43,12 +44,14 @@ struct ParamSlot {
     cysokl::u32 slotCount = 1;
     cysokl::u32 auxOffset = 0; // first float4 in gAux (mesh / vector field)
     cysokl::u32 auxCount = 0;
+    cysokl::u32 most = 0xFFFFFFFFu; // a size of a buffer as it was when the layout was made: more is not sent
 };
 
 struct ParamLayout {
     std::vector<ParamSlot> slots;
     cysokl::u32 slotCount = 0;
     cysokl::u32 auxCount = 0;
+    std::array<cysokl::u32, 3> fluidDims{}; // cells of the grid read by SampleFluidVelocity; 0: as the system says
     [[nodiscard]] const ParamSlot* find(cysokl::u32 moduleIndex, std::string_view field) const noexcept;
 };
 

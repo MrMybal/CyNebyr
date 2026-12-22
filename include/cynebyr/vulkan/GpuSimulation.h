@@ -85,6 +85,7 @@ private:
     BufferId events_{};
     BufferId lights_{};
     cysokl::u32 maxLights_ = 0;
+    cysokl::u32 parentEventCapacity_ = 0;
 };
 
 class GpuFluidSimulation {

@@ -103,6 +103,7 @@ Status GpuEmitterSimulation::initialize(VulkanRunner& runner, const VfxEmitter& 
     emitter_ = &emitter;
     system_ = system;
     capacity_ = emitter.capacity;
+    parentEventCapacity_ = parent != nullptr ? parent->eventCapacity() : 0u;
     parity_ = 0;
     // Headless simulation variant: same simulation kernels, no render entry points (those need
     // Cyveyl's depth / G-buffer images and are validated by slangc in SlangCodegenRegression).
@@ -111,6 +112,11 @@ Status GpuEmitterSimulation::initialize(VulkanRunner& runner, const VfxEmitter& 
     Status s = SlangCodegen(options).generate(emitter, system, emitterIndex, shader_);
     if (!s) {
         return s;
+    }
+    if (const SampleFluidVelocity* sf = emitter.graph.find<SampleFluidVelocity>(); sf != nullptr && system != nullptr) {
+        if (const FluidGridDesc* fluid = system->findFluid(sf->fluidName)) {
+            shader_.params.fluidDims = {fluid->dimX, fluid->dimY, fluid->dimZ};
+        }
     }
     for (const ShaderBinding& b : shader_.bindings) {
         if (b.kind == ShaderBindingKind::SampledImage || b.kind == ShaderBindingKind::StorageImage ||
@@ -255,7 +261,11 @@ Status GpuEmitterSimulation::updateParams() {
 
 void GpuEmitterSimulation::recordFrame(const gpu::GpuFrameConstants& constants) {
     CYN_TRACE_SCOPE("CyNebyr.GpuEmitterSimulation.recordFrame");
-    std::memcpy(runner_->mapped(frame_), &constants, sizeof(constants));
+    gpu::GpuFrameConstants c = constants;
+    c.frame.w = capacity_; // the sizes of the buffers made by initialize()
+    c.emitter.w = cyskalyr::min(c.emitter.w, shader_.eventCapacity);
+    c.eventSpawnParams.y = cyskalyr::min(c.eventSpawnParams.y, static_cast<f32>(parentEventCapacity_));
+    std::memcpy(runner_->mapped(frame_), &c, sizeof(c));
     const BindingSetId set = sets_[parity_];
     constexpr u64 kDispatchOffset = gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u;
     runner_->dispatch(beginFrame_, set, 1);

@@ -65,6 +65,13 @@ ParamLayout buildParamLayout(const VfxEmitter& emitter) {
             s.slot = layout.slotCount;
             s.slotCount = count;
             layout.slotCount += count;
+            if (name == "ribbonCount" || name == "maxSegments" || name == "maxLights") {
+                visitModuleFields(m, [&](std::string_view field, const auto& value) {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(value)>, u32>) {
+                        s.most = field == name ? value : s.most;
+                    }
+                });
+            }
             if (kind == ParamKind::MeshTriangles) {
                 const auto& tris = std::get<InitMeshSurface>(m).triangles;
                 s.auxOffset = layout.auxCount;
@@ -110,7 +117,8 @@ void pack(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem*
             const auto* sf = std::get_if<SampleFluidVelocity>(&m);
             const FluidGridDesc* fluid = system != nullptr && sf != nullptr ? system->findFluid(sf->fluidName) : nullptr;
             if (fluid != nullptr) {
-                params[s.slot] = f4(bits(fluid->dimX), bits(fluid->dimY), bits(fluid->dimZ), bits(fluid->is3D() ? 1u : 0u));
+                const auto [x, y, z] = layout.fluidDims[0] != 0 ? layout.fluidDims : std::array{fluid->dimX, fluid->dimY, fluid->dimZ};
+                params[s.slot] = f4(bits(x), bits(y), bits(z), bits(x > 1u ? 1u : 0u));
                 params[s.slot + 1] = f4(fluid->origin.x, fluid->origin.y, fluid->origin.z, 1.0f / fluid->cellSize);
             }
             continue;
@@ -124,7 +132,7 @@ void pack(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem*
             if constexpr (std::is_same_v<T, f32>) {
                 p[0] = f4(field);
             } else if constexpr (std::is_same_v<T, u32>) {
-                p[0] = f4(bits(field));
+                p[0] = f4(bits(cyskalyr::min(field, s.most)));
             } else if constexpr (std::is_same_v<T, Vec3>) {
                 p[0] = f4(field.x, field.y, field.z);
             } else if constexpr (std::is_same_v<T, Vec4>) {

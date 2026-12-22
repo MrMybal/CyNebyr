@@ -594,6 +594,38 @@ TEST_CASE("B15: events that ask for billions of particles get those allowed (GPU
 }
 
 // ---------------------------------------------------------------------------------------------
+// B23: this runner took the sizes of its buffers from the emitter, and those of the shader from the frame.
+TEST_CASE("B23: the events of the headless simulation stay in its buffer") {
+    if (!gpuReady()) {
+        return;
+    }
+    VfxEmitter e;
+    e.name = "Events";
+    e.target = SimTarget::Gpu;
+    e.capacity = 64;
+    e.add(SpawnBurst{0.0f, 40u, 0.0f, 1u});
+    e.add(InitLifetime{10.0f, 10.0f});
+    e.add(EmitEventOnSpawn{4u});
+    GpuEmitterSimulation sim;
+    CHECK(sim.initialize(runner(), e, nullptr, 0, toolchain()).isOk());
+    e.graph.find<EmitEventOnSpawn>()->maxPerFrame = 64u;
+    e.capacity = 4096;
+    CHECK(sim.updateParams().isOk());
+    VfxSystem sys("Events");
+    sys.addEmitter(e);
+    VfxWorld world;
+    (void)world.spawn(sys, {});
+    world.tick(1.0f / 60.0f);
+    runner().begin();
+    sim.recordFrame(world.gpuFrames()[0].constants);
+    CHECK(runner().submitAndWait().isOk());
+    std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+    CHECK(sim.readCounters(counters).isOk());
+    CHECK(counters[gpu::CYN_COUNTER_ALIVE_OUT] == 40u);
+    CHECK_MSG(counters[gpu::CYN_COUNTER_EVENTS_DROPPED] == 36u, std::to_string(counters[gpu::CYN_COUNTER_EVENTS_DROPPED]));
+}
+
+// ---------------------------------------------------------------------------------------------
 // B17: PhysicsCollision had kept a thickness of 0.5 from the time when the unit was the metre, and forgot its radius.
 namespace {
 
