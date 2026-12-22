@@ -6,7 +6,7 @@ section: Référence
 parent: overview
 kind: api
 order: 80
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## En-têtes et responsabilités {#headers}
@@ -33,25 +33,38 @@ Cyveyl optionnelles possèdent leurs propres en-têtes et cibles CMake.
 Les signatures publiques suivantes utilisent les scalaires CySokl et vecteurs CySkalyr :
 
 ```cpp
-VfxInstanceHandle spawn(const VfxSystem& system, const cyskalyr::DVec3& position);
+VfxInstanceHandle spawn(const VfxSystem& system, const cyskalyr::DVec3& position, Status* status = nullptr);
 bool destroy(VfxInstanceHandle h);
 bool setPosition(VfxInstanceHandle h, const cyskalyr::DVec3& position);
+bool setRotation(VfxInstanceHandle h, const cyskalyr::Quat& rotation);
+bool setScale(VfxInstanceHandle h, cysokl::f32 scale);
+bool isFinished(VfxInstanceHandle h) const;
+bool setAutoDestroy(VfxInstanceHandle h, bool enabled);
 Status setParam(VfxInstanceHandle h, std::string_view name, cyskalyr::Vec4 value);
 void setCamera(const VfxCamera& camera);
 void tick(cysokl::f32 dt);
 ```
 
 Ces fonctions appartiennent à `cynebyr::VfxWorld`. `spawn()` copie le système,
-alloue l'état d'exécution et renvoie un handle ; vérifier `valid()` avant usage.
-`destroy()` et `setPosition()` indiquent si le handle a été trouvé. `setParam()`
-renvoie un `Status` et met à jour les champs numériques liés. `setCamera()` peut
-modifier l'origine flottante ; `tick()` avance la simulation et produit les données GPU.
+alloue l'état d'exécution et renvoie un handle ; vérifier `valid()` avant usage : un
+effet qui a une erreur de validation, ou qui dépasse `VfxWorldConfig::limits`, est
+refusé et `status` dit pourquoi. `destroy()` et les autres fonctions indiquent si le
+handle a été trouvé. `setParam()` renvoie un `Status` et met à jour les champs
+numériques liés ; les valeurs écrites par `system()` sont suivies aussi, mais les
+tailles (`capacity`, événements et créations par image, dimensions d'un fluide)
+restent celles de `spawn()`. `setCamera()` sert au LOD et à l'élimination ; `tick()`
+avance la simulation et produit les données GPU.
+
+`isFinished()` indique que plus rien ne peut naître et qu'il ne reste rien. Avec
+`setAutoDestroy()`, ou `VfxWorldConfig::autoDestroy` pour tous, le monde retire alors
+l'effet lui-même. La `value` de 64 bits d'un handle ne ressert jamais en pratique.
 
 `stats()` fournit les compteurs du monde ; `emitterInfo()` décrit le LOD,
 l'élimination et l'origine de simulation. `cpuSimulator()` et `cpuFluid()`
 renvoient des pointeurs pour les instances CPU. `gpuFrames()` et
-`gpuFluidFrames()` exposent des spans au backend. Consommer les données d'une
-image avant d'avancer à nouveau le monde.
+`gpuFluidFrames()` exposent des spans au backend : ceux du dernier tick ou, après
+`queueGpuFrames(true)`, tous ceux que `consumeGpuFrames()` n'a pas encore pris (au
+plus `maxQueuedGpuTicks` ticks, 8 par défaut).
 
 ## Format des assets {#assets}
 
@@ -67,13 +80,15 @@ des données. Les modules sont stockés par nom et les champs par hachage du nom
 Les enregistrements inconnus peuvent être ignorés. Le format 2 utilise le repère
 actuel et les centimètres ; le format 1 est refusé avec `VersionMismatch`. Une
 erreur d'intégrité ou de version renvoie un statut sans convertir silencieusement
-l'asset. Voir la [migration](doc:frame-units#migration).
+l'asset. Le chargement refuse aussi un effet plus grand que son argument `VfxLimits`.
+La sauvegarde remplace le fichier en une étape : un échec laisse l'ancien entier.
+Voir la [migration](doc:frame-units#migration).
 
 ## Contrat des structures GPU {#gpu}
 
 | Type partagé | Octets |
 | --- | --- |
-| `GpuFrameConstants` | 208 |
+| `GpuFrameConstants` | 304 |
 | `GpuVfxEvent` | 64 |
 | `GpuLightParticle` | 32 |
 | `GpuTlasInstance` | 64 |

@@ -5,7 +5,7 @@ description: Choose an execution path, manage floating origins and route bounded
 section: Reference
 parent: overview
 order: 40
-revision: 1
+revision: 2
 ---
 
 ## Choose the target {#targets}
@@ -22,7 +22,8 @@ ID, tick and stream, so scheduling does not change the random values.
 
 ## Frame order {#frame}
 
-1. Shift world-space particles when the floating origin changes.
+1. Shift world-space particles when the origin of the effect changes; turn and scale
+   local ones when the effect was turned or scaled.
 2. Advance age, apply update modules, integrate velocity, resolve collisions and
    determine deaths.
 3. Emit bounded collision/death events and compact the living particles.
@@ -46,9 +47,12 @@ native-architecture flags when building a portable deterministic application.
 
 Instances and the camera use `cyskalyr::DVec3` in centimetres. Local-space particles
 remain relative to their instance. World-space particles remain relative to a
-double-precision floating origin. `setCamera()` rebases when the distance exceeds
-`VfxWorldConfig::rebaseDistance` (204800 cm by default); `rebaseSnap` defaults to
-6400 cm. Supply the camera before each tick.
+double-precision floating origin that each instance has and that follows it: it moves
+when the effect is farther than `VfxWorldConfig::rebaseDistance` (204800 cm by
+default); `rebaseSnap` defaults to 6400 cm. Read it with `simulationOrigin()`.
+`VfxWorldConfig::originPerInstance = false` gives one origin for all, moved by
+`setCamera()`. Places held by the modules of a world-space emitter are positions in
+the world. Supply the camera before each tick, for LOD and culling.
 
 Emitters expose four LOD levels with spawn-rate multipliers, collision and fluid
 distance limits, and distance/frustum culling. Choose `Pause`, `TickLowRate` or
@@ -69,6 +73,7 @@ later; the budget retains the strongest impacts. The host manages GPU copies and
 synchronisation.
 
 Drive each world or simulator from one thread. Sink callbacks run on the calling
-thread. Physics sweeps can run on workers and must handle disjoint spans safely
-without allocating. An injected job system's `parallelFor()` must block until
-the range is complete. See [integration](doc:integration#services).
+thread, once every effect has stepped; they may spawn, destroy or move effects.
+With `VfxWorldConfig::jobs`, effects are stepped in parallel. Physics sweeps can run
+on workers and must handle disjoint spans safely without allocating. An injected job
+system's `parallelFor()` must block until the range is complete. See [integration](doc:integration#services).

@@ -34,13 +34,13 @@ a bug-by-bug inventory.
   nothing more, `tick` itself is ignored.
 - **Sub-emitters (B3)**: the events of a parent are converted to the simulation space of the child
   (`CpuStepContext::parentToSim`, `GpuFrameConstants::parentToSim`). World sparks of a Local rocket
-  used   to appear at the world's origin, and the reverse.
+  used to appear at the world's origin, and the reverse.
 - **GPU contract (B3)**: `GpuFrameConstants` grows from 208 to 224 bytes: shaders generated and
-  compiled   by an earlier version must be generated again (the caches of the library do it by
+  compiled by an earlier version must be generated again (the caches of the library do it by
   themselves).
 - **Sub-emitters (B4)**: a child reads the events of its parent only when the parent stepped since.
-  A   paused, killed or slowed parent (`CullBehavior`) made its children be born again at every
-  tick, on   the CPU and on the GPU (`GpuFrameConstants::eventSpawnParams.y` is then 0).
+  A paused, killed or slowed parent (`CullBehavior`) made its children be born again at every tick,
+  on the CPU and on the GPU (`GpuFrameConstants::eventSpawnParams.y` is then 0).
 - Module values changed in game (`setParam()`, or a field written through `VfxWorld::system()`) now
   reach the GPU: the Cyveyl extension compares the values with the last ones sent and copies them on
   the GPU timeline, without touching the frames in flight. Same for the sources, the settings and
@@ -109,102 +109,99 @@ a bug-by-bug inventory.
   thread. `IVfxPhysicsCollision::sweepParticles` may be called by several effects at the same time
   (it already was by the parts of a large emitter). New `CpuFluidSim::setJobSystem`. (O1)
 - Starting an effect no longer copies it whole nor allocates its simulators (O2).
-  `VectorField3D::data` and   `InitMeshSurface::triangles` are now a `SharedArray<Vec3>`
-  (`cynebyr/core/SharedArray.h`): same use as a   `std::vector`, shared by the copies until one of
-  them is changed. `VfxWorld` keeps the simulators of destroyed   effects for the next ones, up to
-  `VfxWorldConfig::spareSimulatorBytes` (64 MB; 0 to keep none). The event buffer   holds at most
-  one event of each kind per particle. Spawn + destroy: 100 000 particles 1 190 -> 3.4 us, 20 000
+  `VectorField3D::data` and `InitMeshSurface::triangles` are now a `SharedArray<Vec3>`
+  (`cynebyr/core/SharedArray.h`): same use as a `std::vector`, shared by the copies until one of
+  them is changed. `VfxWorld` keeps the simulators of destroyed effects for the next ones, up to
+  `VfxWorldConfig::spareSimulatorBytes` (64 MB; 0 to keep none). The event buffer holds at most one
+  event of each kind per particle. Spawn + destroy: 100 000 particles 1 190 -> 3.4 us, 20 000
   particles 239 -> 3.4 us; copy of a 64^3 vector field 370 -> 0.1 us. Same results, bit for bit.
   API: code that takes these two fields as a `std::vector` must take a `SharedArray` or a
   `std::span`.
 - Cyveyl extension: an effect starts without a hitch (O3). The buffers of finished effects serve the
-  next ones (up to   `CyveylVfxExtensionConfig::spareBufferBytes`, 256 MB; 0 to keep none), their
-  first contents are written by the frame   itself instead of ~17 blocking uploads, what an effect
-  does not use has no buffer, and meshes and vector fields are one   buffer for all the effects that
-  have the same. `CyveylVfxExtension::prepare(system, instances)`, to call while loading,   compiles
+  next ones (up to `CyveylVfxExtensionConfig::spareBufferBytes`, 256 MB; 0 to keep none), their
+  first contents are written by the frame itself instead of ~17 blocking uploads, what an effect
+  does not use has no buffer, and meshes and vector fields are one buffer for all the effects that
+  have the same. `CyveylVfxExtension::prepare(system, instances)`, to call while loading, compiles
   the shaders and sets the memory aside. First frame of an effect (validation layer on): 100 000
-  particles   2.7 -> 0.16 ms, 64^3 vector field 5.3 -> 0.14 ms, smoke and fire 3.9 -> 0.5 ms; a 64^3
-  field also cost 3 ms at every   frame, now 0.13 ms. New statistics `createdBuffers` and
+  particles 2.7 -> 0.16 ms, 64^3 vector field 5.3 -> 0.14 ms, smoke and fire 3.9 -> 0.5 ms; a 64^3
+  field also cost 3 ms at every frame, now 0.13 ms. New statistics `createdBuffers` and
   `spareBytes`; `packParams()` without the large arrays.
 - `VfxWorld::isFinished(handle)`: nothing more can be born and nothing is left of the effect,
-  neither particles nor   smoke (A1). `setAutoDestroy(handle, true)`, or
-  `VfxWorldConfig::autoDestroy` for all, removes it at the end of the   tick that finishes it, after
-  its last events. On the GPU, without reading anything back: once the last particles that   may
-  exist have lived their time. A looping effect ends when its rates are set to 0; an effect paused
-  by its distance   is not finished. New in `VfxEmitter.h`: `spawnTimelineOver()`,
-  `longestLifetime()`.
+  neither particles nor smoke (A1). `setAutoDestroy(handle, true)`, or `VfxWorldConfig::autoDestroy`
+  for all, removes it at the end of the tick that finishes it, after its last events. On the GPU,
+  without reading anything back: once the last particles that may exist have lived their time. A
+  looping effect ends when its rates are set to 0; an effect paused by its distance is not finished.
+  New in `VfxEmitter.h`: `spawnTimelineOver()`, `longestLifetime()`.
 - An effect can be turned and scaled (A2): `VfxWorld::setRotation(handle, quaternion)`,
-  `setScale(handle, factor)`,   `instancePlacement(handle)`; the new `VfxPlacement` is in
-  `cynebyr/core/Placement.h`. It is the same effect seen   turned and larger, at the same pace:
-  births, speeds, sizes, forces, places of the modules, fluid grids, drawn smoke,   culling radius.
+  `setScale(handle, factor)`, `instancePlacement(handle)`; the new `VfxPlacement` is in
+  `cynebyr/core/Placement.h`. It is the same effect seen turned and larger, at the same pace:
+  births, speeds, sizes, forces, places of the modules, fluid grids, drawn smoke, culling radius.
   Gravity and wind keep their direction in the world. The particles of a Local emitter turn with it;
   those of a World one are born turned and scaled, then stay as they are. The CPU and the GPU do the
-  same. An effect that   is not placed gives exactly the same particles as before.   For the
-  backends: `GpuFrameConstants` grows to 304 bytes (`rotation`, `turn`, `eventTurn`, the `w` of
-  `originShift`,   `emitterOrigin` and `parentToSim`, flags `CYN_FRAME_FLAG_PLACED`,
-  `_PLACED_MODULES`, `_TURNED`, `_EVENTS_TURNED`): the   shaders are generated again.
-  `GpuVolumeRenderDesc` is in the axes and units of the effect. New   `CpuStepContext::placement`,
-  `change`, `parentChange`, `CpuFluidSim::setRotation()`, `CpuParticleSim::defaultSize()`;
-  `packFluidGridDesc()` and `GpuFluidSimulation::recordStep()` take the rotation.
+  same. An effect that is not placed gives exactly the same particles as before. For the backends:
+  `GpuFrameConstants` grows to 304 bytes (`rotation`, `turn`, `eventTurn`, the `w` of `originShift`,
+  `emitterOrigin` and `parentToSim`, flags `CYN_FRAME_FLAG_PLACED`, `_PLACED_MODULES`, `_TURNED`,
+  `_EVENTS_TURNED`): the shaders are generated again. `GpuVolumeRenderDesc` is in the axes and units
+  of the effect. New `CpuStepContext::placement`, `change`, `parentChange`,
+  `CpuFluidSim::setRotation()`, `CpuParticleSim::defaultSize()`; `packFluidGridDesc()` and
+  `GpuFluidSimulation::recordStep()` take the rotation.
 - The shots of a burst are counted by a division, no longer one by one (B15): an endless burst with
-  a tiny interval froze   `tick()`. The shortest interval is 0.1 ms (`kMinBurstInterval`); the
-  validator warns below it. Also held: the   particles asked for by an event (`countPerEvent` of
-  several billions froze the CPU, and gave nothing on the GPU), and   counts beyond 32 bits. The
+  a tiny interval froze `tick()`. The shortest interval is 0.1 ms (`kMinBurstInterval`); the
+  validator warns below it. Also held: the particles asked for by an event (`countPerEvent` of
+  several billions froze the CPU, and gave nothing on the GPU), and counts beyond 32 bits. The
   numbers of particles of the other effects do not change.
 - A step that spans several loops of an emitter fires the bursts of all of them, no longer of the
-  first and the last   one only (B16): 10 particles per loop of 0.1 s gave 60 particles in 3 s at a
-  step of 0.5 s, and gives 300 at any   step. Seen with `CullBehavior::TickLowRate` and after long
+  first and the last one only (B16): 10 particles per loop of 0.1 s gave 60 particles in 3 s at a
+  step of 0.5 s, and gives 300 at any step. Seen with `CullBehavior::TickLowRate` and after long
   frames. A loop lasts 0.1 ms at the least.
 - `PhysicsCollision` on the GPU (depth buffer) considers surfaces solid for 50 cm behind what is
-  seen, as   `DepthCollision` does by default, no longer for 0.5 cm, and stops the particles at
-  their `radius` (B17). The GPU code of   the emitters that have one of these modules changes.
-  Without effect in Cyveyl until it provides its depth buffer.
+  seen, as `DepthCollision` does by default, no longer for 0.5 cm, and stops the particles at their
+  `radius` (B17). The GPU code of the emitters that have one of these modules changes. Without
+  effect in Cyveyl until it provides its depth buffer.
 - `CullBehavior::Kill` kills the particles of the GPU emitters too (B18): they came back frozen when
-  the effect was in   reach again. The first step after it carries the order
-  (`CYN_FRAME_FLAG_CLEAR`, read by the generated shaders, which   are to be generated again); a
-  backend has nothing to do. An effect stepped at a low rate (`TickLowRate`) is drawn at   every
-  frame, since B9.
+  the effect was in reach again. The first step after it carries the order (`CYN_FRAME_FLAG_CLEAR`,
+  read by the generated shaders, which are to be generated again); a backend has nothing to do. An
+  effect stepped at a low rate (`TickLowRate`) is drawn at every frame, since B9.
 - A burst that does not come again is no longer lost when its time comes while nothing can be born
-  (B19): CPU budget   reached, effect at a level of detail whose `spawnRateScale` is 0. It waits,
-  for as long as its particles would have   lived, and so does the effect before `isFinished()`; the
-  bursts that come again go on with their rhythm. So do the   bursts of the GPU steps given up
-  because nobody ran them (`maxQueuedGpuTicks`), which come with the next step
+  (B19): CPU budget reached, effect at a level of detail whose `spawnRateScale` is 0. It waits, for
+  as long as its particles would have lived, and so does the effect before `isFinished()`; the
+  bursts that come again go on with their rhythm. So do the bursts of the GPU steps given up because
+  nobody ran them (`maxQueuedGpuTicks`), which come with the next step
   (`GpuEmitterFrame::onceSpawned`). A burst made smaller by the distance or the budget keeps one
   particle at the least.
 - The room kept for the GPU steps depends on the living effects (B20). It grew at every effect made,
-  even when others   were destroyed: 4.5 MB were copied at each creation after 20 000 of them.
+  even when others were destroyed: 4.5 MB were copied at each creation after 20 000 of them.
 - Every setting has to be a finite number (B21): the validator refuses the others ("not-finite") in
-  the modules, the   emitters, the fluids and the parameters, hence `VfxWorld::spawn()` does. An
-  infinite spawn rate was accepted and gave   an effect without particles, or 4 billion of them
-  asked for. Only the distances of the levels of detail and   `boundsRadius` may be infinite
-  ("never"). `setParam()` and `setModuleField()` refuse such a value and change nothing.   The
-  bounds of a vector field must have a size. The samples of a field and the triangles of a mesh are
-  not checked.
+  the modules, the emitters, the fluids and the parameters, hence `VfxWorld::spawn()` does. An
+  infinite spawn rate was accepted and gave an effect without particles, or 4 billion of them asked
+  for. Only the distances of the levels of detail and `boundsRadius` may be infinite ("never").
+  `setParam()` and `setModuleField()` refuse such a value and change nothing. The bounds of a vector
+  field must have a size. The samples of a field and the triangles of a mesh are not checked.
 - `VfxInstanceHandle::value` and `VfxEvent::instance` have 64 bits instead of 32 (B22), of which 32
-  count the effects   made in the same place: the handle of a destroyed effect became valid again
-  for another one after 4096 of them, a few   minutes of gunfire. API change for the code that
-  copies the value in 32 bits; `VfxEvent` keeps its size (its   `reserved` field is gone).
+  count the effects made in the same place: the handle of a destroyed effect became valid again for
+  another one after 4096 of them, a few minutes of gunfire. API change for the code that copies the
+  value in 32 bits; `VfxEvent` keeps its size (its `reserved` field is gone).
 - The sizes of a playing effect are those it had at `spawn()` (B23), whatever the game writes in
-  `VfxWorld::system()`   since: `capacity`, `maxPerFrame` of the events, `maxSpawnsPerFrame`,
-  dimensions of a fluid; and `maxLights`,   `ribbonCount` and `maxSegments` once its shader is
-  generated. Less is taken into account for the last five, more is   not. They were read again at
-  each step while the buffers kept their first size: a larger `capacity` made the   particles
-  disappear in Cyveyl, more events went past their buffer, and more spawns from events gave the same
-  id to   several particles, on the CPU too. For a backend: allocate from `frame.w` and `emitter.w`
-  of the first   `GpuFrameConstants`, and `dims` of the first `GpuFluidGridDesc`, which do not
-  change. The other settings of a fluid   whose dimensions are changed are now followed.
+  `VfxWorld::system()` since: `capacity`, `maxPerFrame` of the events, `maxSpawnsPerFrame`,
+  dimensions of a fluid; and `maxLights`, `ribbonCount` and `maxSegments` once its shader is
+  generated. Less is taken into account for the last five, more is not. They were read again at each
+  step while the buffers kept their first size: a larger `capacity` made the particles disappear in
+  Cyveyl, more events went past their buffer, and more spawns from events gave the same id to
+  several particles, on the CPU too. For a backend: allocate from `frame.w` and `emitter.w` of the
+  first `GpuFrameConstants`, and `dims` of the first `GpuFluidGridDesc`, which do not change. The
+  other settings of a fluid whose dimensions are changed are now followed.
 - `EventReadbackRing::drain()` delivers the frames that wait in their order (B24): when two were
-  ready, the newest could   come first.
+  ready, the newest could come first.
 - After a bounce on a `PlaneCollision`, the way of a particle is still followed from where it was
-  before the step (B25),   for `IVfxPhysicsCollision` on the CPU and for `RayQueryCollision` on the
-  GPU. It was worked out from the speed after   the bounce, hence from under the plane: 108
-  particles of 500 went through a wall standing on the ground.   `cynRayQueryCollide()` takes this
-  position instead of the duration of the step, and the generated code of the emitters   that have a
+  before the step (B25), for `IVfxPhysicsCollision` on the CPU and for `RayQueryCollision` on the
+  GPU. It was worked out from the speed after the bounce, hence from under the plane: 108 particles
+  of 500 went through a wall standing on the ground. `cynRayQueryCollide()` takes this position
+  instead of the duration of the step, and the generated code of the emitters that have a
   `RayQueryCollision` changes.
 - `saveVfxSystem()` writes another file next to the asset, then puts it in its place (B26): an
-  error, a full disk or a   crash leaves the former effect whole, and what reads the file meanwhile
-  gets the old effect or the new one, never a   part. A write error that only shows when the file is
-  closed is reported. On Windows the call is refused, after a few   tries, if a program keeps the
+  error, a full disk or a crash leaves the former effect whole, and what reads the file meanwhile
+  gets the old effect or the new one, never a part. A write error that only shows when the file is
+  closed is reported. On Windows the call is refused, after a few tries, if a program keeps the
   former file open. `loadVfxSystem()` closes the file before it decodes it.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1

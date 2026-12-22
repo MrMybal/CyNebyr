@@ -5,7 +5,7 @@ description: Choisir l'exécution, gérer les origines flottantes et transmettre
 section: Référence
 parent: overview
 order: 40
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Choisir la cible {#targets}
@@ -24,7 +24,8 @@ de sorte que l'ordonnancement ne les modifie pas.
 
 ## Ordre d'une image {#frame}
 
-1. Décaler les particules en espace monde si l'origine flottante a changé.
+1. Décaler les particules en espace monde si l'origine de l'effet a changé ; tourner
+   et agrandir les particules locales si l'effet l'a été.
 2. Avancer l'âge, appliquer les modules de mise à jour, intégrer la vitesse,
    résoudre les collisions et déterminer les morts.
 3. Émettre les événements de collision et de mort bornés et compacter les particules
@@ -51,9 +52,13 @@ portable et déterministe.
 
 Les instances et la caméra utilisent `cyskalyr::DVec3`, en centimètres. Les particules
 locales restent relatives à leur instance. Les particules en espace monde restent
-relatives à une origine flottante en double précision. `setCamera()` recentre
-l'origine au-delà de `VfxWorldConfig::rebaseDistance` (204800 cm par défaut) ;
-`rebaseSnap` vaut 6400 cm par défaut. Fournir la caméra avant chaque tick.
+relatives à une origine flottante en double précision, propre à chaque instance et qui
+la suit : elle se déplace quand l'effet s'en éloigne de plus de
+`VfxWorldConfig::rebaseDistance` (204800 cm par défaut) ; `rebaseSnap` vaut 6400 cm par
+défaut. La lire avec `simulationOrigin()`. `VfxWorldConfig::originPerInstance = false`
+donne une seule origine pour tous, déplacée par `setCamera()`. Les lieux donnés aux
+modules d'un émetteur en espace monde sont des positions dans le monde. Fournir la
+caméra avant chaque tick, pour le LOD et l'élimination.
 
 Les émetteurs disposent de quatre niveaux de LOD, de multiplicateurs de taux
 d'émission, de limites de distance pour les collisions et fluides, et d'une
@@ -76,7 +81,9 @@ la livraison arrive N−1 images plus tard ; le budget retient les impacts les p
 forts. L'hôte gère les copies GPU et la synchronisation.
 
 Piloter chaque monde ou simulateur depuis un seul thread. Les callbacks du
-récepteur s'exécutent sur le thread appelant. Les balayages physiques peuvent
+récepteur s'exécutent sur le thread appelant, une fois tous les effets avancés ; ils
+peuvent créer, détruire ou déplacer des effets. Avec `VfxWorldConfig::jobs`, les
+effets avancent en parallèle. Les balayages physiques peuvent
 s'exécuter sur des workers et doivent traiter sans allocation des plages disjointes
 en toute sûreté. Le `parallelFor()` d'un ordonnanceur injecté doit attendre la fin
 du travail. Voir l'[intégration](doc:integration#services).

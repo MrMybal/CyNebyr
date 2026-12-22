@@ -5,7 +5,7 @@ description: Attach Cyveyl and connect physics, audio, ECS, asset codecs and sch
 section: Reference
 parent: overview
 order: 70
-revision: 2
+revision: 3
 ---
 
 ## Cyveyl renderer {#renderer}
@@ -22,6 +22,10 @@ cynebyr::integration::CyveylVfxExtension vfx(world);
 renderer.registerExtension(&vfx, 10);
 // Each frame: update world camera, tick the world, render the host scene.
 ```
+
+Call `vfx.prepare(system, instances)` while loading: it compiles the shaders and sets
+the memory aside, so that the effect starts without a hitch. An effect that cannot be
+created is skipped, not the frame: see `stats().failedEffects` and `lastError()`.
 
 All GPU resources use the device supplied by Cyveyl; the extension creates no
 second Vulkan device. It records work into the RenderGraph, imports its buffers
@@ -60,8 +64,9 @@ the threading and readback contracts.
 
 ## Custom GPU backend {#custom}
 
-Consume `VfxWorld::gpuFrames()` and `gpuFluidFrames()` after each tick. Allocate
-buffers to match the generated bindings and shared layouts; provide camera data,
+Consume `VfxWorld::gpuFrames()` and `gpuFluidFrames()` after each tick, or call
+`queueGpuFrames(true)` once and `consumeGpuFrames(tick)` after having run them, when frames
+and ticks do not go together: every record has to run once, in order. Allocate buffers to match the generated bindings and shared layouts; provide camera data,
 compile entry points and schedule the indirect update/spawn chain. Manage GPU
 dependencies and any event readbacks. `VulkanRunner` and the Cyveyl extension
 illustrate the two binding models. They do not automatically integrate another

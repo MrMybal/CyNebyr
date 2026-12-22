@@ -5,7 +5,7 @@ description: Brancher Cyveyl et relier physique, audio, ECS, codecs d'assets et 
 section: Référence
 parent: overview
 order: 70
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Moteur de rendu Cyveyl {#renderer}
@@ -24,6 +24,10 @@ cynebyr::integration::CyveylVfxExtension vfx(world);
 renderer.registerExtension(&vfx, 10);
 // Chaque image : actualiser la caméra, simuler le monde, dessiner la scène hôte.
 ```
+
+Appeler `vfx.prepare(system, instances)` pendant le chargement : les shaders sont
+compilés et la mémoire réservée, l'effet démarre alors sans à-coup. Un effet qui ne
+peut pas être créé est sauté, pas l'image : voir `stats().failedEffects` et `lastError()`.
 
 Toutes les ressources GPU utilisent le périphérique fourni par Cyveyl ;
 l'extension ne crée aucun second périphérique Vulkan. Elle inscrit son travail
@@ -65,7 +69,10 @@ de retour des événements GPU.
 
 ## Backend GPU personnalisé {#custom}
 
-Consommer `VfxWorld::gpuFrames()` et `gpuFluidFrames()` après chaque tick. Allouer
+Consommer `VfxWorld::gpuFrames()` et `gpuFluidFrames()` après chaque tick, ou appeler
+une fois `queueGpuFrames(true)` puis `consumeGpuFrames(tick)` après les avoir exécutés,
+quand images et ticks ne vont pas ensemble : chaque pas doit être exécuté une fois,
+dans l'ordre. Allouer
 les tampons selon les liaisons générées et les contrats partagés ; fournir les
 données de caméra, compiler les points d'entrée et ordonnancer la chaîne indirecte
 de mise à jour et de création. Gérer les dépendances GPU et les retours d'événements.
