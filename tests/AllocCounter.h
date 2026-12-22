@@ -53,6 +53,12 @@ void* operator new(std::size_t n) {
     throw std::bad_alloc();
 }
 void* operator new[](std::size_t n) { return operator new(n); }
+// Those of the standard library call the one above, those of the address sanitizer do not.
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
+    cyntest::noteAlloc(n);
+    return std::malloc(n == 0 ? 1 : n);
+}
+void* operator new[](std::size_t n, const std::nothrow_t& t) noexcept { return operator new(n, t); }
 void* operator new(std::size_t n, std::align_val_t a) {
     cyntest::noteAlloc(n);
     const std::size_t al = static_cast<std::size_t>(a);

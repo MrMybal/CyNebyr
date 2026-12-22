@@ -6,35 +6,16 @@
 //  * fluid -> particle coupling through VfxWorld (embers carried by the plume)
 //  * blackbody emission, GPU descriptor packing
 
+#include "AllocCounter.h"
 #include "TestHarness.h"
 #include "TestScenes.h"
 #include "../src/core/Prelude.h"
 
 #include <cysokl/types/Random.h>
 
-#include <atomic>
-#include <cstdlib>
 #include <cstring>
-#include <new>
 
 using namespace cynebyr;
-
-namespace {
-std::atomic<bool> gCount{false};
-std::atomic<u64> gAllocs{0};
-} // namespace
-
-void* operator new(std::size_t n) {
-    if (gCount.load(std::memory_order_relaxed)) {
-        gAllocs.fetch_add(1, std::memory_order_relaxed);
-    }
-    if (void* p = std::malloc(n == 0 ? 1 : n)) {
-        return p;
-    }
-    throw std::bad_alloc();
-}
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -234,13 +215,12 @@ TEST_CASE("determinism (1 thread == N threads) and zero allocation in step()") {
     CHECK(std::memcmp(s1.velocity().data(), s2.velocity().data(), s1.cellCount() * sizeof(Vec4)) == 0);
     CHECK(std::memcmp(s1.scalars().data(), s2.scalars().data(), s1.cellCount() * sizeof(Vec4)) == 0);
     CHECK(std::memcmp(s1.pressure().data(), s2.pressure().data(), s1.cellCount() * sizeof(f32)) == 0);
-    gAllocs = 0;
-    gCount = true;
+    const cyntest::AllocCount allocs;
     for (int f = 0; f < 20; ++f) {
         s2.step(1.0f / 60.0f);
     }
-    gCount = false;
-    CHECK_MSG(gAllocs.load() == 0, std::to_string(gAllocs.load()) + " allocations");
+    const std::uint64_t made = allocs.count();
+    CHECK_MSG(made == 0, std::to_string(made) + " allocations");
     FluidGridDesc hot = d;
     hot.sources[0].fuelRate = 0.0f;
     s2.setDesc(hot);
