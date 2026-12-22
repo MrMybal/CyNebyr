@@ -44,6 +44,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
 - **Contrat GPU (B3)** : `GpuFrameConstants` passe de 208 à 224 octets : les shaders générés et
   compilés   par une version précédente sont à régénérer (les caches de la bibliothèque le font
   seuls).
+- **Sous-émetteurs (B4)** : un enfant ne lit les événements de son parent que si celui-ci a avancé
+  depuis. Un parent en pause, arrêté ou ralenti (`CullBehavior`) faisait renaître ses enfants à
+  chaque   `tick`, sur le processeur comme sur la carte (`GpuFrameConstants::eventSpawnParams.y`
+  vaut alors 0).
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

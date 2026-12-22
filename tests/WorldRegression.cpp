@@ -364,4 +364,64 @@ TEST_CASE("B3: a sub-emitter that reads the events one tick later follows the or
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// B4: a parent that does not step has no new event; its last ones used to be read again at each tick.
+TEST_CASE("B4: a paused parent gives birth to nothing, a slowed one to each spark once") {
+    for (const CullBehavior behavior : {CullBehavior::Pause, CullBehavior::TickLowRate}) {
+        for (const bool childFirst : {false, true}) {
+            const u32 parent = childFirst ? 1u : 0u;
+            VfxSystem sys = makeRocketSystem(SimSpace::Local, SimSpace::Local, childFirst);
+            sys.emitters()[parent].lod.maxDistance = 5000.0f;
+            sys.emitters()[parent].lod.cullBehavior = behavior;
+            VfxWorld world;
+            const VfxInstanceHandle h = world.spawn(sys, {});
+            for (int i = 0; i < 12 && world.cpuSimulator(h, parent)->frameEvents().empty(); ++i) {
+                world.tick(kDt);
+            }
+            CHECK(world.cpuSimulator(h, parent)->frameEvents().size() == 10u);
+            world.setCamera(VfxCamera{.position = {10000.0, 0.0, 0.0}}); // beyond the parent's distance only
+            for (int i = 0; i < 60; ++i) {
+                world.tick(kDt);
+            }
+            CHECK(world.emitterInfo(h, parent).culled && !world.emitterInfo(h, 1u - parent).culled);
+            const u32 sparks = world.cpuSimulator(h, 1u - parent)->aliveCount();
+            CHECK_MSG(sparks == 10u, std::to_string(sparks) + (childFirst ? " (child first)" : ""));
+        }
+    }
+}
+
+TEST_CASE("B4: the GPU is told that the parent has no new event") {
+    for (const bool childFirst : {false, true}) {
+        const u32 parent = childFirst ? 1u : 0u;
+        VfxSystem sys = makeRocketSystem(SimSpace::Local, SimSpace::Local, childFirst);
+        for (VfxEmitter& e : sys.emitters()) {
+            e.target = SimTarget::Gpu;
+        }
+        sys.emitters()[parent].lod.maxDistance = 5000.0f;
+        VfxWorld world;
+        CHECK(world.spawn(sys, {}).valid());
+        auto readable = [&]() { // parent events the child may read in this step
+            for (const GpuEmitterFrame& f : world.gpuFrames()) {
+                if (f.emitterIndex == 1u - parent) {
+                    return f.constants.eventSpawnParams.y;
+                }
+            }
+            return -1.0f;
+        };
+        world.tick(kDt);
+        CHECK(readable() == (childFirst ? 0.0f : 64.0f)); // the parent, second, has not stepped yet
+        world.tick(kDt);
+        CHECK(readable() == 64.0f);
+        world.setCamera(VfxCamera{.position = {10000.0, 0.0, 0.0}});
+        world.tick(kDt);
+        CHECK(readable() == (childFirst ? 64.0f : 0.0f)); // events of the previous tick, then no more
+        world.tick(kDt);
+        CHECK(readable() == 0.0f);
+        world.setCamera(VfxCamera{});
+        world.tick(kDt);
+        world.tick(kDt);
+        CHECK(readable() == 64.0f);
+    }
+}
+
 CYN_TEST_MAIN("cynebyr_world")

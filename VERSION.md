@@ -38,6 +38,9 @@ a bug-by-bug inventory.
 - **GPU contract (B3)**: `GpuFrameConstants` grows from 208 to 224 bytes: shaders generated and
   compiled   by an earlier version must be generated again (the caches of the library do it by
   themselves).
+- **Sub-emitters (B4)**: a child reads the events of its parent only when the parent stepped since.
+  A   paused, killed or slowed parent (`CullBehavior`) made its children be born again at every
+  tick, on   the CPU and on the GPU (`GpuFrameConstants::eventSpawnParams.y` is then 0).
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

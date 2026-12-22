@@ -71,7 +71,7 @@ struct GpuFrameConstants {
     float4 viewProj[4];   // camera-relative view-projection columns (clip = sum_i col_i * float4(p,1)[i])
     float4 depthParams;   // x = width, y = height, z = Hi-Z mip count, w = near plane (reversed-Z infinite projection)
     uint4 eventSpawn;     // x = particles per parent event, y = event type filter, z = max event spawns, w = first event-spawn particle id
-    float4 eventSpawnParams; // x = velocity inheritance, y = parent event buffer capacity, zw = reserved
+    float4 eventSpawnParams; // x = velocity inheritance, y = parent event buffer capacity (0: no new event), zw = reserved
     float4 parentToSim;   // xyz = added to the parent's event positions: parent simulation space -> this one
 };
 CYN_SIZE_CHECK(GpuFrameConstants, 224);

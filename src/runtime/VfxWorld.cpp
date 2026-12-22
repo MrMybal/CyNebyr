@@ -20,7 +20,9 @@ struct VfxWorld::EmitterRuntime {
     EmitterSpawnState spawn{};
     CpuParticleSim sim{};
     bool cpu = false;
-    bool stepped = false; // simulated by the tick in progress (not culled, paused...)
+    // Simulated at its last turn (not culled, paused...): its events are new. A child reads this before
+    // the turn of its parent (the previous tick's) or after it (this tick's), hence each event once.
+    bool stepped = false;
     Vec3 pendingShift{};
     f32 lowRateAccum = 0.0f;
     EmitterRuntimeInfo info{};
@@ -449,9 +451,13 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     rt.pendingShift = {};
     const u32 tick = info.tick++;
 
-    // The events of the parent are placed in its simulation space, as it was when it emitted them. Between
+    // A parent that did not step keeps its last events, already read.
+    // They are placed in its simulation space, as it was when it emitted them. Between
     // two Local emitters that is the effect itself, wherever it went since.
     const EmitterRuntime* parent = rt.parentIndex >= 0 ? &inst.emitters[static_cast<u32>(rt.parentIndex)] : nullptr;
+    if (parent != nullptr && !parent->stepped) {
+        parent = nullptr;
+    }
     Vec3 parentToSim{};
     if (parent != nullptr && (e.space == SimSpace::World ||
                               inst.system.emitters()[static_cast<u32>(rt.parentIndex)].space == SimSpace::World)) {
@@ -509,6 +515,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
             c.parentToSim = {parentToSim.x, parentToSim.y, parentToSim.z, 0.0f};
         }
         gpuFrames_.push_back(f);
+        rt.stepped = true;
     }
 }
 

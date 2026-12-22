@@ -393,6 +393,44 @@ TEST_CASE("GPU->GPU events between simulation spaces: same places as on the CPU"
     }
 }
 
+// B4: the event buffer of a paused parent keeps its last events; they are not born again at each frame.
+TEST_CASE("GPU->GPU events of a paused parent are read once") {
+    if (!gpuReady()) {
+        return;
+    }
+    VfxSystem fw = cyntest::makeFireworkSystem(SimTarget::Gpu);
+    fw.emitters()[0].graph.find<InitLifetime>()->min = 0.5f;
+    fw.emitters()[0].graph.find<InitLifetime>()->max = 0.5f; // they all die in the same step
+    fw.emitters()[0].lod.maxDistance = 5000.0f;
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(fw, {});
+    const VfxSystem* sys = world.system(h);
+    GpuEmitterSimulation shell;
+    GpuEmitterSimulation embers;
+    CHECK(shell.initialize(runner(), sys->emitters()[0], sys, 0, toolchain()).isOk());
+    const Status s = embers.initialize(runner(), sys->emitters()[1], sys, 1, toolchain(), &shell);
+    CHECK_MSG(s.isOk(), s.message());
+    if (!s) {
+        return;
+    }
+    std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+    for (u32 f = 0; f < 60; ++f) {
+        if (counters[gpu::CYN_COUNTER_EVENTS] == 100u) {
+            world.setCamera(VfxCamera{.position = {10000.0, 0.0, 0.0}});
+        }
+        world.tick(1.0f / 60.0f);
+        runner().begin();
+        for (const GpuEmitterFrame& frame : world.gpuFrames()) {
+            (frame.emitterIndex == 0 ? shell : embers).recordFrame(frame.constants);
+        }
+        CHECK(runner().submitAndWait().isOk());
+        CHECK(shell.readCounters(counters).isOk());
+    }
+    CHECK(world.emitterInfo(h, 0).culled && !world.emitterInfo(h, 1).culled);
+    CHECK(embers.readCounters(counters).isOk());
+    CHECK_MSG(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL] == 300u, std::to_string(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL]));
+}
+
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {
     if (!gpuReady()) {
         return;
