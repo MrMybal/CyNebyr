@@ -209,7 +209,7 @@ TEST_CASE("B2: spawning from the event callback keeps the events being read") {
     const VfxInstanceHandle second = world.spawn(makeDyingSystem(12, 16), {});
     std::vector<VfxInstanceHandle> explosions;
     u32 received = 0;
-    std::vector<u32> order;
+    std::vector<u64> order;
     sink.fn = [&](std::span<const VfxEvent> events) {
         const std::vector<VfxEvent> before(events.begin(), events.end());
         cyntest::gWatchedReleased = false;
@@ -230,7 +230,7 @@ TEST_CASE("B2: spawning from the event callback keeps the events being read") {
     CHECK(received == 0u && world.stats().instances == 2u);
     world.tick(kDt);
     CHECK_MSG(received == 22u, std::to_string(received));
-    CHECK((order == std::vector<u32>{first.value, second.value}));
+    CHECK((order == std::vector<u64>{first.value, second.value}));
     CHECK(explosions.size() == 80u);
     CHECK(std::all_of(explosions.begin(), explosions.end(), [](VfxInstanceHandle h) { return h.valid(); }));
 
@@ -1799,6 +1799,43 @@ TEST_CASE("B20: every GPU step has its place, whenever the effects and the queue
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// B22: after 4096 effects made in its place, the handle of a destroyed one named another effect.
+TEST_CASE("B22: the handle of a destroyed effect stays invalid") {
+    const VfxSystem sys = only(makeBurstEmitter("Shot", 1, 0.1f, 1));
+    VfxWorld world;
+    const VfxInstanceHandle old = world.spawn(sys, {});
+    CHECK(world.destroy(old));
+    u32 revived = 0;
+    for (int i = 0; i < 70000; ++i) { // more than 16 bits
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        revived += h == old || world.system(old) != nullptr ? 1u : 0u;
+        CHECK(world.destroy(h));
+    }
+    CHECK_MSG(revived == 0u, std::to_string(revived));
+}
+
+TEST_CASE("B22: an event names its effect, however many came before") {
+    VfxEmitter e = makeBurstEmitter("Shot", 1, 10.0f, 1);
+    e.add(EmitEventOnSpawn{4u});
+    CallbackSink sink;
+    VfxWorldConfig cfg;
+    cfg.events = &sink;
+    VfxWorld world(cfg);
+    for (int i = 0; i < 5000; ++i) {
+        CHECK(world.destroy(world.spawn(only(e), {})));
+    }
+    const VfxInstanceHandle h = world.spawn(only(e), {});
+    u32 mine = 0;
+    sink.fn = [&](std::span<const VfxEvent> events) {
+        for (const VfxEvent& ev : events) {
+            mine += VfxInstanceHandle{ev.instance} == h ? 1u : 0u;
+        }
+    };
+    world.tick(kDt);
+    CHECK(mine == 1u);
 }
 
 CYN_TEST_MAIN("cynebyr_world")

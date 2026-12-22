@@ -50,8 +50,9 @@ struct VfxWorldConfig {
     VfxLimits limits{}; // spawn() refuses larger effects
 };
 
+// One effect of a world. That of a destroyed effect names no other one later.
 struct VfxInstanceHandle {
-    cysokl::u32 value = 0;
+    cysokl::u64 value = 0;
     [[nodiscard]] bool valid() const noexcept { return value != 0; }
     bool operator==(const VfxInstanceHandle&) const = default;
 };

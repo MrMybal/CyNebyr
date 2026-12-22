@@ -32,8 +32,7 @@ struct VfxEvent {
     cysokl::f32 impactSpeed = 0.0f;
     cyskalyr::Vec3 normal{};
     cysokl::f32 lifetime = 0.0f;
-    cysokl::u32 instance = 0;   // VfxWorld instance handle (0 for standalone simulators)
-    cysokl::u32 reserved = 0;
+    cysokl::u64 instance = 0;   // VfxInstanceHandle::value (0 for standalone simulators)
     SystemId system{};
     cyskalyr::DVec3 worldPosition{}; // absolute LWC position (filled by VfxWorld)
 };

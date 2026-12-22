@@ -69,8 +69,9 @@ struct VfxWorld::Instance {
 
 namespace {
 
-constexpr u32 kIndexBits = 20;
-constexpr u32 kIndexMask = (1u << kIndexBits) - 1u;
+// A handle: the place of the effect from 1, and above how many were made in this place.
+constexpr u32 kIndexBits = 32;
+constexpr u64 kIndexMask = (u64{1} << kIndexBits) - 1u;
 
 // The default frustum contains everything: culling is off until the caller sets planes.
 bool sphereOutside(const Frustum& f, const Vec3& c, f32 r) noexcept {
@@ -120,7 +121,7 @@ VfxWorld::VfxWorld(const VfxWorldConfig& config) : config_(config) {}
 VfxWorld::~VfxWorld() = default;
 
 VfxWorld::Instance* VfxWorld::find(VfxInstanceHandle h) noexcept {
-    const u32 idx = (h.value & kIndexMask);
+    const u64 idx = h.value & kIndexMask;
     if (idx == 0 || idx > instances_.size()) {
         return nullptr;
     }
@@ -250,7 +251,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     const std::size_t simulators = system.emitters().size() + system.fluids().size();
     makeRoom(spares_, spares_.size() + liveSimulators_ + simulators);
     Instance& inst = *instances_[slot];
-    inst.generation = (inst.generation + 1u) & 0xFFFu;
+    ++inst.generation;
     inst.alive = true;
     inst.finished = false;
     inst.autoDestroy = config_.autoDestroy;
@@ -325,7 +326,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     liveGpuEmitters_ += extraGpu;
     liveGpuFluids_ += gpuFluids;
     reserveGpuFrames();
-    inst.handle = {((inst.generation & 0xFFFu) << kIndexBits) | (slot + 1u)};
+    inst.handle = {(static_cast<u64>(inst.generation) << kIndexBits) | (slot + 1u)};
     liveSimulators_ += simulators;
     if (status != nullptr) {
         *status = Status::ok();

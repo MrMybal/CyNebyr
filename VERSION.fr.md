@@ -196,6 +196,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   `setParam()` et `setModuleField()` refusent une telle valeur et ne changent rien.   Les limites
   d'un champ de vecteurs doivent avoir une taille. Les valeurs d'un champ et les triangles d'un
   maillage ne   sont pas vérifiés.
+- `VfxInstanceHandle::value` et `VfxEvent::instance` ont 64 bits au lieu de 32 (B22), dont 32
+  comptent les effets créés   à la même place : la poignée d'un effet détruit redevenait valide pour
+  un autre au bout de 4096, soit quelques   minutes de tir. Changement d'API pour le code qui copie
+  la valeur dans 32 bits ; `VfxEvent` garde sa taille (son   champ `reserved` disparaît).
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

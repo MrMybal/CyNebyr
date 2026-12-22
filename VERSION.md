@@ -180,6 +180,10 @@ a bug-by-bug inventory.
   ("never"). `setParam()` and `setModuleField()` refuse such a value and change nothing.   The
   bounds of a vector field must have a size. The samples of a field and the triangles of a mesh are
   not checked.
+- `VfxInstanceHandle::value` and `VfxEvent::instance` have 64 bits instead of 32 (B22), of which 32
+  count the effects   made in the same place: the handle of a destroyed effect became valid again
+  for another one after 4096 of them, a few   minutes of gunfire. API change for the code that
+  copies the value in 32 bits; `VfxEvent` keeps its size (its   `reserved` field is gone).
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

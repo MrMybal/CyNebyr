@@ -100,7 +100,7 @@ void hashEvent(Fnv& f, const VfxEvent& e) {
     f.f(e.impactSpeed);
     f.v3(e.normal);
     f.f(e.lifetime);
-    f.pod(e.instance);
+    f.pod((static_cast<u32>(e.instance >> 32u) << 20u) | static_cast<u32>(e.instance)); // as when a handle had 32 bits
     f.pod(e.system.value);
     f.wp(e.worldPosition);
 }
