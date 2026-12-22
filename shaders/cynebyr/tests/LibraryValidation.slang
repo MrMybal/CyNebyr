@@ -49,7 +49,7 @@ void csValidateSimulation(uint3 tid : SV_DispatchThreadID)
     p = p + v * dt;
     CynCollision col = cynNoCollision();
     cynPlaneCollide(p, v, float3(0.0, 1.0, 0.0), 0.0, 0.0, 0.5, 0.1, col);
-    cynDepthCollide(p, v, dt, 0.3, 0.2, 0.5, col);
+    cynDepthCollide(p, v, dt, 0.3, 0.2, 0.5, 0.0, col);
     cynRayQueryCollide(p, v, dt, 0.02, 0.3, 0.2, col);
     float size = cynEvalCurve(8u, 3u, 0.5);
     float4 color = cynEvalGradient(12u, 2u, 0.5);

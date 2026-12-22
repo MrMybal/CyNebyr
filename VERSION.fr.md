@@ -171,6 +171,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   celles de la   première et de la dernière (B16) : 10 particules par boucle de 0,1 s en donnaient
   60 en 3 s avec un pas de 0,5 s, et   en donnent 300 quel que soit le pas. Visible avec
   `CullBehavior::TickLowRate` et après une longue image. Une boucle   dure au moins 0,1 ms.
+- `PhysicsCollision` sur la carte (tampon de profondeur) considère les surfaces pleines sur 50 cm
+  derrière ce qui est   vu, comme `DepthCollision` par défaut, et non plus 0,5 cm, et arrête les
+  particules à leur `radius` (B17). Le code   des émetteurs qui ont un de ces modules change. Sans
+  effet dans Cyveyl tant qu'il ne fournit pas sa profondeur.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

@@ -328,7 +328,8 @@ struct RayQueryCollision {
     CYN_FIELDS(CYN_F(restitution); CYN_F(friction); CYN_F(radius))
 };
 
-// CPU: IVfxPhysicsCollision (Cyphys). GPU: falls back to depth-buffer collision.
+// CPU: IVfxPhysicsCollision (Cyphys). GPU: falls back to depth-buffer collision, the surfaces being solid for the
+// default DepthCollision::thickness.
 struct PhysicsCollision {
     CYN_MODULE(PhysicsCollision, Collision, kAttrPos | kAttrVel, kAttrPos | kAttrVel)
     cysokl::f32 restitution = 0.3f;

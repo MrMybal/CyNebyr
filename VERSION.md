@@ -155,6 +155,10 @@ a bug-by-bug inventory.
   first and the last   one only (B16): 10 particles per loop of 0.1 s gave 60 particles in 3 s at a
   step of 0.5 s, and gives 300 at any   step. Seen with `CullBehavior::TickLowRate` and after long
   frames. A loop lasts 0.1 ms at the least.
+- `PhysicsCollision` on the GPU (depth buffer) considers surfaces solid for 50 cm behind what is
+  seen, as   `DepthCollision` does by default, no longer for 0.5 cm, and stops the particles at
+  their `radius` (B17). The GPU code of   the emitters that have one of these modules changes.
+  Without effect in Cyveyl until it provides its depth buffer.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

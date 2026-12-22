@@ -100,7 +100,7 @@ float cynLinearDepth(float deviceDepth)
 }
 
 void cynDepthCollide(inout float3 p, inout float3 v, float dt, float restitution, float friction, float thickness,
-                     inout CynCollision col)
+                     float radius, inout CynCollision col)
 {
     float3 camRel = p + gFrame.simToCamera.xyz;
     uint2 px;
@@ -111,19 +111,23 @@ void cynDepthCollide(inout float3 p, inout float3 v, float dt, float restitution
     // Hi-Z early-out: the farthest depth of a 16x16 tile (mip 4) is in front of the particle -> free space.
     uint mip = min(4u, uint(gFrame.depthParams.z));
     float tileFar = gHiZ.Load(int3(int2(px >> mip), int(mip)));
-    if (w < cynLinearDepth(tileFar))
+    if (w + radius < cynLinearDepth(tileFar))
         return;
 #endif
     float sceneW = cynLinearDepth(gDepth.Load(int3(int2(px), 0)));
-    if (w < sceneW || w > sceneW + thickness)
+    if (w + radius < sceneW || w > sceneW + thickness)
         return;
 #if CYN_USE_NORMALS
     float3 n = cynNormalizeSafe(gNormals.Load(int3(int2(px), 0)).xyz);
 #else
     float3 n = cynNormalizeSafe(-camRel);
 #endif
-    // Move the particle back onto the surface along the view ray, then respond.
-    p = p - cynNormalizeSafe(camRel) * ((w - sceneW) * (length(camRel) / w));
+    // Move the particle back onto the surface along the view ray, off it by its radius, then respond.
+    float3 surface = p - cynNormalizeSafe(camRel) * ((w - sceneW) * (length(camRel) / w));
+    float away = w < sceneW ? dot(p - surface, n) : 0.0;
+    if (away > radius)
+        return;
+    p = w < sceneW ? p + n * (radius - away) : surface + n * radius;
     cynRespond(v, n, restitution, friction, col);
 }
 #endif

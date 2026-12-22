@@ -517,11 +517,12 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
                 break;
             case ModuleType::DepthCollision:
                 s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_DEPTH_VALID) != 0u) cynDepthCollide(p.position, p.velocity, dt, " +
-                       P.f("restitution") + ", " + P.f("friction") + ", " + P.f("thickness") + ", col);");
+                       P.f("restitution") + ", " + P.f("friction") + ", " + P.f("thickness") + ", 0.0, col);");
                 break;
             case ModuleType::PhysicsCollision:
                 s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_DEPTH_VALID) != 0u) cynDepthCollide(p.position, p.velocity, dt, " +
-                       P.f("restitution") + ", " + P.f("friction") + ", 0.5, col);");
+                       P.f("restitution") + ", " + P.f("friction") + ", " + std::to_string(DepthCollision{}.thickness) + ", " +
+                       P.f("radius") + " * cynScale(), col);");
                 break;
             case ModuleType::RayQueryCollision:
                 s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_TLAS_VALID) != 0u) cynRayQueryCollide(p.position, p.velocity, dt, " +

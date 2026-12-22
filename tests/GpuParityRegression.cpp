@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <map>
 
 using namespace cynebyr;
@@ -589,6 +591,120 @@ TEST_CASE("B15: events that ask for billions of particles get those allowed (GPU
     std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
     CHECK(embers.readCounters(counters).isOk());
     CHECK_MSG(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL] == 50u, std::to_string(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL]));
+}
+
+// ---------------------------------------------------------------------------------------------
+// B17: PhysicsCollision had kept a thickness of 0.5 from the time when the unit was the metre, and forgot its radius.
+namespace {
+
+struct Probed {
+    f32 x;
+    bool hit;
+};
+
+// The update of the generated shader on 11 particles that arrive, at 10 cm per step, on a wall 1000 cm in front
+// of the camera: it stands in for the depth buffer, that this runner cannot bind.
+std::vector<Probed> probeWall(const VfxEmitter& e, const char* name) {
+    SlangCodegenOptions options;
+    options.emitRenderEntryPoints = false;
+    GeneratedEmitterShader shader;
+    CHECK(SlangCodegen(options).generate(e, nullptr, 0, shader).isOk());
+    const std::string runtime = "#include \"cynebyr/ParticleRuntime.slang\"\n";
+    const std::size_t at = shader.source.find(runtime);
+    CHECK(at != std::string::npos);
+    shader.source.insert(at + runtime.size(), "struct Wall { float Load(int3 p) { return 10.0 / 1000.0; } };\n"
+                                              "static Wall gWall;\n#define gDepth gWall\n");
+    shader.source += R"(
+[[vk::binding(30, 0)]] RWStructuredBuffer<float4> gProbe;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csProbe()
+{
+    for (uint k = 0u; k < 11u; ++k)
+    {
+        Particle p = (Particle)0;
+        p.position = float3(955.0 + 10.0 * float(k), 0.0, 0.0);
+        p.velocity = float3(600.0, 0.0, 0.0);
+        p.lifetime = 10.0;
+        CynCollision col = cynNoCollision();
+        cynUpdateParticle(p, col);
+        gProbe[k] = float4(p.position, (col.flags & CYN_COLLIDED) != 0u ? 1.0 : 0.0);
+    }
+}
+)";
+    SlangToolchain tc = toolchain();
+    SlangcInvocation inv;
+    inv.slangc = tc.slangc;
+    inv.source = tc.cacheDir / (std::string(name) + ".slang");
+    std::ofstream(inv.source, std::ios::binary) << shader.source;
+    inv.entryPoint = "csProbe";
+    inv.output = tc.cacheDir / (std::string(name) + ".spv");
+    inv.includeDirs = tc.includeDirs;
+    const Status compiled = compileWithSlangc(inv);
+    CHECK_MSG(compiled.isOk(), compiled.message());
+    if (!compiled) {
+        return {};
+    }
+    VulkanRunner& r = runner();
+    gpu::GpuFrameConstants c{};
+    c.time = {1.0f / 60.0f, 0.0f, 1.0f, 60.0f};
+    c.emitter.z = gpu::CYN_FRAME_FLAG_COLLISIONS | gpu::CYN_FRAME_FLAG_DEPTH_VALID;
+    c.viewProj[0] = {0.0f, 0.0f, 0.0f, 1.0f}; // looks towards +X, from the origin
+    c.viewProj[1] = {1.0f, 0.0f, 0.0f, 0.0f};
+    c.viewProj[2] = {0.0f, 1.0f, 0.0f, 0.0f};
+    c.viewProj[3] = {0.0f, 0.0f, 10.0f, 0.0f};
+    c.depthParams = {64.0f, 64.0f, 0.0f, 10.0f};
+    std::vector<gpu::float4> values;
+    std::vector<gpu::float4> aux;
+    packParams(e, shader.params, nullptr, values, aux);
+    const BufferId frame = r.createBuffer(sizeof(c), BufferKind::Uniform, "probe.frame");
+    std::memcpy(r.mapped(frame), &c, sizeof(c));
+    const BufferId params = r.createBuffer(values.size() * sizeof(gpu::float4), BufferKind::Storage, "probe.params");
+    CHECK(r.upload(params, values.data(), values.size() * sizeof(gpu::float4)).isOk());
+    const BufferId out = r.createBuffer(11 * sizeof(gpu::float4), BufferKind::Storage, "probe.out");
+    const LayoutId layout = r.createLayout({{gpu::CYN_BINDING_FRAME, true}, {gpu::CYN_BINDING_PARAMS, false}, {30, false}});
+    PipelineId pipe;
+    CHECK(r.createComputePipeline(layout, inv.output, "csProbe", pipe).isOk());
+    const BindingSetId set = r.createBindingSet(layout, {{gpu::CYN_BINDING_FRAME, frame}, {gpu::CYN_BINDING_PARAMS, params}, {30, out}});
+    r.begin();
+    r.dispatch(pipe, set, 1);
+    CHECK(r.submitAndWait().isOk());
+    gpu::float4 read[11]{};
+    CHECK(r.download(out, read, sizeof(read)).isOk());
+    std::vector<Probed> probed;
+    for (const gpu::float4& v : read) {
+        probed.push_back({v.x, v.w > 0.5f});
+    }
+    return probed;
+}
+
+} // namespace
+
+TEST_CASE("B17: a particle is stopped at its radius from what the depth buffer shows, and for 50 cm behind") {
+    if (!gpuReady()) {
+        return;
+    }
+    VfxEmitter depth;
+    depth.name = "Depth";
+    depth.target = SimTarget::Gpu;
+    depth.add(InitLifetime{1.0f, 1.0f});
+    VfxEmitter physics = depth;
+    depth.add(DepthCollision{0.5f, 0.0f, 30.0f});
+    physics.add(PhysicsCollision{0.5f, 0.0f, 8.0f, 0xFFFFFFFFu});
+    struct Case {
+        const VfxEmitter& emitter;
+        const char* name;
+        f32 from, to, stoppedAt;
+    };
+    for (const Case& c : {Case{depth, "ProbeDepth", 1000.0f, 1030.0f, 1000.0f}, Case{physics, "ProbePhysics", 992.0f, 1050.0f, 992.0f}}) {
+        const std::vector<Probed> probed = probeWall(c.emitter, c.name);
+        for (u32 k = 0; k < probed.size(); ++k) {
+            const f32 x = 965.0f + 10.0f * static_cast<f32>(k); // without the wall
+            const bool stopped = x > c.from && x < c.to;
+            CHECK_MSG(probed[k].hit == stopped && std::abs(probed[k].x - (stopped ? c.stoppedAt : x)) < 0.01f,
+                      std::string(c.name) + ": from " + std::to_string(x) + " to " + std::to_string(probed[k].x));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
