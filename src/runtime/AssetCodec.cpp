@@ -1,6 +1,7 @@
 #include "../core/Trace.h"
 #include "cynebyr/runtime/AssetCodec.h"
 #include "../core/Prelude.h"
+#include "../core/System.h"
 
 #include "cynebyr/compiler/GraphValidator.h"
 #include "cynebyr/core/Hash.h"
@@ -578,12 +579,7 @@ Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path,
     if (!s) {
         return s;
     }
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        return Status::error(StatusCode::IoError, "cannot open file for writing");
-    }
-    f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    return f ? Status::ok() : Status::error(StatusCode::IoError, "write failed");
+    return writeFile(path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
 }
 
 Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out, const IVfxAssetCodec* codec,
@@ -594,6 +590,7 @@ Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out, const IV
         return Status::error(StatusCode::IoError, "cannot open file for reading");
     }
     std::vector<u8> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    f.close(); // Windows does not let saveVfxSystem() replace a file that is open
     const CyNebyrBinaryCodec fallback;
     const IVfxAssetCodec& c = codec != nullptr ? *codec : fallback;
     VfxSystem loaded;

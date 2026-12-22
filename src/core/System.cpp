@@ -46,6 +46,14 @@ std::filesystem::path temporaryName(const std::filesystem::path& path) {
 Status replaceFile(const std::filesystem::path& from, const std::filesystem::path& to) {
     std::error_code ec;
     std::filesystem::rename(from, to, ec); // replaces an existing file, on Windows too
+#if defined(_WIN32)
+    // Not while another program or thread reads it: that does not last.
+    std::error_code unknown;
+    for (int attempt = 0; attempt < 50 && ec && std::filesystem::is_regular_file(to, unknown); ++attempt) {
+        ::Sleep(2);
+        std::filesystem::rename(from, to, ec);
+    }
+#endif
     if (ec) {
         std::error_code ignored;
         std::filesystem::remove(from, ignored);

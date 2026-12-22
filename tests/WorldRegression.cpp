@@ -12,6 +12,12 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <thread>
+
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using namespace cynebyr;
 using cyntest::makeSparksEmitter;
@@ -1911,6 +1917,72 @@ TEST_CASE("B23: no two particles share an id once an effect asks for more spawns
     CHECK(ids.size() > 100u);
     const auto twice = ids.end() - std::unique(ids.begin(), ids.end());
     CHECK_MSG(twice == 0, std::to_string(twice) + " of " + std::to_string(ids.size()));
+}
+
+// ---------------------------------------------------------------------------------------------
+// B26: the file of an effect was emptied, then written: whatever stopped it in between lost the former effect.
+TEST_CASE("B26: the former file stays whole until the new one is complete") {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "cynebyr_b26";
+    fs::remove_all(folder);
+    CHECK(fs::create_directories(folder));
+    const fs::path file = folder / "Effect.cynebyr";
+    const VfxSystem small = only(makeBurstEmitter("Small", 10));
+    const VfxSystem large = makeFieldSystem(40); // 768 KB
+    VfxSystem loaded;
+    CHECK(saveVfxSystem(small, file).isOk());
+    // Another name of the same file shows what is done to it.
+    std::error_code ec;
+    fs::create_hard_link(file, folder / "Former.cynebyr", ec);
+    CHECK(!ec);
+    CHECK(saveVfxSystem(large, file).isOk());
+    CHECK(loadVfxSystem(file, loaded).isOk() && loaded.name() == large.name());
+    CHECK(loadVfxSystem(folder / "Former.cynebyr", loaded).isOk() && loaded.name() == small.name());
+    fs::remove(folder / "Former.cynebyr");
+
+    // Read by another thread all along: always a whole effect.
+    std::atomic<bool> over{false};
+    u32 whole = 0;
+    u32 broken = 0;
+    std::thread reader([&] {
+        while (!over) {
+            VfxSystem read;
+            const Status s = loadVfxSystem(file, read);
+            whole += s.isOk() ? 1u : 0u;
+            broken += !s.isOk() && s.code() != StatusCode::IoError ? 1u : 0u; // Windows may refuse to open it meanwhile
+        }
+    });
+    u32 refused = 0;
+    for (int i = 0; i < 60; ++i) {
+        refused += saveVfxSystem(i % 2 == 0 ? small : large, file).isOk() ? 0u : 1u;
+    }
+    over = true;
+    reader.join();
+    CHECK_MSG(whole > 0u && broken == 0u, std::to_string(broken) + " broken for " + std::to_string(whole) + " whole");
+    CHECK_MSG(refused == 0u, std::to_string(refused) + " of 60 refused");
+
+    // What cannot be written says so, and leaves nothing behind.
+    CHECK(!saveVfxSystem(small, folder / "Missing" / "Effect.cynebyr").isOk());
+    CHECK(fs::create_directories(folder / "Folder.cynebyr" / "Full"));
+    CHECK(!saveVfxSystem(small, folder / "Folder.cynebyr").isOk());
+#if !defined(_WIN32)
+    // As on a full disk: no file may grow beyond 64 KB.
+    CHECK(saveVfxSystem(small, file).isOk());
+    rlimit former{};
+    CHECK(getrlimit(RLIMIT_FSIZE, &former) == 0);
+    std::signal(SIGXFSZ, SIG_IGN);
+    const rlimit full{65536, former.rlim_max};
+    CHECK(setrlimit(RLIMIT_FSIZE, &full) == 0);
+    CHECK(!saveVfxSystem(large, file).isOk());
+    CHECK(setrlimit(RLIMIT_FSIZE, &former) == 0);
+    CHECK(loadVfxSystem(file, loaded).isOk() && loaded.name() == small.name());
+#endif
+    u32 files = 0;
+    for (const fs::directory_entry& entry : fs::directory_iterator(folder)) {
+        files += entry.is_regular_file() ? 1u : 0u;
+    }
+    CHECK_MSG(files == 1u, std::to_string(files));
+    fs::remove_all(folder);
 }
 
 CYN_TEST_MAIN("cynebyr_world")

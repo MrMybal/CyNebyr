@@ -33,6 +33,8 @@ public:
     [[nodiscard]] Status decode(std::span<const cysokl::u8> bytes, VfxSystem& out) const override;
 };
 
+// Writes another file, then puts it in the place of `path`: on failure the former file is whole. Windows refuses while
+// a program keeps the former one open; the call then tries again for a moment before it gives up.
 [[nodiscard]] Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path,
                                    const IVfxAssetCodec* codec = nullptr);
 // Refuses, with a message and without touching `out`, an effect larger than `limits`.

@@ -201,6 +201,11 @@ a bug-by-bug inventory.
   particles of 500 went through a wall standing on the ground.   `cynRayQueryCollide()` takes this
   position instead of the duration of the step, and the generated code of the emitters   that have a
   `RayQueryCollision` changes.
+- `saveVfxSystem()` writes another file next to the asset, then puts it in its place (B26): an
+  error, a full disk or a   crash leaves the former effect whole, and what reads the file meanwhile
+  gets the old effect or the new one, never a   part. A write error that only shows when the file is
+  closed is reported. On Windows the call is refused, after a few   tries, if a program keeps the
+  former file open. `loadVfxSystem()` closes the file before it decodes it.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
