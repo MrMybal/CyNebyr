@@ -560,6 +560,38 @@ TEST_CASE("B12: a World emitter reads the fluid around its effect, as a Local on
 }
 
 // ---------------------------------------------------------------------------------------------
+// B15: the number of particles asked for by the events of a frame did not fit in 32 bits.
+TEST_CASE("B15: events that ask for billions of particles get those allowed (GPU)") {
+    if (!gpuReady()) {
+        return;
+    }
+    VfxSystem fw = cyntest::makeFireworkSystem(SimTarget::Gpu);
+    fw.emitters()[0].graph.find<InitLifetime>()->min = 0.1f;
+    fw.emitters()[0].graph.find<InitLifetime>()->max = 0.1f; // they all die in the same step
+    fw.emitters()[0].graph.find<SpawnBurst>()->count = 4u;
+    fw.emitters()[1].graph.find<SpawnFromEvents>()->countPerEvent = 0x40000000u;
+    fw.emitters()[1].graph.find<SpawnFromEvents>()->maxSpawnsPerFrame = 50u;
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(fw, {});
+    const VfxSystem* sys = world.system(h);
+    GpuEmitterSimulation shell;
+    GpuEmitterSimulation embers;
+    CHECK(shell.initialize(runner(), sys->emitters()[0], sys, 0, toolchain()).isOk());
+    CHECK(embers.initialize(runner(), sys->emitters()[1], sys, 1, toolchain(), &shell).isOk());
+    for (u32 f = 0; f < 10; ++f) {
+        world.tick(1.0f / 60.0f);
+        runner().begin();
+        for (const GpuEmitterFrame& frame : world.gpuFrames()) {
+            (frame.emitterIndex == 0 ? shell : embers).recordFrame(frame.constants);
+        }
+        CHECK(runner().submitAndWait().isOk());
+    }
+    std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+    CHECK(embers.readCounters(counters).isOk());
+    CHECK_MSG(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL] == 50u, std::to_string(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL]));
+}
+
+// ---------------------------------------------------------------------------------------------
 // A2: rotation and scale of an effect.
 namespace {
 

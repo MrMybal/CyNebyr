@@ -599,7 +599,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.line("[numthreads(1, 1, 1)]");
     s.open("void csPrepareSpawn()");
     if (ft.eventsIn) {
-        s.line("cynRuntimePrepareSpawn(cynParentEventCount() * gFrame.eventSpawn.x);");
+        s.line("cynRuntimePrepareSpawn(cynEventSpawnRequest());");
     } else {
         s.line("cynRuntimePrepareSpawn(0u);");
     }

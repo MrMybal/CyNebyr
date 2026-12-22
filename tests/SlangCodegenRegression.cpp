@@ -247,7 +247,7 @@ TEST_CASE("codegen: complex graphs (events in, ribbons, mesh/TLAS/lights, aux, r
     CHECK(shell.hasEntryPoint("csExportLights"));
     CHECK(shell.hasBinding(gpu::CYN_BINDING_LIGHTS_OUT));
     CHECK(embers.hasBinding(gpu::CYN_BINDING_EVENTS_IN) && embers.hasBinding(gpu::CYN_BINDING_EVENTS_IN_COUNT));
-    CHECK(contains(embers.source, "cynParentEventCount() * gFrame.eventSpawn.x"));
+    CHECK(contains(embers.source, "cynRuntimePrepareSpawn(cynEventSpawnRequest())"));
     CHECK(contains(embers.source, "GpuVfxEvent ev = gEventsIn["));
 
     const GeneratedEmitterShader trails = gen(cyntest::makeTrailEmitter());

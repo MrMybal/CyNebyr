@@ -56,4 +56,13 @@ uint cynParentEventCount()
 {
     return min(gEventsInCounters[CYN_COUNTER_EVENTS], uint(gFrame.eventSpawnParams.y));
 }
+
+// The particles they ask for, held at the most of a frame before the product is too large for 32 bits.
+uint cynEventSpawnRequest()
+{
+    uint events = cynParentEventCount();
+    uint each = gFrame.eventSpawn.x;
+    uint most = gFrame.eventSpawn.z;
+    return each != 0u && events > most / each ? most : events * each;
+}
 #endif

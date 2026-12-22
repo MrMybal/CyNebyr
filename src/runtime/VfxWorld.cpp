@@ -852,7 +852,7 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.parentChange = parentChange;
         rt.plan = EmitterRuntime::Plan::Step;
         rt.stepped = true;
-        const u64 work = static_cast<u64>(rt.sim.aliveCount()) + spawnCount + 16u;
+        const u64 work = static_cast<u64>(rt.sim.aliveCount()) + cyskalyr::min(spawnCount, e.capacity) + 16u;
         inst.work += work;
         inst.splitWork += work > config_.grain ? work : 0u;
     } else {

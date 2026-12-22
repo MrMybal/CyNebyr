@@ -144,6 +144,8 @@ void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
         }
         if (const auto* sb = std::get_if<SpawnBurst>(&m); sb != nullptr && sb->interval < 0.0f) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "burst-interval", where + ": burst interval must be >= 0");
+        } else if (sb != nullptr && sb->interval > 0.0f && sb->interval < kMinBurstInterval) {
+            add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "burst-interval", where + ": burst interval below 0.1 ms, taken for 0.1 ms");
         }
         if (const auto* lt = std::get_if<InitLifetime>(&m); lt != nullptr && (!(lt->min > 0.0f) || lt->max < lt->min)) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "lifetime", where + ": lifetime must satisfy 0 < min <= max");

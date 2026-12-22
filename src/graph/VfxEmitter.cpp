@@ -6,11 +6,43 @@
 namespace cynebyr {
 namespace {
 
-// Bursts firing in the loop-local window (t0, t1]. `Real` is f32, then f64 once the emitter has run for long
-// (advanceClock).
+constexpr u64 kMost = 0xFFFFFFFFu;
+
+// A whole number of particles.
+u64 held(f32 count) noexcept {
+    return count < 4294967296.0f ? static_cast<u64>(cyskalyr::max(count, 0.0f)) : kMost;
+}
+
+// How many of its shots a burst that fired `fired` of them has made at `now`. `Real` is f32, then f64 once the
+// emitter has run for long (advanceClock).
 template <class Real>
-u32 fireBursts(const VfxEmitter& emitter, EmitterSpawnState& state, Real /*t0*/, Real t1, f32 rateScale) noexcept {
-    u32 spawned = 0;
+u32 shotsAt(const SpawnBurst& burst, u32 fired, Real now) noexcept {
+    const bool repeats = burst.interval > 0.0f;
+    const u32 most = !repeats ? 1u : burst.cycles != 0 ? burst.cycles : static_cast<u32>(kMost);
+    const Real interval = repeats ? static_cast<Real>(cyskalyr::max(burst.interval, kMinBurstInterval)) : Real(0);
+    const auto made = [&](u32 shot) { return static_cast<Real>(burst.time) + static_cast<Real>(shot) * interval <= now; };
+    if (fired >= most || !made(fired)) {
+        return fired;
+    }
+    if (!repeats) {
+        return 1u;
+    }
+    // About, by division; then exactly those whose time has come, as rounded.
+    const f64 about = (static_cast<f64>(now) - static_cast<f64>(burst.time)) / static_cast<f64>(interval);
+    u32 shots = about >= static_cast<f64>(most) ? most : cyskalyr::max(static_cast<u32>(about), fired + 1u);
+    while (shots > fired + 1u && !made(shots - 1u)) {
+        --shots;
+    }
+    while (shots < most && made(shots)) {
+        ++shots;
+    }
+    return shots;
+}
+
+// Every shot not made yet whose time is <= t1 (loop-local) is made now (catch-up after long frames).
+template <class Real>
+u64 fireBursts(const VfxEmitter& emitter, EmitterSpawnState& state, Real t1, f32 rateScale) noexcept {
+    u64 spawned = 0;
     u32 burstIndex = 0;
     for (const VfxModule& m : emitter.graph.modules()) {
         const SpawnBurst* burst = std::get_if<SpawnBurst>(&m);
@@ -21,23 +53,12 @@ u32 fireBursts(const VfxEmitter& emitter, EmitterSpawnState& state, Real /*t0*/,
             break;
         }
         u32& fired = state.burstsFired[burstIndex++];
-        const bool repeats = burst->interval > 0.0f;
-        const u32 maxCycles = repeats ? burst->cycles : 1u;
-        for (;;) {
-            if (maxCycles != 0 && fired >= maxCycles) {
-                break;
-            }
-            const Real fireTime = static_cast<Real>(burst->time) +
-                                  (repeats ? static_cast<Real>(fired) * static_cast<Real>(burst->interval) : Real(0));
-            if (fireTime > t1) {
-                break;
-            }
-            // Every not-yet-fired burst whose time is <= t1 fires now (catch-up after long frames).
-            spawned += static_cast<u32>(cyskalyr::floor(static_cast<f32>(burst->count) * rateScale + 0.5f));
-            ++fired;
-        }
+        const u32 shots = shotsAt(*burst, fired, t1);
+        const u64 particles = held(cyskalyr::floor(static_cast<f32>(burst->count) * rateScale + 0.5f));
+        spawned += cyskalyr::min((shots - fired) * particles, kMost);
+        fired = shots;
     }
-    return spawned;
+    return cyskalyr::min(spawned, kMost);
 }
 
 f32 totalRate(const VfxEmitter& emitter) noexcept {
@@ -52,7 +73,7 @@ f32 totalRate(const VfxEmitter& emitter) noexcept {
 
 // The timeline between `from` and `to` (seconds since the emitter was made).
 template <class Real>
-u32 spawnBetween(const VfxEmitter& emitter, EmitterSpawnState& state, Real from, Real to, f32 rateScale) noexcept {
+u64 spawnBetween(const VfxEmitter& emitter, EmitterSpawnState& state, Real from, Real to, f32 rateScale) noexcept {
     const Real t0 = from - static_cast<Real>(emitter.startDelay);
     const Real t1 = to - static_cast<Real>(emitter.startDelay);
     if (t1 <= Real(0)) {
@@ -63,7 +84,7 @@ u32 spawnBetween(const VfxEmitter& emitter, EmitterSpawnState& state, Real from,
     const bool bounded = emitter.duration > 0.0f;
     const bool looping = emitter.looping != 0;
 
-    u32 spawned = 0;
+    u64 spawned = 0;
     Real activeDt = t1 - start;
 
     if (bounded && !looping) {
@@ -73,27 +94,26 @@ u32 spawnBetween(const VfxEmitter& emitter, EmitterSpawnState& state, Real from,
         }
         const Real end = t1 < duration ? t1 : duration;
         activeDt = end - start;
-        spawned += fireBursts(emitter, state, start, end, rateScale);
+        spawned += fireBursts(emitter, state, end, rateScale);
     } else if (bounded && looping) {
         const Real loop0 = cyskalyr::floor(start / duration);
         const Real loop1 = cyskalyr::floor(t1 / duration);
-        const Real local0 = start - loop0 * duration;
         const Real local1 = t1 - loop1 * duration;
         if (loop1 > loop0) {
-            spawned += fireBursts(emitter, state, local0, duration, rateScale);
+            spawned += fireBursts(emitter, state, duration, rateScale);
             state.burstsFired.fill(0);
-            spawned += fireBursts(emitter, state, Real(0), local1, rateScale);
+            spawned += fireBursts(emitter, state, local1, rateScale);
         } else {
-            spawned += fireBursts(emitter, state, local0, local1, rateScale);
+            spawned += fireBursts(emitter, state, local1, rateScale);
         }
     } else {
-        spawned += fireBursts(emitter, state, start, t1, rateScale);
+        spawned += fireBursts(emitter, state, t1, rateScale);
     }
 
     state.rateAccumulator += totalRate(emitter) * rateScale * static_cast<f32>(activeDt);
     const f32 whole = cyskalyr::floor(state.rateAccumulator);
-    state.rateAccumulator -= whole;
-    spawned += static_cast<u32>(whole);
+    spawned += held(whole);
+    state.rateAccumulator = whole < 4294967296.0f ? state.rateAccumulator - whole : 0.0f;
     return spawned;
 }
 
@@ -106,10 +126,10 @@ u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, f3
     const f32 before = state.time;
     const f64 preciseBefore = state.preciseTime != 0.0 ? state.preciseTime : static_cast<f64>(before);
     advanceClock(state.time, state.preciseTime, dt);
-    if (state.preciseTime != 0.0) {
-        return spawnBetween<f64>(emitter, state, preciseBefore, state.preciseTime, rateScale);
-    }
-    return spawnBetween<f32>(emitter, state, before, state.time, rateScale);
+    const u64 spawned = state.preciseTime != 0.0
+                            ? spawnBetween<f64>(emitter, state, preciseBefore, state.preciseTime, rateScale)
+                            : spawnBetween<f32>(emitter, state, before, state.time, rateScale);
+    return static_cast<u32>(cyskalyr::min(spawned, kMost));
 }
 
 bool spawnTimelineOver(const VfxEmitter& emitter, const EmitterSpawnState& state) noexcept {

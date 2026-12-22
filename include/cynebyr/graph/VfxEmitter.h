@@ -84,8 +84,12 @@ inline void advanceClock(cysokl::f32& time, cysokl::f64& preciseTime, cysokl::f3
     time = static_cast<cysokl::f32>(preciseTime);
 }
 
+// A burst repeats at this interval (s) at the least: a shorter one is taken for it.
+inline constexpr cysokl::f32 kMinBurstInterval = 1.0e-4f;
+
 // Advances `state` by dt and returns the number of particles to spawn this frame.
 // `rateScale` = LOD x budget multiplier applied to continuous rates (bursts are scaled too).
+// Held at 0xFFFFFFFF.
 [[nodiscard]] cysokl::u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, cysokl::f32 dt,
                                        cysokl::f32 rateScale) noexcept;
 

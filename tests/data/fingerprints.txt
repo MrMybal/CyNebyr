@@ -65,8 +65,8 @@ codegen.firework.0.packedParams          be9c650d7ff3924d params=16 aux=1
 codegen.firework.0.slang.descriptorSets  d0db3d927b48f145 ok=1 bytes=6479 topology=28695486c966f2fb entryPoints=6
 codegen.firework.0.slang.cyveylBindless  6e3a9401a81d32e8 ok=1 bytes=6479 topology=28695486c966f2fb entryPoints=6
 codegen.firework.1.packedParams          826fd870994e8f86 params=21 aux=1
-codegen.firework.1.slang.descriptorSets  a4be3d5b6d5fd125 ok=1 bytes=7128 topology=29c3a72378fc66eb entryPoints=7
-codegen.firework.1.slang.cyveylBindless  9f21e0e2e1243dca ok=1 bytes=7128 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.descriptorSets  a3e4f8da8aa8df4f ok=1 bytes=7107 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.cyveylBindless  8546ad7de686e43a ok=1 bytes=7107 topology=29c3a72378fc66eb entryPoints=7
 codegen.smokeAndFire.0.packedParams      25e32617718167c8 params=22 aux=1
 codegen.smokeAndFire.0.slang.descriptorSets 3bc9bca5e9ab6954 ok=1 bytes=7528 topology=c04bcad2131b6038 entryPoints=7
 codegen.smokeAndFire.0.slang.cyveylBindless 1c8ed10c5cd7ac9d ok=1 bytes=7528 topology=c04bcad2131b6038 entryPoints=7

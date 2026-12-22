@@ -9,8 +9,10 @@
 #include <cysokl/types/Random.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <numeric>
 
 using namespace cynebyr;
@@ -237,6 +239,71 @@ TEST_CASE("spawn timeline: rate accumulator, bursts, delay, duration and loops")
         total += advanceSpawnTimeline(loop, ls, 0.01f, 1.0f);
     }
     CHECK(total == 20u); // loops at 0.1, 1.1, 2.1, 3.1
+}
+
+// B15: the shots of a burst were counted one by one, however many there were.
+TEST_CASE("B15: a burst repeated without end at a tiny interval costs nothing") {
+    using Clock = std::chrono::steady_clock;
+    VfxEmitter e;
+    e.add(SpawnBurst{0.0f, 3u, 1.0e-9f, 0u});
+    CHECK(validateEmitter(e).ok());
+    bool warned = false;
+    for (const GraphDiagnostic& d : validateEmitter(e).diagnostics) {
+        warned = warned || d.code == "burst-interval";
+    }
+    CHECK(warned);
+    const auto start = Clock::now();
+    u32 perTick[3]{};
+    const f32 intervals[3] = {1.0e-9f, 1.0e-6f, kMinBurstInterval};
+    for (u32 k = 0; k < 3; ++k) {
+        e.graph.find<SpawnBurst>()->interval = intervals[k];
+        EmitterSpawnState s;
+        for (int i = 0; i < 20; ++i) {
+            perTick[k] = advanceSpawnTimeline(e, s, 1.0f / 60.0f, 1.0f);
+        }
+    }
+    const f64 ms = std::chrono::duration<f64, std::milli>(Clock::now() - start).count();
+    CHECK_MSG(ms < 20.0, std::to_string(ms) + " ms");
+    CHECK_MSG(perTick[0] == perTick[2] && perTick[1] == perTick[2] && perTick[2] > 480u && perTick[2] < 520u, std::to_string(perTick[0]));
+    if (ms < 20.0) { // endless before
+        for (const f32 interval : {1.0e-30f, std::numeric_limits<f32>::denorm_min()}) {
+            e.graph.find<SpawnBurst>()->interval = interval;
+            EmitterSpawnState s;
+            CHECK(advanceSpawnTimeline(e, s, 1.0e6f, 1.0f) == 0xFFFFFFFFu); // held at what the counter can say
+        }
+    }
+    // More than 32 bits can count.
+    VfxEmitter many;
+    many.add(SpawnBurst{0.0f, 0xFFFFFFFFu, 0.01f, 0u});
+    many.add(SpawnRate{1.0e12f});
+    EmitterSpawnState s;
+    CHECK(advanceSpawnTimeline(many, s, 1.0f, 1.0f) == 0xFFFFFFFFu);
+}
+
+TEST_CASE("B15: the shots counted at once are those counted one by one") {
+    u32 seed = 1u;
+    const auto next = [&seed] { return static_cast<f32>(seed = seed * 1664525u + 1013904223u) / 4294967296.0f; };
+    for (int run = 0; run < 3000; ++run) {
+        SpawnBurst burst{next() * 0.3f, 1u, 0.0002f + next() * next() * 0.2f, run % 3 == 0 ? static_cast<u32>(next() * 50.0f) : 0u};
+        if (run % 7 == 0) {
+            burst.interval = 1.0f / 60.0f; // falls on the ticks
+            burst.time = 0.0f;
+        }
+        VfxEmitter e;
+        e.add(burst);
+        EmitterSpawnState s;
+        u32 fired = 0;
+        for (int i = 0; i < 20; ++i) {
+            const f32 dt = run % 2 == 0 ? 1.0f / 60.0f : next() * 0.1f + 0.0001f;
+            const u32 got = advanceSpawnTimeline(e, s, dt, 1.0f);
+            u32 expected = 0;
+            while ((burst.cycles == 0 || fired < burst.cycles) && burst.time + static_cast<f32>(fired) * burst.interval <= s.time) {
+                ++fired;
+                ++expected;
+            }
+            CHECK_MSG(got == expected, std::to_string(run) + ": " + std::to_string(got) + " for " + std::to_string(expected));
+        }
+    }
 }
 
 namespace {

@@ -146,6 +146,11 @@ a bug-by-bug inventory.
   `GpuVolumeRenderDesc` is in the axes and units of the effect. New   `CpuStepContext::placement`,
   `change`, `parentChange`, `CpuFluidSim::setRotation()`, `CpuParticleSim::defaultSize()`;
   `packFluidGridDesc()` and `GpuFluidSimulation::recordStep()` take the rotation.
+- The shots of a burst are counted by a division, no longer one by one (B15): an endless burst with
+  a tiny interval froze   `tick()`. The shortest interval is 0.1 ms (`kMinBurstInterval`); the
+  validator warns below it. Also held: the   particles asked for by an event (`countPerEvent` of
+  several billions froze the CPU, and gave nothing on the GPU), and   counts beyond 32 bits. The
+  numbers of particles of the other effects do not change.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

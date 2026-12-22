@@ -778,6 +778,7 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
 
     if (spawnFromEvents_ != nullptr && !ctx.parentEvents.empty()) {
         u32 total = 0;
+        u64 dropped = 0;
         const u32 filter = spawnFromEvents_->eventType;
         const bool follow = !ctx.parentChange.isIdentity();
         for (const VfxEvent& pe : ctx.parentEvents) {
@@ -786,14 +787,13 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
             }
             const Vec3 from = follow ? ctx.parentChange.toWorld(pe.position) : pe.position;
             const Vec3 speed = follow ? ctx.parentChange.toWorld(pe.velocity) : pe.velocity;
-            for (u32 j = 0; j < spawnFromEvents_->countPerEvent; ++j) {
-                if (total >= spawnFromEvents_->maxSpawnsPerFrame) {
-                    break;
-                }
-                if (alive_ >= capacity_) {
-                    ++stats_.spawnDropped;
-                    continue;
-                }
+            const u32 most = spawnFromEvents_->maxSpawnsPerFrame;
+            const u32 allowed = cyskalyr::min(spawnFromEvents_->countPerEvent, total < most ? most - total : 0u);
+            const u32 born = cyskalyr::min(allowed, capacity_ - alive_);
+            if (born < allowed) {
+                dropped += spawnFromEvents_->countPerEvent - born;
+            }
+            for (u32 j = 0; j < born; ++j) {
                 initParticle(alive_, ctx.eventSpawnBaseId + total, from + ctx.parentToSim,
                              speed * spawnFromEvents_->velocityInherit, ctx);
                 ++alive_;
@@ -801,6 +801,7 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
             }
         }
         stats_.eventSpawned = total;
+        stats_.spawnDropped = static_cast<u32>(cyskalyr::min(stats_.spawnDropped + dropped, u64{0xFFFFFFFFu}));
     }
     if (onSpawn_ != nullptr) {
         for (u32 k = firstNew; k < alive_; ++k) {

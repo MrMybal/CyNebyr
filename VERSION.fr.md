@@ -161,6 +161,12 @@ ces notes ne constituent pas un inventaire de chaque bug.
   `CpuStepContext::placement`, `change`, `parentChange`, `CpuFluidSim::setRotation()`,
   `CpuParticleSim::defaultSize()` ; `packFluidGridDesc()` et `GpuFluidSimulation::recordStep()`
   prennent la rotation.
+- Les tirs d'une rafale sont comptés par une division et non plus un par un (B15) : une rafale sans
+  fin à intervalle   minuscule figeait `tick()`. L'intervalle le plus court est 0,1 ms
+  (`kMinBurstInterval`) ; le validateur avertit en   dessous. Bornés aussi : les particules
+  demandées par un événement (un `countPerEvent` de plusieurs milliards figeait   le processeur, et
+  ne donnait rien sur la carte), et les nombres au-delà de 32 bits. Les nombres de particules des
+  autres effets ne changent pas.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

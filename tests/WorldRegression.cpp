@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1560,6 +1561,25 @@ TEST_CASE("A2: culling follows the scale, and what is no placement is refused") 
     CHECK(!world.setScale({}, 1.0f) && !world.setRotation({}, Quat::identity()));
     CHECK(world.setRotation(h, {0.0f, 0.0f, 3.0f, 0.0f})); // of any length
     CHECK(world.instancePlacement(h) == (VfxPlacement{{0.0f, 0.0f, 1.0f, 0.0f}, 2.0f}));
+}
+
+// ---------------------------------------------------------------------------------------------
+// B15, the same loop elsewhere: the particles an event asks for were counted one by one, those without room too.
+TEST_CASE("B15: an event that asks for billions of particles costs nothing") {
+    VfxSystem sys = makeRocketSystem(SimSpace::Local, SimSpace::Local);
+    SpawnFromEvents& from = *sys.emitters()[1].graph.find<SpawnFromEvents>();
+    from.countPerEvent = 0xFFFFFFFFu;
+    from.maxSpawnsPerFrame = 5000u;
+    sys.emitters()[1].capacity = 1000u;
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 12; ++i) {
+        world.tick(kDt);
+    }
+    const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+    CHECK_MSG(ms < 200.0, std::to_string(ms) + " ms");
+    CHECK(world.cpuSimulator(h, 1)->aliveCount() == 1000u);
 }
 
 CYN_TEST_MAIN("cynebyr_world")
