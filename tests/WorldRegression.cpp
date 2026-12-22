@@ -495,11 +495,13 @@ TEST_CASE("B9: the steps for the GPU wait for a consumer that runs at its own pa
     VfxCamera camera;
     camera.position = {1.0e6, 0.0, 0.0};
     world.setCamera(camera);
-    const u64 allocations = cyntest::gAllocs.load();
-    for (int i = 0; i < 40; ++i) {
-        world.tick(kDt);
+    {
+        const cyntest::AllocCount allocations;
+        for (int i = 0; i < 40; ++i) {
+            world.tick(kDt);
+        }
+        CHECK_MSG(allocations.count() == 0u, std::to_string(allocations.count()));
     }
-    CHECK(cyntest::gAllocs.load() == allocations);
     CHECK_MSG(world.gpuFrames().size() == 8u, std::to_string(world.gpuFrames().size()));
     CHECK(world.stats().droppedGpuFrames == 72u);
     auto shiftOf = [&](u32 emitter) {
@@ -898,9 +900,11 @@ TEST_CASE("O1: many small effects are shared between the threads, with the same 
             }
             serial.tick(kDt);
             jobs.reset();
-            const u64 allocations = cyntest::gAllocs.load();
-            parallel.tick(kDt);
-            CHECK(cyntest::gAllocs.load() == allocations);
+            {
+                const cyntest::AllocCount allocations;
+                parallel.tick(kDt);
+                CHECK_MSG(allocations.count() == 0u, std::to_string(i) + ": " + std::to_string(allocations.count()));
+            }
             if (i > 5 && i < 20) {
                 CHECK_MSG(jobs.shared() >= 1u, std::to_string(i));
             }

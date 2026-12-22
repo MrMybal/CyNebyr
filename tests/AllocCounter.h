@@ -24,6 +24,18 @@ inline void noteAlloc() noexcept {
         gAllocs.fetch_add(1, std::memory_order_relaxed);
     }
 }
+// Counts while it lives (nothing is counted otherwise).
+class AllocCount {
+public:
+    AllocCount() noexcept : before_(gAllocs.load()) { gCountAllocs = true; }
+    ~AllocCount() { gCountAllocs = false; }
+    AllocCount(const AllocCount&) = delete;
+    AllocCount& operator=(const AllocCount&) = delete;
+    [[nodiscard]] std::uint64_t count() const noexcept { return gAllocs.load() - before_; }
+
+private:
+    std::uint64_t before_;
+};
 inline void noteRelease(const void* p) noexcept {
     if (p != nullptr && p == gWatched.load(std::memory_order_relaxed)) {
         gWatchedReleased.store(true, std::memory_order_relaxed);
