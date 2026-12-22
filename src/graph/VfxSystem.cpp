@@ -63,6 +63,9 @@ Status VfxSystem::setParam(std::string_view name, Vec4 value) {
     if (found == nullptr) {
         return Status::error(StatusCode::NotFound, "unknown exposed parameter");
     }
+    if (!cyskalyr::isFinite(value)) {
+        return Status::error(StatusCode::InvalidArgument, "the value of a parameter must be finite");
+    }
     found->value = value;
     for (const ParamBinding& b : bindings_) {
         if (b.param != name) {
@@ -120,17 +123,19 @@ bool setModuleField(VfxModule& module, std::string_view field, const Vec4& value
         }
         using T = std::decay_t<decltype(f)>;
         if constexpr (std::is_same_v<T, f32>) {
-            f = value.x;
-            written = true;
+            written = cyskalyr::isFinite(value.x);
+            f = written ? value.x : f;
         } else if constexpr (std::is_same_v<T, u32>) {
-            f = value.x <= 0.0f ? 0u : static_cast<u32>(cyskalyr::floor(value.x + 0.5f));
-            written = true;
+            written = cyskalyr::isFinite(value.x);
+            const f32 rounded = cyskalyr::floor(value.x + 0.5f);
+            f = !written ? f : rounded <= 0.0f ? 0u : rounded < 4294967296.0f ? static_cast<u32>(rounded) : 0xFFFFFFFFu;
         } else if constexpr (std::is_same_v<T, Vec3>) {
-            f = Vec3{value.x, value.y, value.z};
-            written = true;
+            const Vec3 v{value.x, value.y, value.z};
+            written = cyskalyr::isFinite(v);
+            f = written ? v : f;
         } else if constexpr (std::is_same_v<T, Vec4>) {
-            f = value;
-            written = true;
+            written = cyskalyr::isFinite(value);
+            f = written ? value : f;
         }
     });
     return written;

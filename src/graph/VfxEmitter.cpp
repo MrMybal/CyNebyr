@@ -8,10 +8,10 @@ namespace {
 
 constexpr u64 kMost = 0xFFFFFFFFu;
 
-// A whole number of particles.
+// A whole number of particles: none if it is not a number.
 template <class Real>
 u64 held(Real count) noexcept {
-    return count < Real(4294967296.0) ? static_cast<u64>(cyskalyr::max(count, Real(0))) : kMost;
+    return !(count > Real(0)) ? 0u : count < Real(4294967296.0) ? static_cast<u64>(count) : kMost;
 }
 
 // How many of its shots a burst that fired `fired` of them has made at `now`. `Real` is f32, then f64 once the

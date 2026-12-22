@@ -318,6 +318,152 @@ TEST_CASE("B16: the bursts of every loop are fired, whatever the step") {
     }
 }
 
+// B21: an infinite rate passed for a good one, and killed the effect without a word.
+namespace {
+
+// The fields of a module as single numbers, in turn: gives `value` to the one numbered `which`, and says its name.
+std::string poison(VfxModule& m, int which, f32 value) {
+    std::string poisoned;
+    visitModuleFields(m, [&](std::string_view name, auto& f) {
+        using T = std::decay_t<decltype(f)>;
+        const auto one = [&](f32& number) {
+            if (which-- == 0) {
+                number = value;
+                poisoned = name;
+            }
+        };
+        if constexpr (std::is_same_v<T, f32>) {
+            one(f);
+        } else if constexpr (std::is_same_v<T, Vec3> || std::is_same_v<T, Vec4>) {
+            for (u32 k = 0; k < sizeof(T) / sizeof(f32); ++k) {
+                one((&f.x)[k]);
+            }
+        } else if constexpr (std::is_same_v<T, FloatCurve>) {
+            one(f.times[1]);
+            one(f.values[1]);
+        } else if constexpr (std::is_same_v<T, ColorGradient>) {
+            one(f.times[1]);
+            one(f.colors[1].y);
+        } else if constexpr (std::is_same_v<T, VectorField3D>) {
+            one(f.boundsMin.x);
+            one(f.boundsMax.z);
+        }
+    });
+    return poisoned;
+}
+
+VectorField3D smallField() {
+    VectorField3D field;
+    field.nx = field.ny = field.nz = 2;
+    field.data.assign(8, Vec3{1.0f, 0.0f, 0.0f});
+    return field;
+}
+
+} // namespace
+
+TEST_CASE("B21: every setting of every module has to be a finite number") {
+    const f32 inf = std::numeric_limits<f32>::infinity();
+    const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+    u32 settings = 0;
+    for (u32 t = 0; t < static_cast<u32>(ModuleType::Count); ++t) {
+        VfxModule good = makeModule(static_cast<ModuleType>(t));
+        if (auto* vf = std::get_if<VectorField>(&good)) {
+            vf->field = smallField();
+        }
+        for (int which = 0;; ++which) {
+            VfxModule m = good;
+            const std::string name = poison(m, which, inf);
+            if (name.empty()) {
+                break;
+            }
+            ++settings;
+            for (const f32 value : {inf, -inf, nan}) {
+                m = good;
+                (void)poison(m, which, value);
+                VfxEmitter e;
+                e.graph.addModule(m);
+                const GraphValidationResult r = validateEmitter(e);
+                CHECK_MSG(!r.ok() && r.has("not-finite") && r.format().find("'" + name + "'") != std::string::npos,
+                          std::string(moduleName(m)) + "." + name + " = " + std::to_string(value));
+            }
+        }
+        VfxEmitter e;
+        e.graph.addModule(good);
+        CHECK_MSG(!validateEmitter(e).has("not-finite"), std::string(moduleName(good)));
+    }
+    CHECK_MSG(settings > 70u, std::to_string(settings));
+}
+
+TEST_CASE("B21: so do those of the emitters, of the fluids and of the parameters") {
+    const f32 inf = std::numeric_limits<f32>::infinity();
+    const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+    const auto refused = [](const auto& change) {
+        VfxSystem sys("Bad");
+        VfxEmitter& e = sys.addEmitter({});
+        e.add(SpawnRate{10.0f});
+        FluidGridDesc& f = sys.addFluid({});
+        f.sources.push_back({});
+        CHECK(validateSystem(sys).ok());
+        change(sys, e, f);
+        return validateSystem(sys).has("not-finite");
+    };
+    for (const f32 bad : {inf, nan}) {
+        CHECK(refused([=](auto&, VfxEmitter& e, auto&) { e.duration = bad; }));
+        CHECK(refused([=](auto&, VfxEmitter& e, auto&) { e.startDelay = bad; }));
+        CHECK(refused([=](auto&, VfxEmitter& e, auto&) { e.localOffset.y = bad; }));
+        CHECK(refused([=](auto&, VfxEmitter& e, auto&) { e.lod.spawnRateScale[1] = bad; }));
+        CHECK(refused([=](auto&, VfxEmitter& e, auto&) { e.lod.lowRateInterval = bad; }));
+        CHECK(refused([=](auto&, auto&, FluidGridDesc& f) { f.cellSize = bad; }));
+        CHECK(refused([=](auto&, auto&, FluidGridDesc& f) { f.gravityDir.x = bad; }));
+        CHECK(refused([=](auto&, auto&, FluidGridDesc& f) { f.sources[0].densityRate = bad; }));
+        CHECK(refused([=](auto&, auto&, FluidGridDesc& f) { f.sources[0].velocity.z = bad; }));
+        CHECK(refused([=](VfxSystem& s, auto&, auto&) { s.exposeParam("P", {0.0f, 0.0f, bad, 0.0f}); }));
+    }
+    // An infinite distance is a way to say never.
+    const auto distances = [](f32 value) {
+        return [value](auto&, VfxEmitter& e, auto&) {
+            e.lod.distances = {value, value, value};
+            e.lod.maxDistance = e.lod.disableCollisionDistance = e.lod.disableFluid3DDistance = e.boundsRadius = value;
+        };
+    };
+    CHECK(!refused(distances(inf)));
+    CHECK(refused(distances(nan)));
+    // Nor can a game give one while the effect plays.
+    VfxSystem sys("Live");
+    sys.addEmitter({}).add(SpawnRate{10.0f});
+    sys.exposeParam("Rate", {10.0f, 0.0f, 0.0f, 0.0f});
+    sys.bindParam("Rate", "Emitter", 0u, "rate");
+    CHECK(sys.setParam("Rate", {20.0f, 0.0f, 0.0f, 0.0f}).isOk());
+    for (const f32 bad : {inf, nan}) {
+        CHECK(!sys.setParam("Rate", {bad, 0.0f, 0.0f, 0.0f}).isOk());
+        CHECK(sys.emitters()[0].graph.find<SpawnRate>()->rate == 20.0f && sys.params()[0].value.x == 20.0f);
+        VfxModule m = SpawnRate{10.0f};
+        CHECK(!setModuleField(m, "rate", {bad, 0.0f, 0.0f, 0.0f}) && std::get<SpawnRate>(m).rate == 10.0f);
+        CHECK(setModuleField(m, "rate", {5.0f, bad, bad, bad})); // not read
+    }
+    // Whatever a game writes by itself, the count stays a count.
+    VfxEmitter e;
+    e.add(SpawnRate{inf});
+    EmitterSpawnState s;
+    CHECK(advanceSpawnTimeline(e, s, 0.1f, 0.0f) == 0u);
+    e.graph.find<SpawnRate>()->rate = 10.0f;
+    CHECK(advanceSpawnTimeline(e, s, 0.5f, 1.0f) == 5u);
+}
+
+TEST_CASE("B21: a vector field has to have a size") {
+    for (u32 axis = 0; axis < 3; ++axis) {
+        for (const f32 size : {0.0f, -10.0f}) {
+            VectorField vf;
+            vf.field = smallField();
+            VfxEmitter e;
+            CHECK(validateEmitter(e.add(vf)).ok());
+            VectorField3D& field = e.graph.find<VectorField>()->field;
+            (&field.boundsMax.x)[axis] = (&field.boundsMin.x)[axis] + size;
+            CHECK(validateEmitter(e).has("vector-field"));
+        }
+    }
+}
+
 // B19: a burst whose time came while nothing could be born (budget reached, effect too far) was lost for good.
 TEST_CASE("B19: a burst that does not come again waits, for as long as its particles would have lived") {
     constexpr f32 kStep = 1.0f / 60.0f;

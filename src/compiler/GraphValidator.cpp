@@ -135,10 +135,76 @@ void checkSystemSizes(const VfxSystem& system, const VfxLimits& limits, GraphVal
     checkSizes(total, limits, "effect '" + system.name() + "'", -1, r);
 }
 
+// ---- finite numbers --------------------------------------------------------------------------
+// The samples of a vector field and the triangles of a mesh are data, too many to be read at every spawn.
+template <class T>
+bool finite(const T& v) noexcept {
+    if constexpr (std::is_same_v<T, f32> || std::is_same_v<T, Vec3> || std::is_same_v<T, Vec4>) {
+        return cyskalyr::isFinite(v);
+    } else if constexpr (std::is_same_v<T, FloatCurve> || std::is_same_v<T, ColorGradient>) {
+        for (u32 k = 0; k < cyskalyr::min(v.keyCount, kMaxCurveKeys); ++k) {
+            if constexpr (std::is_same_v<T, FloatCurve>) {
+                if (!finite(v.values[k])) return false;
+            } else {
+                if (!finite(v.colors[k])) return false;
+            }
+            if (!finite(v.times[k])) return false;
+        }
+        return true;
+    } else if constexpr (std::is_same_v<T, VectorField3D>) {
+        return finite(v.boundsMin) && finite(v.boundsMax);
+    } else {
+        return true;
+    }
+}
+
+// A distance of the level of detail may be infinite: never.
+bool distanceOk(f32 v) noexcept { return finite(v) || v > 0.0f; }
+
+// `where` puts into words what holds the settings, if there is something to say.
+template <class Where_>
+void requireFinite(bool ok, std::string_view name, i32 ei, i32 mi, const Where_& where, GraphValidationResult& r) {
+    if (!ok) {
+        add(r, DiagnosticSeverity::Error, ei, mi, "not-finite", where() + ": '" + std::string(name) + "' must be a finite number");
+    }
+}
+
+void checkEmitterSettings(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
+    const auto where = [&e] { return emitterLabel(e); };
+    const auto check = [&](bool ok, std::string_view name) { requireFinite(ok, name, ei, -1, where, r); };
+    check(finite(e.duration), "duration");
+    check(finite(e.startDelay), "startDelay");
+    check(finite(e.localOffset), "localOffset");
+    check(distanceOk(e.boundsRadius), "boundsRadius");
+    check(distanceOk(e.lod.distances[0]) && distanceOk(e.lod.distances[1]) && distanceOk(e.lod.distances[2]), "lod.distances");
+    check(finite(e.lod.spawnRateScale[0]) && finite(e.lod.spawnRateScale[1]) && finite(e.lod.spawnRateScale[2]) &&
+              finite(e.lod.spawnRateScale[3]), "lod.spawnRateScale");
+    check(distanceOk(e.lod.maxDistance), "lod.maxDistance");
+    check(distanceOk(e.lod.disableCollisionDistance), "lod.disableCollisionDistance");
+    check(distanceOk(e.lod.disableFluid3DDistance), "lod.disableFluid3DDistance");
+    check(finite(e.lod.lowRateInterval), "lod.lowRateInterval");
+}
+
+void checkFluidSettings(const FluidGridDesc& f, GraphValidationResult& r) {
+    const auto grid = [&f] { return "fluid '" + f.name + "'"; };
+    FluidGridDesc::visitFields(f, [&](std::string_view name, const auto& field) { requireFinite(finite(field), name, -1, -1, grid, r); });
+    for (std::size_t s = 0; s < f.sources.size(); ++s) {
+        const auto source = [&] { return "fluid '" + f.name + "' source#" + std::to_string(s); };
+        FluidSource::visitFields(f.sources[s], [&](std::string_view name, const auto& field) {
+            requireFinite(finite(field), name, -1, -1, source, r);
+        });
+    }
+}
+
 void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
+    checkEmitterSettings(e, ei, r);
     for (u32 i = 0; i < e.graph.size(); ++i) {
         const VfxModule& m = e.graph[i];
         const Where where{e, m, i};
+        const auto label = [&where] { return where + ""; };
+        visitModuleFields(m, [&](std::string_view name, const auto& field) {
+            requireFinite(finite(field), name, ei, static_cast<i32>(i), label, r);
+        });
         if (const auto* sr = std::get_if<SpawnRate>(&m); sr != nullptr && !(sr->rate >= 0.0f)) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "negative-rate", where + ": spawn rate must be >= 0");
         }
@@ -167,7 +233,7 @@ void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "mesh-triangles", where + ": triangle list must be a non-empty multiple of 3");
         }
         if (const auto* vf = std::get_if<VectorField>(&m); vf != nullptr && !vf->field.valid()) {
-            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "vector-field", where + ": vector field needs >= 2 cells per axis and nx*ny*nz samples");
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "vector-field", where + ": vector field needs >= 2 cells per axis, nx*ny*nz samples and bounds with a size");
         }
         if (const auto* ir = std::get_if<InitRibbon>(&m); ir != nullptr && ir->ribbonCount == 0) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "ribbon-count", where + ": ribbonCount must be >= 1");
@@ -408,7 +474,11 @@ GraphValidationResult validateSystem(const VfxSystem& system, const VfxLimits& l
         }
     }
     checkSystemSizes(system, limits, r);
+    for (const ExposedParam& p : system.params()) {
+        requireFinite(finite(p.value), p.name, -1, -1, [&] { return "effect '" + system.name() + "' parameter"; }, r);
+    }
     for (const FluidGridDesc& f : system.fluids()) {
+        checkFluidSettings(f, r);
         if (!f.validGrid()) {
             add(r, DiagnosticSeverity::Error, -1, -1, "fluid-grid", "fluid '" + f.name + "': invalid dimensions / cell size");
         }

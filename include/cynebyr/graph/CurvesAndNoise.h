@@ -180,7 +180,8 @@ struct VectorField3D {
     SharedArray<cyskalyr::Vec3> data; // nx * ny * nz, x first; shared by the copies until one is changed
 
     [[nodiscard]] bool valid() const noexcept {
-        return nx >= 2 && ny >= 2 && nz >= 2 && data.size() == gridCells(nx, ny, nz);
+        return nx >= 2 && ny >= 2 && nz >= 2 && data.size() == gridCells(nx, ny, nz) && boundsMin.x < boundsMax.x &&
+               boundsMin.y < boundsMax.y && boundsMin.z < boundsMax.z;
     }
     [[nodiscard]] cyskalyr::Vec3 at(cysokl::u32 x, cysokl::u32 y, cysokl::u32 z) const noexcept { return data[(static_cast<std::size_t>(z) * ny + y) * nx + x]; }
     [[nodiscard]] cyskalyr::Vec3 sample(const cyskalyr::Vec3& p) const noexcept;

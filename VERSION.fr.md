@@ -189,6 +189,13 @@ ces notes ne constituent pas un inventaire de chaque bug.
 - La place réservée aux pas de la carte dépend des effets vivants (B20). Elle grandissait à chaque
   effet créé, même   quand d'autres étaient détruits : 4,5 Mo étaient recopiés à chaque création au
   bout de 20 000.
+- Tout réglage doit être un nombre fini (B21) : le validateur refuse les autres (« not-finite »)
+  dans les modules, les   émetteurs, les fluides et les paramètres, donc `VfxWorld::spawn()` aussi.
+  Un débit infini était accepté et donnait un   effet sans particules, ou en demandait 4 milliards.
+  Seules les distances des niveaux de détail et `boundsRadius`   peuvent être infinies (« jamais »).
+  `setParam()` et `setModuleField()` refusent une telle valeur et ne changent rien.   Les limites
+  d'un champ de vecteurs doivent avoir une taille. Les valeurs d'un champ et les triangles d'un
+  maillage ne   sont pas vérifiés.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

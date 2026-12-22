@@ -50,7 +50,7 @@ public:
     void exposeParam(std::string name, cyskalyr::Vec4 defaultValue);
     void bindParam(std::string param, std::string emitter, cysokl::u32 moduleIndex, std::string field);
     // Sets the value and applies every binding to the module fields (hot path for gameplay:
-    // only touches values, never topology -> no Slang recompile).
+    // only touches values, never topology -> no Slang recompile). Refuses a value that is not finite.
     Status setParam(std::string_view name, cyskalyr::Vec4 value);
     [[nodiscard]] const std::vector<ExposedParam>& params() const noexcept { return params_; }
     [[nodiscard]] const std::vector<ParamBinding>& bindings() const noexcept { return bindings_; }
@@ -74,7 +74,8 @@ private:
     std::vector<FluidGridDesc> fluids_;
 };
 
-// Writes `value` into module field `field` (by reflection). Returns false if no such numeric field.
+// Writes `value` into module field `field` (by reflection). Returns false if no such numeric field, or if what it
+// would receive is not finite.
 bool setModuleField(VfxModule& module, std::string_view field, const cyskalyr::Vec4& value);
 // Reads a numeric field (f32/u32 -> x, Vec3 -> xyz, Vec4). Returns false if absent / not numeric.
 bool getModuleField(const VfxModule& module, std::string_view field, cyskalyr::Vec4& out);

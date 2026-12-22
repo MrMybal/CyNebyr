@@ -173,6 +173,13 @@ a bug-by-bug inventory.
   particle at the least.
 - The room kept for the GPU steps depends on the living effects (B20). It grew at every effect made,
   even when others   were destroyed: 4.5 MB were copied at each creation after 20 000 of them.
+- Every setting has to be a finite number (B21): the validator refuses the others ("not-finite") in
+  the modules, the   emitters, the fluids and the parameters, hence `VfxWorld::spawn()` does. An
+  infinite spawn rate was accepted and gave   an effect without particles, or 4 billion of them
+  asked for. Only the distances of the levels of detail and   `boundsRadius` may be infinite
+  ("never"). `setParam()` and `setModuleField()` refuse such a value and change nothing.   The
+  bounds of a vector field must have a size. The samples of a field and the triangles of a mesh are
+  not checked.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
