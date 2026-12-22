@@ -159,6 +159,11 @@ a bug-by-bug inventory.
   seen, as   `DepthCollision` does by default, no longer for 0.5 cm, and stops the particles at
   their `radius` (B17). The GPU code of   the emitters that have one of these modules changes.
   Without effect in Cyveyl until it provides its depth buffer.
+- `CullBehavior::Kill` kills the particles of the GPU emitters too (B18): they came back frozen when
+  the effect was in   reach again. The first step after it carries the order
+  (`CYN_FRAME_FLAG_CLEAR`, read by the generated shaders, which   are to be generated again); a
+  backend has nothing to do. An effect stepped at a low rate (`TickLowRate`) is drawn at   every
+  frame, since B9.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

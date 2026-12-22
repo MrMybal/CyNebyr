@@ -26,6 +26,7 @@ struct VfxWorld::EmitterRuntime {
     Vec3 pendingShift{};
     VfxPlacement placement{}; // of the effect at its last step
     f32 lowRateAccum = 0.0f;
+    bool clear = false; // GPU: its next step has to kill what lives there (CullBehavior::Kill)
     EmitterRuntimeInfo info{};
     i32 parentIndex = -1; // SpawnFromEvents source emitter
     u32 eventReserve = 0; // ids reserved per frame for event spawns
@@ -351,7 +352,7 @@ void VfxWorld::updateFinished(Instance& inst) noexcept {
         const VfxEmitter& e = inst.system.emitters()[i];
         EmitterRuntime& rt = inst.emitters[i];
         // The clock of the shader adds up the same steps, rounded.
-        const bool empty = rt.cpu ? rt.sim.aliveCount() == 0 : rt.sinceSpawn > rt.longestLife * 1.001f;
+        const bool empty = rt.cpu ? rt.sim.aliveCount() == 0 : rt.clear || rt.sinceSpawn > rt.longestLife * 1.001f;
         rt.stillTicks = empty && spawnTimelineOver(e, rt.spawn) ? cyskalyr::min(rt.stillTicks + 1u, 2u) : 0u;
         finished = finished && rt.stillTicks >= 2u; // a child declared first reads the last events one tick later
     }
@@ -503,8 +504,8 @@ void VfxWorld::consumeGpuFrames(u64 worldTick) {
     gpuFluidFrames_.erase(gpuFluidFrames_.begin(), std::find_if_not(gpuFluidFrames_.begin(), gpuFluidFrames_.end(), done));
 }
 
-// The particles on the GPU still have to follow the moves of the origin, and the turns of the effect, of the
-// steps they will never run.
+// The particles on the GPU still have to follow the moves of the origin and the turns of the effect, and to be
+// killed, as the steps they will never run said.
 void VfxWorld::dropGpuFrames(u64 upToTick) {
     const auto kept = std::find_if(gpuFrames_.begin(), gpuFrames_.end(), [=](const GpuEmitterFrame& f) { return f.worldTick > upToTick; });
     for (auto f = kept; f != gpuFrames_.begin();) { // the oldest last: its former placement is the one that counts
@@ -520,6 +521,7 @@ void VfxWorld::dropGpuFrames(u64 upToTick) {
         if (next != gpuFrames_.end()) {
             gpu::float4& to = next->constants.originShift;
             to = {to.x + shift.x, to.y + shift.y, to.z + shift.z, to.w};
+            next->constants.emitter.z |= f->constants.emitter.z & gpu::CYN_FRAME_FLAG_CLEAR;
             if (f->formerPlacement != f->placement) {
                 next->formerPlacement = f->formerPlacement;
                 packTurn(*next);
@@ -527,6 +529,7 @@ void VfxWorld::dropGpuFrames(u64 upToTick) {
         } else if (inst != nullptr) {
             inst->emitters[f->emitterIndex].pendingShift += Vec3{shift.x, shift.y, shift.z};
             inst->emitters[f->emitterIndex].placement = f->formerPlacement;
+            inst->emitters[f->emitterIndex].clear |= (f->constants.emitter.z & gpu::CYN_FRAME_FLAG_CLEAR) != 0u;
         }
     }
     for (const GpuFluidFrame& f : gpuFluidFrames_) {
@@ -779,6 +782,8 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         case CullBehavior::Kill:
             if (rt.cpu) {
                 rt.plan = EmitterRuntime::Plan::Clear;
+            } else {
+                rt.clear = true;
             }
             return;
         case CullBehavior::TickLowRate:
@@ -883,6 +888,10 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         u32 flags = info.collisions ? gpu::CYN_FRAME_FLAG_COLLISIONS : 0u;
         if (e.target == SimTarget::Hybrid) {
             flags |= gpu::CYN_FRAME_FLAG_EVENTS_TO_CPU;
+        }
+        if (rt.clear) {
+            flags |= gpu::CYN_FRAME_FLAG_CLEAR;
+            rt.clear = false;
         }
         if (!placement.isIdentity()) {
             flags |= gpu::CYN_FRAME_FLAG_PLACED | (e.space == SimSpace::Local ? gpu::CYN_FRAME_FLAG_PLACED_MODULES : 0u);

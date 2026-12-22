@@ -1582,4 +1582,47 @@ TEST_CASE("B15: an event that asks for billions of particles costs nothing") {
     CHECK(world.cpuSimulator(h, 1)->aliveCount() == 1000u);
 }
 
+// ---------------------------------------------------------------------------------------------
+// B18: the order to kill the particles on the GPU must reach it, even if the step that carries it is given up.
+TEST_CASE("B18: a killed GPU emitter clears its particles once, at the first step that is run") {
+    VfxSystem sys("Killed");
+    VfxEmitter e = makeBurstEmitter("Any", 10, 100.0f);
+    e.target = SimTarget::Gpu;
+    e.lod.maxDistance = 5000.0f;
+    e.lod.cullBehavior = CullBehavior::Kill;
+    sys.addEmitter(e);
+    for (const bool dropped : {false, true}) {
+        VfxWorldConfig cfg;
+        cfg.maxQueuedGpuTicks = 4;
+        VfxWorld world(cfg);
+        world.queueGpuFrames(true);
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        world.tick(kDt);
+        const auto orders = [&] {
+            u32 n = 0;
+            for (const GpuEmitterFrame& f : world.gpuFrames()) {
+                n += (f.constants.emitter.z & gpu::CYN_FRAME_FLAG_CLEAR) != 0u ? 1u : 0u;
+            }
+            return n;
+        };
+        CHECK(orders() == 0u);
+        world.consumeGpuFrames(world.tickCount());
+        world.setCamera(VfxCamera{.position = {10000.0, 0.0, 0.0}});
+        for (int i = 0; i < 3; ++i) {
+            world.tick(kDt);
+        }
+        CHECK(world.gpuFrames().empty());
+        CHECK(world.isFinished(h)); // its only burst is gone
+        world.setCamera({});
+        for (int i = 0; i < (dropped ? 20 : 2); ++i) {
+            world.tick(kDt);
+        }
+        CHECK(orders() == 1u);
+        CHECK((world.gpuFrames().front().constants.emitter.z & gpu::CYN_FRAME_FLAG_CLEAR) != 0u);
+        world.consumeGpuFrames(world.tickCount());
+        world.tick(kDt);
+        CHECK(orders() == 0u);
+    }
+}
+
 CYN_TEST_MAIN("cynebyr_world")

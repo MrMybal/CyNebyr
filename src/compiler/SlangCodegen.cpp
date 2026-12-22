@@ -569,6 +569,10 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     s.open("void csUpdate(uint3 tid : SV_DispatchThreadID)");
     s.line("if (tid.x >= cynRuntimeAliveIn()) return;");
     s.line("uint slot = gAliveIn[tid.x];");
+    s.open("if ((gFrame.emitter.z & CYN_FRAME_FLAG_CLEAR) != 0u)");
+    s.line("cynRuntimeKill(slot);");
+    s.line("return;");
+    s.close();
     s.line("Particle p = cynLoadParticle(slot);");
     s.line("CynCollision col = cynNoCollision();");
     s.line("bool dead = cynUpdateParticle(p, col);");

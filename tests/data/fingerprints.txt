@@ -50,29 +50,29 @@ fluid.3d.24x24x32.t1                     81f9d0a2fef5e702 maxSpeed=83.907486 max
 fluid.3d.24x24x32.t8                     81f9d0a2fef5e702 maxSpeed=83.907486 maxDivAfter=0.00256359554
 cpu.ribbons.vertices                     8c08499a1e044eb2 vertices=384 ranges=4
 codegen.sparks.packedParams              7353c195eb28073a params=70 aux=1
-codegen.sparks.slang.descriptorSets      bdc2b2cf511a9477 ok=1 bytes=12159 topology=a753d1675aa7ebbb entryPoints=7
-codegen.sparks.slang.cyveylBindless      ffd4089c39eb533c ok=1 bytes=12159 topology=a753d1675aa7ebbb entryPoints=7
+codegen.sparks.slang.descriptorSets      bd31eb4274e40917 ok=1 bytes=12274 topology=a753d1675aa7ebbb entryPoints=7
+codegen.sparks.slang.cyveylBindless      efe25a6e284ab2be ok=1 bytes=12274 topology=a753d1675aa7ebbb entryPoints=7
 codegen.trail.packedParams               ba5a5f75c42bd785 params=20 aux=1
-codegen.trail.slang.descriptorSets       04eafff3719e162a ok=1 bytes=8597 topology=746c502616a14367 entryPoints=8
-codegen.trail.slang.cyveylBindless       8f4b384a8ae7d269 ok=1 bytes=8597 topology=746c502616a14367 entryPoints=8
+codegen.trail.slang.descriptorSets       871da1e13fc0a62a ok=1 bytes=8712 topology=746c502616a14367 entryPoints=8
+codegen.trail.slang.cyveylBindless       1324a70fc474f697 ok=1 bytes=8712 topology=746c502616a14367 entryPoints=8
 codegen.debris.packedParams              1503bc383d11410c params=36 aux=1
-codegen.debris.slang.descriptorSets      2264b798a28e174e ok=1 bytes=9949 topology=33635fb706f1f63b entryPoints=9
-codegen.debris.slang.cyveylBindless      9077ea3deedc34e1 ok=1 bytes=9949 topology=33635fb706f1f63b entryPoints=9
+codegen.debris.slang.descriptorSets      0b3d901ae5f78964 ok=1 bytes=10064 topology=33635fb706f1f63b entryPoints=9
+codegen.debris.slang.cyveylBindless      a3a26c97803243c1 ok=1 bytes=10064 topology=33635fb706f1f63b entryPoints=9
 codegen.aux.packedParams                 3acdadfdc32b886b params=16 aux=73
-codegen.aux.slang.descriptorSets         492c159e9135928d ok=1 bytes=7039 topology=63e305b25b528879 entryPoints=7
-codegen.aux.slang.cyveylBindless         170fefb7ea614a3e ok=1 bytes=7039 topology=63e305b25b528879 entryPoints=7
+codegen.aux.slang.descriptorSets         79d65c93569c04fb ok=1 bytes=7154 topology=63e305b25b528879 entryPoints=7
+codegen.aux.slang.cyveylBindless         46ed6fa62ddbc952 ok=1 bytes=7154 topology=63e305b25b528879 entryPoints=7
 codegen.firework.0.packedParams          be9c650d7ff3924d params=16 aux=1
-codegen.firework.0.slang.descriptorSets  d0db3d927b48f145 ok=1 bytes=6479 topology=28695486c966f2fb entryPoints=6
-codegen.firework.0.slang.cyveylBindless  6e3a9401a81d32e8 ok=1 bytes=6479 topology=28695486c966f2fb entryPoints=6
+codegen.firework.0.slang.descriptorSets  c984587d32b4cf17 ok=1 bytes=6594 topology=28695486c966f2fb entryPoints=6
+codegen.firework.0.slang.cyveylBindless  e0bf4a691f119d48 ok=1 bytes=6594 topology=28695486c966f2fb entryPoints=6
 codegen.firework.1.packedParams          826fd870994e8f86 params=21 aux=1
-codegen.firework.1.slang.descriptorSets  a3e4f8da8aa8df4f ok=1 bytes=7107 topology=29c3a72378fc66eb entryPoints=7
-codegen.firework.1.slang.cyveylBindless  8546ad7de686e43a ok=1 bytes=7107 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.descriptorSets  4b55431005f0cacf ok=1 bytes=7222 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.cyveylBindless  4f39385af71b76e4 ok=1 bytes=7222 topology=29c3a72378fc66eb entryPoints=7
 codegen.smokeAndFire.0.packedParams      25e32617718167c8 params=22 aux=1
-codegen.smokeAndFire.0.slang.descriptorSets 3bc9bca5e9ab6954 ok=1 bytes=7528 topology=c04bcad2131b6038 entryPoints=7
-codegen.smokeAndFire.0.slang.cyveylBindless 1c8ed10c5cd7ac9d ok=1 bytes=7528 topology=c04bcad2131b6038 entryPoints=7
+codegen.smokeAndFire.0.slang.descriptorSets cb83e42e274cdf68 ok=1 bytes=7643 topology=c04bcad2131b6038 entryPoints=7
+codegen.smokeAndFire.0.slang.cyveylBindless 3e2358f7d30d668f ok=1 bytes=7643 topology=c04bcad2131b6038 entryPoints=7
 codegen.smokeAndFire.1.packedParams      41ad6ccea5981be6 params=3 aux=1
-codegen.smokeAndFire.1.slang.descriptorSets 69ca3ccd6cb710a6 ok=1 bytes=4669 topology=2328b1494c5b9c30 entryPoints=5
-codegen.smokeAndFire.1.slang.cyveylBindless f379af747db6ba59 ok=1 bytes=4669 topology=2328b1494c5b9c30 entryPoints=5
+codegen.smokeAndFire.1.slang.descriptorSets c38eb6c850baa1a0 ok=1 bytes=4784 topology=2328b1494c5b9c30 entryPoints=5
+codegen.smokeAndFire.1.slang.cyveylBindless dfc42eefaa274d95 ok=1 bytes=4784 topology=2328b1494c5b9c30 entryPoints=5
 codec.firework                           9e515ea8220dd419 ok=1 bytes=1919
 codec.smokeAndFire                       889c69d925cc74fc ok=1 bytes=2156
 codec.everything                         a266806e9a4f89b2 ok=1 bytes=6907

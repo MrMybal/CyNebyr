@@ -63,6 +63,7 @@ CYN_CONST(uint, CYN_FRAME_FLAG_PLACED, 32u);          // the effect is turned or
 CYN_CONST(uint, CYN_FRAME_FLAG_PLACED_MODULES, 64u);  // and so is all that its modules hold (Local emitter)
 CYN_CONST(uint, CYN_FRAME_FLAG_TURNED, 128u);         // Local emitter turned or scaled since its last step: turn, originShift.w
 CYN_CONST(uint, CYN_FRAME_FLAG_EVENTS_TURNED, 256u);  // and since the events of its Local parent: eventTurn, parentToSim.w
+CYN_CONST(uint, CYN_FRAME_FLAG_CLEAR, 512u);          // the living particles are killed first, without events
 
 // Per-dispatch uniform block. 304 bytes, std140 == scalar layout (all members are 16-byte vectors).
 struct GpuFrameConstants {

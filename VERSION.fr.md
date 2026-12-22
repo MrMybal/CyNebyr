@@ -175,6 +175,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   derrière ce qui est   vu, comme `DepthCollision` par défaut, et non plus 0,5 cm, et arrête les
   particules à leur `radius` (B17). Le code   des émetteurs qui ont un de ces modules change. Sans
   effet dans Cyveyl tant qu'il ne fournit pas sa profondeur.
+- `CullBehavior::Kill` tue aussi les particules des émetteurs de la carte (B18) : elles revenaient
+  figées quand l'effet   était de nouveau à portée. Le premier pas qui suit porte l'ordre
+  (`CYN_FRAME_FLAG_CLEAR`, lu par les shaders générés,   à régénérer) ; un moteur de rendu n'a rien
+  à faire. Un effet simulé au ralenti (`TickLowRate`) est dessiné à chaque   image, depuis B9.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

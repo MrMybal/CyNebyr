@@ -1038,6 +1038,72 @@ TEST_CASE("A1: no particle is left on the GPU when an effect is finished") {
 }
 
 // ---------------------------------------------------------------------------------------------
+// B18: CullBehavior::Kill did nothing to the particles on the GPU: they came back frozen.
+TEST_CASE("B18: an effect killed by its distance comes back without its former particles") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys = makeStillSystem(20);
+    VfxEmitter rate = sys.emitters()[0]; // goes on once it is back
+    rate.name = "Rate";
+    *rate.graph.find<SpawnBurst>() = SpawnBurst{0.0f, 0u, 0.0f, 1u};
+    rate.add(SpawnRate{60.0f});
+    sys.addEmitter(rate);
+    for (VfxEmitter& e : sys.emitters()) {
+        e.lod.maxDistance = 5000.0f;
+        e.lod.cullBehavior = CullBehavior::Kill;
+    }
+    VfxSystem reference = sys;
+    for (VfxEmitter& e : reference.emitters()) {
+        e.target = SimTarget::Cpu;
+    }
+    for (const int away : {1, 40}) { // ticks
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        const VfxInstanceHandle cpu = world.spawn(reference, {});
+        for (int i = 0; i < 30 + away + 10; ++i) {
+            world.setCamera(VfxCamera{.position = i >= 30 && i < 30 + away ? WorldPos{10000.0, 0.0, 0.0} : WorldPos{}});
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+            const bool hidden = i >= 30 && i < 30 + away;
+            CHECK_MSG((host.light() > 0.0f) == !hidden, std::to_string(i));
+        }
+        for (u32 e = 0; e < 2; ++e) {
+            const u32 expected = world.cpuSimulator(cpu, e)->aliveCount();
+            CHECK_MSG(aliveOnGpu(ext, h, e) == expected, std::to_string(aliveOnGpu(ext, h, e)) + " for " + std::to_string(expected));
+        }
+        CHECK(world.cpuSimulator(cpu, 0)->aliveCount() == 0u);
+    }
+}
+
+TEST_CASE("B18: an effect stepped at a low rate is drawn at every frame") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys = makeStillSystem(20);
+    sys.emitters()[0].lod.maxDistance = 100.0f; // nearer than the camera
+    sys.emitters()[0].lod.cullBehavior = CullBehavior::TickLowRate;
+    sys.emitters()[0].lod.lowRateInterval = 0.25f;
+    VfxWorld world;
+    world.setCamera(VfxCamera{.position = kEye});
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    u32 lit = 0;
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+        lit += host.light() > 1.0f ? 1u : 0u;
+    }
+    CHECK_MSG(world.emitterInfo(h, 0).tick <= 4u, std::to_string(world.emitterInfo(h, 0).tick));
+    CHECK_MSG(lit >= 45u, std::to_string(lit) + " frames"); // all but those before the first step
+}
+
+// ---------------------------------------------------------------------------------------------
 // A2: rotation and scale of an effect.
 TEST_CASE("A2: sprites and smoke are drawn turned and scaled") {
     Host& host = Host::get();
