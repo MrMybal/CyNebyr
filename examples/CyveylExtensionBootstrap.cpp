@@ -71,9 +71,9 @@ int main() {
         return 1;
     }
     // GPU resources of an emitter are created lazily by the first rendered frame.
-    std::printf("CyNebyr registered as Cyveyl extension '%.*s' (instance %u). Per frame: world.tick(dt) then "
+    std::printf("CyNebyr registered as Cyveyl extension '%.*s' (instance %llu). Per frame: world.tick(dt) then "
                 "renderer.renderFrame(...). Light list for ReSTIR DI: %s.\n",
-                static_cast<int>(ext.getName().size()), ext.getName().data(), torch.value,
+                static_cast<int>(ext.getName().size()), ext.getName().data(), static_cast<unsigned long long>(torch.value),
                 ext.lightBuffer(torch, 0).valid() ? "ready" : "allocated by the first rendered frame");
     renderer.unregisterExtension(&ext);
     renderer.shutdown();
