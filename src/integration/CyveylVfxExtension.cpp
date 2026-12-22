@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <mutex>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -89,23 +91,33 @@ struct CyveylVfxExtension::EmitterState {
     GeneratedEmitterShader shader{};
     u32 capacity = 0;
     u32 parity = 0;
-    bool spriteReady = false;
-    rhi::Format spriteFormat = rhi::Format::Undefined;
+    Program* program = nullptr;
     std::vector<Owned> buffers;
     u32 frame[kMaxFrames]{};
     u32 render[kMaxFrames]{};
     std::vector<gpu::float4> paramValues, auxValues; // last sent to the params / aux buffers
     u32 attributes = 0, counters = 0, alive[2]{}, dead = 0, params = 0, aux = 0, indirect = 0, events = 0, lights = 0,
         tlas = 0, ribbonTable = 0, ribbonHeads = 0, ribbonVertices = 0, meshVertices = 0, dummy = 0;
-    rhi::PipelineHandle beginFrame{}, update{}, prepareSpawn{}, spawn{}, endFrame{}, exportLights{}, exportTlas{};
-    rhi::PipelineHandle sprite{};
-    rhi::ShaderHandle vsSprite{}, fsSprite{};
     bool hasLights = false;
     bool hasTlasExport = false;
     i32 parentState = -1;
     i32 fluidState = -1;
     bool simulatedThisFrame = false;
     gpu::GpuBindlessTable table{};
+};
+
+// Shaders and pipelines of one shader source, shared by every effect (or fluid) that runs it.
+struct CyveylVfxExtension::Program {
+    std::string stem;
+    std::map<std::string, rhi::PipelineHandle, std::less<>> kernels; // by entry point
+    bool hasSprite = false;
+    std::mutex spriteMutex; // passes may be recorded by several threads
+    std::vector<std::pair<rhi::Format, rhi::PipelineHandle>> sprites; // one per target format
+
+    [[nodiscard]] rhi::PipelineHandle kernel(std::string_view entry) const {
+        const auto it = kernels.find(entry);
+        return it != kernels.end() ? it->second : rhi::PipelineHandle{};
+    }
 };
 
 struct CyveylVfxExtension::FluidState {
@@ -117,7 +129,7 @@ struct CyveylVfxExtension::FluidState {
     u32 descRing[kMaxFrames]{};
     u32 volumeRing[kMaxFrames]{};
     u32 vel = 0, velTmp = 0, scal = 0, scalTmp = 0, pressure = 0, pressureTmp = 0, aux = 0, sources = 0;
-    rhi::PipelineHandle kernels[10]{};
+    std::array<rhi::PipelineHandle, 10> kernels{}; // of the shared programs
     rhi::PipelineHandle volume{};
     bool simulatedThisFrame = false;
     Vec3 gridMinCamRel{};
@@ -279,25 +291,11 @@ void CyveylVfxExtension::onUnregister() {
     }
     (void)device_->waitIdle();
     for (auto& e : emitters_) {
-        for (rhi::PipelineHandle p : {e->beginFrame, e->update, e->prepareSpawn, e->spawn, e->endFrame, e->exportLights,
-                                      e->exportTlas, e->sprite}) {
-            if (p.valid()) {
-                device_->destroyPipeline(p);
-            }
-        }
         for (Owned& o : e->buffers) {
             device_->destroyBuffer(o.handle);
         }
     }
     for (auto& f : fluids_) {
-        for (rhi::PipelineHandle p : f->kernels) {
-            if (p.valid()) {
-                device_->destroyPipeline(p);
-            }
-        }
-        if (f->volume.valid()) {
-            device_->destroyPipeline(f->volume);
-        }
         for (Owned& o : f->buffers) {
             device_->destroyBuffer(o.handle);
         }
@@ -311,8 +309,18 @@ void CyveylVfxExtension::onUnregister() {
         }
         arena.reset();
     }
+    // The shaders stay registered: another extension of the same renderer may use them.
+    for (auto& [stem, program] : programs_) {
+        for (const auto& [entry, pipeline] : program->kernels) {
+            device_->destroyPipeline(pipeline);
+        }
+        for (const auto& [format, pipeline] : program->sprites) {
+            device_->destroyPipeline(pipeline);
+        }
+    }
     emitters_.clear();
     fluids_.clear();
+    programs_.clear();
     device_ = nullptr;
     shaders_ = nullptr;
 }
@@ -327,12 +335,18 @@ struct ShaderJob {
     Status status;
 };
 
+std::string shaderKey(const std::string& stem, const std::string& entry) { return "CyNebyr." + stem + "." + entry; }
+
 // Writes `source`, precompiles entries in parallel with slangc (when available) and registers them
-// in Cyveyl's ShaderSystem (which also owns hot reload from the .slang file).
+// in Cyveyl's ShaderSystem (which also owns hot reload from the .slang file). Registering a key again
+// would destroy the shader in use: the stem names the source, hence what is there already is the same.
 CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxExtensionConfig& cfg,
                             const std::string& stem, const std::string& source, std::vector<ShaderJob>& jobs,
-                            const std::vector<std::string>& capabilities, std::vector<rhi::ShaderHandle>& out,
-                            u32& compiled) {
+                            const std::vector<std::string>& capabilities, u32& compiled) {
+    std::erase_if(jobs, [&](const ShaderJob& j) { return shaders.getShader(shaderKey(stem, j.entry)).valid(); });
+    if (jobs.empty()) {
+        return CyStatus::ok();
+    }
     const std::filesystem::path src = cfg.shaderCacheDir / (stem + ".slang");
     std::error_code ec;
     const bool same = std::filesystem::exists(src, ec) && readText(src) == source;
@@ -375,7 +389,6 @@ CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxEx
             }
         }
     }
-    out.clear();
     for (const ShaderJob& j : jobs) {
         cy::shader::ShaderCompileRequest req;
         req.sourcePath = src;
@@ -389,17 +402,73 @@ CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxEx
         if (std::filesystem::exists(j.spv, ec)) {
             req.precompiledSpirvPath = j.spv;
         }
-        auto h = shaders.registerShader("CyNebyr." + stem + "." + j.entry, req);
+        auto h = shaders.registerShader(shaderKey(stem, j.entry), req);
         if (!h) {
             return h.status();
         }
-        out.push_back(h.value());
         ++compiled;
     }
     return CyStatus::ok();
 }
 
 } // namespace
+
+CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& stem, const std::string& source,
+                                                         const std::vector<std::string>& entries, bool sprite,
+                                                         const std::vector<std::string>& capabilities, CyStatus& status) {
+    if (const auto it = programs_.find(stem); it != programs_.end()) {
+        return it->second.get();
+    }
+    std::vector<ShaderJob> jobs;
+    for (const std::string& e : entries) {
+        jobs.push_back({e, rhi::ShaderStage::Compute, {}, {}});
+    }
+    if (sprite) {
+        jobs.push_back({"vsSprite", rhi::ShaderStage::Vertex, {}, {}});
+        jobs.push_back({"fsSprite", rhi::ShaderStage::Fragment, {}, {}});
+    }
+    status = compileAndRegister(*shaders_, config_, stem, source, jobs, capabilities, stats_.compiledShaders);
+    if (!status) {
+        return nullptr;
+    }
+    auto p = std::make_unique<Program>();
+    p->stem = stem;
+    p->hasSprite = sprite;
+    for (const std::string& e : entries) {
+        auto pipeline = device_->createComputePipeline({shaders_->getShader(shaderKey(stem, e)), shaderKey(stem, e)});
+        if (!pipeline) {
+            status = pipeline.status();
+            for (const auto& [entry, created] : p->kernels) {
+                device_->destroyPipeline(created);
+            }
+            return nullptr;
+        }
+        p->kernels.emplace(e, pipeline.value());
+    }
+    return programs_.emplace(stem, std::move(p)).first->second.get();
+}
+
+rhi::PipelineHandle CyveylVfxExtension::spritePipeline(Program& p, rhi::Format format) {
+    const std::lock_guard<std::mutex> lock(p.spriteMutex);
+    for (const auto& [f, pipeline] : p.sprites) {
+        if (f == format) {
+            return pipeline;
+        }
+    }
+    rhi::GraphicsPipelineDesc gd;
+    gd.vertexShader = shaders_->getShader(shaderKey(p.stem, "vsSprite"));
+    gd.fragmentShader = shaders_->getShader(shaderKey(p.stem, "fsSprite"));
+    gd.colorFormats = {format};
+    gd.blendMode = rhi::BlendMode::Additive;
+    gd.debugName = "CyNebyr.Sprite." + p.stem;
+    auto created = device_->createGraphicsPipeline(gd);
+    // A refusal is kept too: trying again at every frame would not help.
+    p.sprites.emplace_back(format, created ? created.value() : rhi::PipelineHandle{});
+    if (!created) {
+        CYN_TRACE_LOG(Error, "CyNebyr.Cyveyl", "Sprite pipeline refused");
+    }
+    return p.sprites.back().second;
+}
 
 CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmitterFrame& frame, CyStatus& status) {
     for (auto& e : emitters_) {
@@ -490,48 +559,20 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     }
 
     // ---- shaders / pipelines ----
-    std::vector<ShaderJob> jobs;
+    std::vector<std::string> entries;
+    u32 spriteEntries = 0;
     for (const ShaderEntryPoint& ep : st->shader.entryPoints) {
         if (ep.stage == ShaderStage::Compute) {
-            jobs.push_back({ep.name, rhi::ShaderStage::Compute, {}, {}});
+            entries.push_back(ep.name); // the ribbon ones are not dispatched yet (future work)
         } else if (config_.renderSprites && (ep.name == "vsSprite" || ep.name == "fsSprite")) {
-            jobs.push_back({ep.name, ep.name == "vsSprite" ? rhi::ShaderStage::Vertex : rhi::ShaderStage::Fragment, {}, {}});
+            ++spriteEntries;
         }
     }
-    std::vector<rhi::ShaderHandle> handles;
-    s = compileAndRegister(*shaders_, config_, emitter.name + "_" + hex64(st->shader.topologyHash) + "_cyveyl",
-                           st->shader.source, jobs, st->shader.capabilities, handles, stats_.compiledShaders);
-    if (!s) {
-        status = s;
+    // Named by the source: two emitters of the same structure may still differ by a constant.
+    st->program = program(emitter.name + "_" + hex64(cysokl::fnv1a64(st->shader.source)) + "_cyveyl", st->shader.source,
+                          entries, spriteEntries == 2, st->shader.capabilities, status);
+    if (st->program == nullptr) {
         return nullptr;
-    }
-    for (std::size_t i = 0; i < jobs.size(); ++i) {
-        const std::string& n = jobs[i].entry;
-        if (jobs[i].stage == rhi::ShaderStage::Vertex) {
-            st->vsSprite = handles[i];
-            continue;
-        }
-        if (jobs[i].stage == rhi::ShaderStage::Fragment) {
-            st->fsSprite = handles[i];
-            continue;
-        }
-        rhi::PipelineHandle* target = nullptr;
-        if (n == "csBeginFrame") target = &st->beginFrame;
-        else if (n == "csUpdate") target = &st->update;
-        else if (n == "csPrepareSpawn") target = &st->prepareSpawn;
-        else if (n == "csSpawn") target = &st->spawn;
-        else if (n == "csEndFrame") target = &st->endFrame;
-        else if (n == "csExportLights") target = &st->exportLights;
-        else if (n == "csExportTlasInstances") target = &st->exportTlas;
-        if (target == nullptr) {
-            continue; // ribbons: compiled & registered, dispatched by the ribbon renderer (future work)
-        }
-        auto p = d.createComputePipeline({handles[i], "CyNebyr." + emitter.name + "." + n});
-        if (!p) {
-            status = p.status();
-            return nullptr;
-        }
-        *target = p.value();
     }
 
     // SpawnFromEvents parent (GPU -> GPU) and coupled fluid.
@@ -599,44 +640,25 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
         status = s;
         return nullptr;
     }
-    static const char* kEntries[10] = {"csFluidInject",     "csFluidAdvectVelocity", "csFluidAdvectScalars",
+    static const std::vector<std::string> kEntries = {"csFluidInject",     "csFluidAdvectVelocity", "csFluidAdvectScalars",
                                        "csFluidCombustion", "csFluidCurl",           "csFluidVorticity",
                                        "csFluidDivergence", "csFluidJacobiEven",     "csFluidJacobiOdd",
                                        "csFluidProject"};
-    std::vector<ShaderJob> jobs;
-    for (const char* e : kEntries) {
-        jobs.push_back({e, rhi::ShaderStage::Compute, {}, {}});
-    }
-    std::vector<rhi::ShaderHandle> handles;
-    s = compileAndRegister(*shaders_, config_, "FluidGrid2D3D_cyveyl",
-                           "#define CYN_BINDLESS 1\n#include \"cynebyr/FluidGrid2D3D.slang\"\n", jobs, {}, handles,
-                           stats_.compiledShaders);
-    if (s && config_.renderVolumes && st->hasVolume) {
-        std::vector<ShaderJob> vj{{"csVolumeRaymarch", rhi::ShaderStage::Compute, {}, {}}};
-        std::vector<rhi::ShaderHandle> vh;
-        s = compileAndRegister(*shaders_, config_, "VolumeRaymarch_cyveyl",
-                               "#define CYN_BINDLESS 1\n#include \"cynebyr/VolumeRaymarch.slang\"\n", vj, {}, vh,
-                               stats_.compiledShaders);
-        if (s) {
-            auto p = d.createComputePipeline({vh[0], "CyNebyr.VolumeRaymarch"});
-            if (!p) {
-                status = p.status();
-                return nullptr;
-            }
-            st->volume = p.value();
-        }
-    }
-    if (!s) {
-        status = s;
+    const Program* solver = program("FluidGrid2D3D_cyveyl", "#define CYN_BINDLESS 1\n#include \"cynebyr/FluidGrid2D3D.slang\"\n",
+                                    kEntries, false, {}, status);
+    if (solver == nullptr) {
         return nullptr;
     }
-    for (u32 i = 0; i < 10; ++i) {
-        auto p = d.createComputePipeline({handles[i], std::string("CyNebyr.") + kEntries[i]});
-        if (!p) {
-            status = p.status();
+    for (std::size_t i = 0; i < st->kernels.size(); ++i) {
+        st->kernels[i] = solver->kernel(kEntries[i]);
+    }
+    if (config_.renderVolumes && st->hasVolume) {
+        const Program* volume = program("VolumeRaymarch_cyveyl", "#define CYN_BINDLESS 1\n#include \"cynebyr/VolumeRaymarch.slang\"\n",
+                                        {"csVolumeRaymarch"}, false, {}, status);
+        if (volume == nullptr) {
             return nullptr;
         }
-        st->kernels[i] = p.value();
+        st->volume = volume->kernel("csVolumeRaymarch");
     }
     ++stats_.fluids;
     fluids_.push_back(std::move(st));
@@ -870,33 +892,34 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
             },
             [es, t, indirectBuffer, uploads](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
                 recordUploads(cmd, uploads);
+                const Program& p = *es->program;
                 constexpr u64 kDispatch = gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u;
-                auto bind = [&](rhi::PipelineHandle p) {
-                    cmd.bindComputePipeline(p);
+                auto bind = [&](rhi::PipelineHandle pipeline) {
+                    cmd.bindComputePipeline(pipeline);
                     cmd.pushConstants(t);
                 };
-                bind(es->beginFrame);
+                bind(p.kernel("csBeginFrame"));
                 cmd.dispatch(1u, 1u, 1u);
                 barrier(cmd);
-                bind(es->update);
+                bind(p.kernel("csUpdate"));
                 cmd.dispatchIndirect(indirectBuffer, kDispatch);
                 barrier(cmd);
-                bind(es->prepareSpawn);
+                bind(p.kernel("csPrepareSpawn"));
                 cmd.dispatch(1u, 1u, 1u);
                 barrier(cmd);
-                bind(es->spawn);
+                bind(p.kernel("csSpawn"));
                 cmd.dispatchIndirect(indirectBuffer, kDispatch);
                 barrier(cmd);
-                bind(es->endFrame);
+                bind(p.kernel("csEndFrame"));
                 cmd.dispatch(1u, 1u, 1u);
                 barrier(cmd);
-                if (es->exportLights.valid()) {
-                    bind(es->exportLights);
+                if (const rhi::PipelineHandle lights = p.kernel("csExportLights"); lights.valid()) {
+                    bind(lights);
                     cmd.dispatchIndirect(indirectBuffer, kDispatch);
                     barrier(cmd);
                 }
-                if (es->exportTlas.valid() && es->hasTlasExport) {
-                    bind(es->exportTlas);
+                if (const rhi::PipelineHandle tlas = p.kernel("csExportTlasInstances"); tlas.valid() && es->hasTlasExport) {
+                    bind(tlas);
                     cmd.dispatchIndirect(indirectBuffer, kDispatch);
                     barrier(cmd);
                 }
@@ -926,7 +949,7 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
     if (config_.renderSprites) {
         for (auto& esp : emitters_) {
             EmitterState* es = esp.get();
-            if (!es->simulatedThisFrame || !es->vsSprite.valid() || !es->fsSprite.valid()) {
+            if (!es->simulatedThisFrame || !es->program->hasSprite) {
                 continue;
             }
             gpu::GpuRenderConstants rc{};
@@ -971,25 +994,15 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
                     }
                     b.setSideEffect(true);
                 },
-                [es, t, indirectBuffer, hdr, extent, device](const rg::RenderGraphContext& ctx, rhi::CommandList& cmd) {
+                [this, es, t, indirectBuffer, hdr, extent, device](const rg::RenderGraphContext& ctx, rhi::CommandList& cmd) {
                     const rhi::TextureHandle target = ctx.texture(hdr);
                     auto info = device->textureInfo(target);
                     if (!info) {
                         return;
                     }
-                    if (!es->sprite.valid() || es->spriteFormat != info.value().format) {
-                        rhi::GraphicsPipelineDesc gd;
-                        gd.vertexShader = es->vsSprite;
-                        gd.fragmentShader = es->fsSprite;
-                        gd.colorFormats = {info.value().format};
-                        gd.blendMode = rhi::BlendMode::Additive;
-                        gd.debugName = "CyNebyr.Sprite." + es->name;
-                        auto p = device->createGraphicsPipeline(gd);
-                        if (!p) {
-                            return;
-                        }
-                        es->sprite = p.value();
-                        es->spriteFormat = info.value().format;
+                    const rhi::PipelineHandle pipeline = spritePipeline(*es->program, info.value().format);
+                    if (!pipeline.valid()) {
+                        return;
                     }
                     rhi::RenderingInfo ri;
                     ri.renderArea = {{0, 0}, extent};
@@ -1002,7 +1015,7 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
                     cmd.beginRendering(ri);
                     cmd.setViewport({0.0f, 0.0f, static_cast<f32>(extent.width), static_cast<f32>(extent.height), 0.0f, 1.0f});
                     cmd.setScissor({{0, 0}, extent});
-                    cmd.bindGraphicsPipeline(es->sprite);
+                    cmd.bindGraphicsPipeline(pipeline);
                     cmd.pushConstants(t);
                     cmd.drawIndirect(indirectBuffer, gpu::CYN_INDIRECT_DRAW_OFFSET_UINTS * 4u, 1u, 16u);
                     cmd.endRendering();

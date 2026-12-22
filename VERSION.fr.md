@@ -55,6 +55,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   n'appelait jamais `CpuFluidSim::setDesc()`). La taille d'une grille ne peut toujours pas changer
   pendant qu'elle joue. Nouveautés : `CyveylVfxExtensionStats::valueUploads`, une surcharge `const`
   de `VfxWorld::system()`. (B5)
+- Des effets identiques lancés au même moment sont tous dessinés par l'extension Cyveyl : les
+  shaders et les pipelines sont maintenant communs à tous les effets de même source, au lieu d'être
+  enregistrés à nouveau (ce qui détruisait ceux de l'effet précédent). Les fichiers de shader sont
+  nommés par une empreinte de leur source. (B6)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

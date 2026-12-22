@@ -317,6 +317,56 @@ TEST_CASE("B5: the sources of a fluid changed in game reach the GPU") {
     CHECK_MSG(densest() > 0.1f, std::to_string(densest()));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B6: the shaders were registered under one key per structure: each new effect destroyed those of the
+// previous one before its sprites had a pipeline, and only the last was drawn.
+TEST_CASE("B6: identical effects launched at the same moment are all drawn") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    CHECK(world.spawn(makeStillSystem(20), {0.0, -100.0, 0.0}).valid());
+    CHECK(world.spawn(makeStillSystem(20), {0.0, 0.0, 0.0}).valid());
+    CHECK(world.spawn(makeStillSystem(20), {0.0, 100.0, 0.0}).valid());
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye).isOk());
+    const f32 left = host.light(0, 43);
+    const f32 middle = host.light(43, 85);
+    const f32 right = host.light(85, 128);
+    CHECK_MSG(left > 1.0f, std::to_string(left));
+    CHECK_MSG(middle > 1.0f, std::to_string(middle));
+    CHECK_MSG(right > 1.0f, std::to_string(right));
+}
+
+TEST_CASE("B6: a second extension on the same renderer leaves the effects of the first") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld one;
+    VfxWorld two;
+    CyveylVfxExtension first(one, Host::config());
+    CyveylVfxExtension second(two, Host::config());
+    host.attach(first);
+    host.attach(second);
+    CHECK(one.spawn(makeStillSystem(20), {}).valid());
+    CHECK(two.spawn(makeStillSystem(20), {}).valid());
+    one.tick(kDt);
+    two.tick(kDt);
+    CHECK(host.frame(first, kEye).isOk());
+    CHECK_MSG(host.light() > 1.0f, std::to_string(host.light()));
+    CHECK(host.frame(second, kEye).isOk());
+    CHECK_MSG(host.light() > 1.0f, std::to_string(host.light()));
+    // An effect of the first extension that starts afterwards.
+    CHECK(one.spawn(makeStillSystem(20), {0.0, 100.0, 0.0}).valid());
+    one.tick(kDt);
+    CHECK(host.frame(first, kEye).isOk());
+    CHECK_MSG(host.light(85, 128) > 1.0f, std::to_string(host.light(85, 128)));
+}
+
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }
 
 CYN_TEST_MAIN("cynebyr_cyveyl_effects")

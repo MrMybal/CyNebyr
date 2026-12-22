@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace cynebyr::integration {
@@ -75,12 +76,17 @@ public:
 private:
     struct EmitterState;
     struct FluidState;
+    struct Program;
     struct UploadArena;
     struct Upload;
     void beginUploads(cysokl::u32 slot);
     ::cyveyl::Status stageUpload(cysokl::u32 slot, const void* data, cysokl::u64 size, ::cyveyl::rhi::BufferHandle target,
                                  std::vector<Upload>& out);
     static void recordUploads(::cyveyl::rhi::CommandList& cmd, const std::vector<Upload>& uploads);
+    // The program of a shader source, compiled the first time. nullptr with `status` when it is refused.
+    Program* program(const std::string& stem, const std::string& source, const std::vector<std::string>& entries, bool sprite,
+                     const std::vector<std::string>& capabilities, ::cyveyl::Status& status);
+    ::cyveyl::rhi::PipelineHandle spritePipeline(Program& p, ::cyveyl::rhi::Format format);
     EmitterState* emitterState(const GpuEmitterFrame& frame, ::cyveyl::Status& status);
     FluidState* fluidState(const GpuFluidFrame& frame, ::cyveyl::Status& status);
     [[nodiscard]] const EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
@@ -97,6 +103,7 @@ private:
     cysokl::u32 framesInFlight_ = 3;
     std::vector<std::unique_ptr<EmitterState>> emitters_;
     std::vector<std::unique_ptr<FluidState>> fluids_;
+    std::map<std::string, std::unique_ptr<Program>> programs_; // by shader file name, which names the source
     std::array<std::unique_ptr<UploadArena>, 3> uploads_; // one per frame in flight
     std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;
     const void* importedGraph_ = nullptr;

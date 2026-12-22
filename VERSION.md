@@ -47,6 +47,10 @@ a bug-by-bug inventory.
   the volume rendering values of a fluid, on the GPU and on the CPU (the world never called
   `CpuFluidSim::setDesc()`). The size of a grid still cannot change while it plays. New:
   `CyveylVfxExtensionStats::valueUploads`, a `const` overload of `VfxWorld::system()`. (B5)
+- Identical effects launched at the same moment are all drawn by the Cyveyl extension: shaders and
+  pipelines are now shared by every effect that runs the same source, instead of being registered
+  again (which destroyed those of the previous effect). Shader files are named by a hash of the
+  source. (B6)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
