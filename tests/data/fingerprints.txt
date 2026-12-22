@@ -1,7 +1,7 @@
 # CyNebyr fingerprints: <key> <value> <summary> (tests/Fingerprints.cpp)
 contract.pcg.goldens                     269ec1afb7a1688e 07bb2fe2 a8beea3c 7a7ecc88 f45ead0e 01443b47 0d05afee fa5dc32f
 contract.pcg.rngU32.1e6                  5d4eb8979dd5ca40 
-layout.GpuFrameConstants                 208              
+layout.GpuFrameConstants                 224              
 layout.GpuIndirectArgs                   32               
 layout.GpuBindlessTable                  96               
 layout.GpuRenderConstants                256              
@@ -65,8 +65,8 @@ codegen.firework.0.packedParams          be9c650d7ff3924d params=16 aux=1
 codegen.firework.0.slang.descriptorSets  d0447c22d5fe1e54 ok=1 bytes=5982 topology=28695486c966f2fb entryPoints=6
 codegen.firework.0.slang.cyveylBindless  5c02a695c7ddd507 ok=1 bytes=5982 topology=28695486c966f2fb entryPoints=6
 codegen.firework.1.packedParams          826fd870994e8f86 params=21 aux=1
-codegen.firework.1.slang.descriptorSets  f7d328301b7b4579 ok=1 bytes=6550 topology=29c3a72378fc66eb entryPoints=7
-codegen.firework.1.slang.cyveylBindless  5f626addb971c1f0 ok=1 bytes=6550 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.descriptorSets  faa23bf4adda09cd ok=1 bytes=6575 topology=29c3a72378fc66eb entryPoints=7
+codegen.firework.1.slang.cyveylBindless  ccf08f8fc357df96 ok=1 bytes=6575 topology=29c3a72378fc66eb entryPoints=7
 codegen.smokeAndFire.0.packedParams      25e32617718167c8 params=22 aux=1
 codegen.smokeAndFire.0.slang.descriptorSets 79f3131ee87c1a4b ok=1 bytes=6812 topology=c04bcad2131b6038 entryPoints=7
 codegen.smokeAndFire.0.slang.cyveylBindless 7adff2a1620a7530 ok=1 bytes=6812 topology=c04bcad2131b6038 entryPoints=7

@@ -16,7 +16,7 @@
 using namespace cynebyr;
 
 // ---- Compile-time contracts (C++ side of the Slang layouts) ----------------------------------
-static_assert(sizeof(gpu::GpuFrameConstants) == 208);
+static_assert(sizeof(gpu::GpuFrameConstants) == 224);
 static_assert(sizeof(gpu::GpuIndirectArgs) == 32);
 static_assert(sizeof(gpu::GpuLightParticle) == 32);
 static_assert(sizeof(gpu::GpuTlasInstance) == 64);
@@ -33,6 +33,7 @@ static_assert(AttributeLayout().streamCount() == 9u);
 TEST_CASE("gpu shared structs are 16-byte multiples with stable offsets") {
     CHECK(offsetof(gpu::GpuFrameConstants, viewProj) == 96);
     CHECK(offsetof(gpu::GpuFrameConstants, eventSpawn) == 176);
+    CHECK(offsetof(gpu::GpuFrameConstants, parentToSim) == 208);
     CHECK(offsetof(gpu::GpuVfxEvent, particleId) == 52);
     CHECK(offsetof(gpu::GpuFluidGridDesc, gravity) == 112);
     CHECK(offsetof(gpu::GpuVolumeRenderDesc, params) == 144);

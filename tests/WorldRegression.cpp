@@ -286,4 +286,82 @@ TEST_CASE("B2: events are delivered without allocating") {
     CHECK(received == 80u);
 }
 
+// ---------------------------------------------------------------------------------------------
+// B3: the events of a parent are placed in the space of the parent, not of the child.
+namespace {
+
+// "Rocket" bursts, dies after 0.1 s without moving; "Sparks" are born from its deaths.
+VfxSystem makeRocketSystem(SimSpace rocketSpace, SimSpace sparksSpace, bool sparksFirst = false, u32 count = 10) {
+    VfxEmitter rocket = makeBurstEmitter("Rocket", count, 0.1f);
+    rocket.space = rocketSpace;
+    rocket.localOffset = {10.0f, 20.0f, 30.0f};
+    rocket.add(EmitEventOnDeath{64u});
+    VfxEmitter sparks;
+    sparks.name = "Sparks";
+    sparks.space = sparksSpace;
+    sparks.capacity = 4096;
+    sparks.add(SpawnFromEvents{"Rocket", gpu::CYN_EVENT_DEATH, 1u, 4096u, 0.0f});
+    sparks.add(InitLifetime{100.0f, 100.0f});
+    VfxSystem sys("Rocket");
+    sys.addEmitter(sparksFirst ? sparks : rocket);
+    sys.addEmitter(sparksFirst ? rocket : sparks);
+    return sys;
+}
+
+// Largest distance (cm) between the particles of an emitter and a place of the world.
+f64 farthestFrom(const VfxWorld& world, VfxInstanceHandle h, u32 emitter, const WorldPos& place) {
+    const CpuParticleSim& sim = *world.cpuSimulator(h, emitter);
+    f64 worst = sim.aliveCount() == 0 ? 1e300 : 0.0;
+    for (u32 i = 0; i < sim.aliveCount(); ++i) {
+        worst = std::max(worst, cyskalyr::distance(cyskalyr::toWorld(sim.position(i), world.simulationOrigin(h, emitter)), place));
+    }
+    return worst;
+}
+
+} // namespace
+
+TEST_CASE("B3: sub-emitters are born where the parent died, whatever the space of each") {
+    const WorldPos at{50000.0, 2000.0, 300.0};
+    for (const SimSpace parent : {SimSpace::Local, SimSpace::World}) {
+        for (const SimSpace child : {SimSpace::Local, SimSpace::World}) {
+            for (const bool childFirst : {false, true}) {
+                VfxWorld world;
+                world.setCamera(VfxCamera{.position = at});
+                const VfxInstanceHandle h = world.spawn(makeRocketSystem(parent, child, childFirst), at);
+                for (int i = 0; i < 12; ++i) {
+                    world.tick(kDt);
+                }
+                const f64 away = farthestFrom(world, h, childFirst ? 0u : 1u, at + WorldPos{10.0, 20.0, 30.0});
+                CHECK_MSG(away < 0.1, std::string(parent == SimSpace::Local ? "local" : "world") + " -> " +
+                                          (child == SimSpace::Local ? "local" : "world") +
+                                          (childFirst ? " (child first): " : ": ") + std::to_string(away) + " cm away");
+            }
+        }
+    }
+}
+
+TEST_CASE("B3: a sub-emitter that reads the events one tick later follows the origin and the effect") {
+    // The child comes first: it reads the events of the previous tick, before the origin or the effect moved.
+    for (const bool moveCamera : {true, false}) {
+        const WorldPos at{50000.0, 2000.0, 300.0};
+        VfxWorld world;
+        world.setCamera(VfxCamera{.position = at});
+        const VfxInstanceHandle h =
+            world.spawn(makeRocketSystem(moveCamera ? SimSpace::World : SimSpace::Local, SimSpace::World, true), at);
+        for (int i = 0; i < 12 && world.cpuSimulator(h, 1)->frameEvents().empty(); ++i) {
+            world.tick(kDt);
+        }
+        CHECK(world.cpuSimulator(h, 1)->frameEvents().size() == 10u);
+        CHECK(world.cpuSimulator(h, 0)->aliveCount() == 0u);
+        if (moveCamera) {
+            world.rebaseOrigin(at + WorldPos{12800.0, 0.0, 0.0});
+        } else {
+            CHECK(world.setPosition(h, at + WorldPos{0.0, 500.0, 0.0}));
+        }
+        world.tick(kDt);
+        const f64 away = farthestFrom(world, h, 0, at + WorldPos{10.0, 20.0, 30.0});
+        CHECK_MSG(away < 0.1, std::to_string(away));
+    }
+}
+
 CYN_TEST_MAIN("cynebyr_world")

@@ -38,6 +38,12 @@ ces notes ne constituent pas un inventaire de chaque bug.
   effets ont avancé, et non plus au milieu de la simulation, dans le même ordre.
   `IVfxEventSink::onVfxEvents` peut créer, détruire ou déplacer des effets : un nouvel effet
   commence au `tick` suivant, un effet détruit ne livre plus rien, `tick` lui-même est ignoré.
+- **Sous-émetteurs (B3)** : les événements d'un parent sont ramenés dans le repère de simulation de
+  l'enfant (`CpuStepContext::parentToSim`, `GpuFrameConstants::parentToSim`). Les étincelles « monde
+  »   d'une fusée « locale » naissaient à l'origine du monde, et inversement.
+- **Contrat GPU (B3)** : `GpuFrameConstants` passe de 208 à 224 octets : les shaders générés et
+  compilés   par une version précédente sont à régénérer (les caches de la bibliothèque le font
+  seuls).
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

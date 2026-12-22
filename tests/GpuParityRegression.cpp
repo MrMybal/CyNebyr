@@ -344,6 +344,55 @@ TEST_CASE("GPU->GPU events (SpawnFromEvents), GPU->CPU bounded readback ring, li
     CHECK_MSG(cyskalyr::length(cg - cc) < 5.0f,"centroid delta " + std::to_string(cyskalyr::length(cg - cc)));
 }
 
+// B3: the event positions of a Local parent, read by a World child far from the origin (and the reverse).
+TEST_CASE("GPU->GPU events between simulation spaces: same places as on the CPU") {
+    if (!gpuReady()) {
+        return;
+    }
+    const WorldPos at{50000.0, 2000.0, 300.0};
+    for (const bool parentLocal : {true, false}) {
+        VfxWorld worlds[2];
+        VfxInstanceHandle handles[2];
+        for (u32 t = 0; t < 2; ++t) {
+            VfxSystem sys = cyntest::makeFireworkSystem(t == 0 ? SimTarget::Cpu : SimTarget::Gpu);
+            sys.emitters()[0].space = parentLocal ? SimSpace::Local : SimSpace::World;
+            sys.emitters()[1].space = parentLocal ? SimSpace::World : SimSpace::Local;
+            worlds[t].setCamera(VfxCamera{.position = at});
+            handles[t] = worlds[t].spawn(sys, at);
+        }
+        GpuEmitterSimulation shell;
+        GpuEmitterSimulation embers;
+        const VfxSystem* sys = worlds[1].system(handles[1]);
+        CHECK(shell.initialize(runner(), sys->emitters()[0], sys, 0, toolchain()).isOk());
+        const Status s = embers.initialize(runner(), sys->emitters()[1], sys, 1, toolchain(), &shell);
+        CHECK_MSG(s.isOk(), s.message());
+        if (!s) {
+            return;
+        }
+        for (u32 f = 0; f < 60; ++f) {
+            worlds[0].tick(1.0f / 60.0f);
+            worlds[1].tick(1.0f / 60.0f);
+            runner().begin();
+            for (const GpuEmitterFrame& frame : worlds[1].gpuFrames()) {
+                (frame.emitterIndex == 0 ? shell : embers).recordFrame(frame.constants);
+            }
+            CHECK(runner().submitAndWait().isOk());
+        }
+        std::vector<GpuParticleSample> gp;
+        CHECK(embers.readParticles(gp).isOk());
+        const CpuParticleSim& cpu = *worlds[0].cpuSimulator(handles[0], 1);
+        CHECK(cpu.aliveCount() == 300u && gp.size() == 300u);
+        // Which event is read first differs (and with it the ids): compare the clouds.
+        Aabb boxes[2] = {cpu.computeBounds(), {gp.front().position, gp.front().position}};
+        for (const GpuParticleSample& p : gp) {
+            boxes[1].lower = cyskalyr::min(boxes[1].lower, p.position);
+            boxes[1].upper = cyskalyr::max(boxes[1].upper, p.position);
+        }
+        const f32 delta = cyskalyr::length((boxes[0].lower + boxes[0].upper) * 0.5f - (boxes[1].lower + boxes[1].upper) * 0.5f);
+        CHECK_MSG(delta < 50.0f, (parentLocal ? "local -> world: " : "world -> local: ") + std::to_string(delta) + " cm");
+    }
+}
+
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {
     if (!gpuReady()) {
         return;

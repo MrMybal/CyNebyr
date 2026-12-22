@@ -644,7 +644,7 @@ void CpuParticleSim::step(const CpuStepContext& ctx) {
                     ++stats_.spawnDropped;
                     continue;
                 }
-                initParticle(alive_, ctx.eventSpawnBaseId + total, pe.position,
+                initParticle(alive_, ctx.eventSpawnBaseId + total, pe.position + ctx.parentToSim,
                              pe.velocity * spawnFromEvents_->velocityInherit, ctx);
                 ++alive_;
                 ++total;

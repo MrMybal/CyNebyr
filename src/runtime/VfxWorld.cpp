@@ -449,6 +449,15 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     rt.pendingShift = {};
     const u32 tick = info.tick++;
 
+    // The events of the parent are placed in its simulation space, as it was when it emitted them. Between
+    // two Local emitters that is the effect itself, wherever it went since.
+    const EmitterRuntime* parent = rt.parentIndex >= 0 ? &inst.emitters[static_cast<u32>(rt.parentIndex)] : nullptr;
+    Vec3 parentToSim{};
+    if (parent != nullptr && (e.space == SimSpace::World ||
+                              inst.system.emitters()[static_cast<u32>(rt.parentIndex)].space == SimSpace::World)) {
+        parentToSim = cyskalyr::toCameraRelative(parent->info.simOrigin, info.simOrigin);
+    }
+
     if (rt.cpu) {
         ++stats_.cpuEmitters;
         CpuStepContext ctx;
@@ -463,9 +472,9 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.simOrigin = info.simOrigin;
         ctx.collisionsEnabled = info.collisions;
         ctx.fluidEnabled = info.fluids;
-        if (rt.parentIndex >= 0 && static_cast<u32>(rt.parentIndex) < inst.emitters.size() &&
-            inst.emitters[static_cast<u32>(rt.parentIndex)].cpu) {
-            ctx.parentEvents = inst.emitters[static_cast<u32>(rt.parentIndex)].sim.frameEvents();
+        if (parent != nullptr && parent->cpu) {
+            ctx.parentEvents = parent->sim.frameEvents();
+            ctx.parentToSim = parentToSim;
         }
         rt.sim.step(ctx);
         rt.stepped = true;
@@ -494,9 +503,10 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         c.simToCamera = {simToCam.x, simToCam.y, simToCam.z, 0.0f};
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
             c.eventSpawn = {sfe->countPerEvent, sfe->eventType, sfe->maxSpawnsPerFrame, eventBase};
-            const VfxEmitter* parent = inst.system.findEmitter(sfe->sourceEmitter);
-            const u32 parentCapacity = parent != nullptr ? eventBufferCapacity(*parent) : 0u;
+            const u32 parentCapacity =
+                parent != nullptr ? eventBufferCapacity(inst.system.emitters()[static_cast<u32>(rt.parentIndex)]) : 0u;
             c.eventSpawnParams = {sfe->velocityInherit, static_cast<f32>(parentCapacity), 0.0f, 0.0f};
+            c.parentToSim = {parentToSim.x, parentToSim.y, parentToSim.z, 0.0f};
         }
         gpuFrames_.push_back(f);
     }

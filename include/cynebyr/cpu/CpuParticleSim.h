@@ -56,6 +56,7 @@ struct CpuStepContext {
     bool collisionsEnabled = true;
     bool fluidEnabled = true;
     std::span<const VfxEvent> parentEvents{}; // events of the SpawnFromEvents source emitter
+    cyskalyr::Vec3 parentToSim{};            // added to their positions: parent space -> simulation space
 };
 
 struct CpuSimStats {

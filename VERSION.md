@@ -32,6 +32,12 @@ a bug-by-bug inventory.
   no longer in the middle of the simulation, in the same order. `IVfxEventSink::onVfxEvents` may
   spawn, destroy or move effects: a new one starts at the next tick, a destroyed one delivers
   nothing more, `tick` itself is ignored.
+- **Sub-emitters (B3)**: the events of a parent are converted to the simulation space of the child
+  (`CpuStepContext::parentToSim`, `GpuFrameConstants::parentToSim`). World sparks of a Local rocket
+  used   to appear at the world's origin, and the reverse.
+- **GPU contract (B3)**: `GpuFrameConstants` grows from 208 to 224 bytes: shaders generated and
+  compiled   by an earlier version must be generated again (the caches of the library do it by
+  themselves).
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

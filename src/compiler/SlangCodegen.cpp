@@ -607,7 +607,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         s.line("uint j = k - spawnable;");
         s.line("GpuVfxEvent ev = gEventsIn[j / max(gFrame.eventSpawn.x, 1u)];");
         s.line("id = gFrame.eventSpawn.w + j;");
-        s.line("origin = ev.positionAge.xyz;");
+        s.line("origin = ev.positionAge.xyz + gFrame.parentToSim.xyz;");
         s.line("inherit = ev.velocitySpeed.xyz * gFrame.eventSpawnParams.x;");
         s.close();
     }
