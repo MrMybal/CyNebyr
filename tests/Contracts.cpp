@@ -280,6 +280,44 @@ TEST_CASE("B15: a burst repeated without end at a tiny interval costs nothing") 
     CHECK(advanceSpawnTimeline(many, s, 1.0f, 1.0f) == 0xFFFFFFFFu);
 }
 
+// B16: of the loops a step goes through, only the first and the last one had their bursts.
+TEST_CASE("B16: the bursts of every loop are fired, whatever the step") {
+    VfxEmitter e;
+    e.add(SpawnBurst{0.0f, 10u, 0.0f, 1u});
+    e.duration = 0.1f;
+    e.looping = 1;
+    VfxEmitter several = e; // 3 shots in each loop, and a rate
+    several.add(SpawnBurst{0.01f, 4u, 0.03f, 2u});
+    several.add(SpawnRate{100.0f});
+    for (const f32 dt : {1.0f / 120.0f, 0.05f, 0.25f, 0.5f, 1.49f, 2.99f}) {
+        for (const f32 late : {0.0f, 2000.0f}) { // f64 beyond 1024 s
+            EmitterSpawnState s;
+            EmitterSpawnState t;
+            s.time = t.time = late;
+            s.burstsFired.fill(0);
+            u32 total = 0;
+            u32 mixed = 0;
+            const int steps = static_cast<int>(2.99f / dt + 0.01f);
+            for (int i = 0; i < steps; ++i) {
+                total += advanceSpawnTimeline(e, s, dt, 1.0f);
+                mixed += advanceSpawnTimeline(several, t, dt, 1.0f);
+            }
+            const f64 loops = std::floor((static_cast<f64>(steps) * static_cast<f64>(dt)) / 0.1 + 1.0e-3) + 1.0; // the one begun included
+            CHECK_MSG(std::abs(static_cast<f64>(total) - 10.0 * loops) < 10.5,
+                      std::to_string(dt) + " s: " + std::to_string(total) + " for " + std::to_string(10.0 * loops));
+            CHECK_MSG(std::abs(static_cast<f64>(mixed) - 28.0 * loops) < 30.0,
+                      std::to_string(dt) + " s: " + std::to_string(mixed) + " for " + std::to_string(28.0 * loops));
+        }
+    }
+    // Loops too short to be counted.
+    for (const f32 duration : {1.0e-9f, 1.0e-30f}) {
+        e.duration = duration;
+        EmitterSpawnState s;
+        const u32 got = advanceSpawnTimeline(e, s, 1.0f, 1.0f);
+        CHECK_MSG(got >= 99000u && got <= 101000u, std::to_string(got)); // 0.1 ms each
+    }
+}
+
 TEST_CASE("B15: the shots counted at once are those counted one by one") {
     u32 seed = 1u;
     const auto next = [&seed] { return static_cast<f32>(seed = seed * 1664525u + 1013904223u) / 4294967296.0f; };

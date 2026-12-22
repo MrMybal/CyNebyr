@@ -151,6 +151,10 @@ a bug-by-bug inventory.
   validator warns below it. Also held: the   particles asked for by an event (`countPerEvent` of
   several billions froze the CPU, and gave nothing on the GPU), and   counts beyond 32 bits. The
   numbers of particles of the other effects do not change.
+- A step that spans several loops of an emitter fires the bursts of all of them, no longer of the
+  first and the last   one only (B16): 10 particles per loop of 0.1 s gave 60 particles in 3 s at a
+  step of 0.5 s, and gives 300 at any   step. Seen with `CullBehavior::TickLowRate` and after long
+  frames. A loop lasts 0.1 ms at the least.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

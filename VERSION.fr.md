@@ -167,6 +167,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   demandées par un événement (un `countPerEvent` de plusieurs milliards figeait   le processeur, et
   ne donnait rien sur la carte), et les nombres au-delà de 32 bits. Les nombres de particules des
   autres effets ne changent pas.
+- Un pas qui couvre plusieurs boucles d'un émetteur tire les rafales de toutes, et plus seulement
+  celles de la   première et de la dernière (B16) : 10 particules par boucle de 0,1 s en donnaient
+  60 en 3 s avec un pas de 0,5 s, et   en donnent 300 quel que soit le pas. Visible avec
+  `CullBehavior::TickLowRate` et après une longue image. Une boucle   dure au moins 0,1 ms.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

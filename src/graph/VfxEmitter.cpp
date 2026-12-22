@@ -9,8 +9,9 @@ namespace {
 constexpr u64 kMost = 0xFFFFFFFFu;
 
 // A whole number of particles.
-u64 held(f32 count) noexcept {
-    return count < 4294967296.0f ? static_cast<u64>(cyskalyr::max(count, 0.0f)) : kMost;
+template <class Real>
+u64 held(Real count) noexcept {
+    return count < Real(4294967296.0) ? static_cast<u64>(cyskalyr::max(count, Real(0))) : kMost;
 }
 
 // How many of its shots a burst that fired `fired` of them has made at `now`. `Real` is f32, then f64 once the
@@ -96,12 +97,18 @@ u64 spawnBetween(const VfxEmitter& emitter, EmitterSpawnState& state, Real from,
         activeDt = end - start;
         spawned += fireBursts(emitter, state, end, rateScale);
     } else if (bounded && looping) {
-        const Real loop0 = cyskalyr::floor(start / duration);
-        const Real loop1 = cyskalyr::floor(t1 / duration);
-        const Real local1 = t1 - loop1 * duration;
+        const Real loopTime = cyskalyr::max(duration, static_cast<Real>(kMinLoopDuration));
+        const Real loop0 = cyskalyr::floor(start / loopTime);
+        const Real loop1 = cyskalyr::floor(t1 / loopTime);
+        const Real local1 = t1 - loop1 * loopTime;
         if (loop1 > loop0) {
-            spawned += fireBursts(emitter, state, duration, rateScale);
+            spawned += fireBursts(emitter, state, loopTime, rateScale);
             state.burstsFired.fill(0);
+            if (const Real whole = loop1 - loop0 - Real(1); whole > Real(0)) { // those the step goes through
+                const u64 each = fireBursts(emitter, state, loopTime, rateScale);
+                spawned += cyskalyr::min(each * held(whole), kMost);
+                state.burstsFired.fill(0);
+            }
             spawned += fireBursts(emitter, state, local1, rateScale);
         } else {
             spawned += fireBursts(emitter, state, local1, rateScale);
