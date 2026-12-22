@@ -106,8 +106,8 @@ void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxS
         }
         const VfxModule& m = emitter.graph[s.moduleIndex];
         if (s.kind == ParamKind::FluidGrid) {
-            const auto& sf = std::get<SampleFluidVelocity>(m);
-            const FluidGridDesc* fluid = system != nullptr ? system->findFluid(sf.fluidName) : nullptr;
+            const auto* sf = std::get_if<SampleFluidVelocity>(&m);
+            const FluidGridDesc* fluid = system != nullptr && sf != nullptr ? system->findFluid(sf->fluidName) : nullptr;
             if (fluid != nullptr) {
                 params[s.slot] = f4(bits(fluid->dimX), bits(fluid->dimY), bits(fluid->dimZ), bits(fluid->is3D() ? 1u : 0u));
                 params[s.slot + 1] = f4(fluid->origin.x, fluid->origin.y, fluid->origin.z, 1.0f / fluid->cellSize);
@@ -140,7 +140,7 @@ void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxS
                     p[2 + k] = f4(field.colors[k].x, field.colors[k].y, field.colors[k].z, field.colors[k].w);
                 }
             } else if constexpr (std::is_same_v<T, std::vector<Vec3>>) {
-                const u32 tris = static_cast<u32>(field.size() / 3);
+                const u32 tris = static_cast<u32>(cyskalyr::min<std::size_t>(field.size(), s.auxCount) / 3);
                 p[0] = f4(bits(s.auxOffset), bits(tris));
                 // Area CDF (same computation as CpuParticleSim::initialize).
                 f32 total = 0.0f;

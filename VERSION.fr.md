@@ -48,6 +48,13 @@ ces notes ne constituent pas un inventaire de chaque bug.
   depuis. Un parent en pause, arrêté ou ralenti (`CullBehavior`) faisait renaître ses enfants à
   chaque   `tick`, sur le processeur comme sur la carte (`GpuFrameConstants::eventSpawnParams.y`
   vaut alors 0).
+- Les valeurs de modules changées en jeu (`setParam()`, ou un champ écrit via `VfxWorld::system()`)
+  arrivent maintenant à la carte graphique : l'extension Cyveyl compare les valeurs aux dernières
+  envoyées et les copie dans la file du GPU, sans toucher aux images en cours. De même pour les
+  sources, les réglages et le rendu volumique d'un fluide, côté GPU comme côté processeur (le monde
+  n'appelait jamais `CpuFluidSim::setDesc()`). La taille d'une grille ne peut toujours pas changer
+  pendant qu'elle joue. Nouveautés : `CyveylVfxExtensionStats::valueUploads`, une surcharge `const`
+  de `VfxWorld::system()`. (B5)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

@@ -46,6 +46,7 @@ struct CyveylVfxExtensionStats {
     cysokl::u32 spriteDraws = 0;       // last frame
     cysokl::u32 volumeDraws = 0;       // last frame
     cysokl::u32 compiledShaders = 0;
+    cysokl::u32 valueUploads = 0;      // last frame: buffers of module values / fluid sources sent again
 };
 
 class CyveylVfxExtension final : public ::cyveyl::renderer::IRenderExtension {
@@ -74,6 +75,12 @@ public:
 private:
     struct EmitterState;
     struct FluidState;
+    struct UploadArena;
+    struct Upload;
+    void beginUploads(cysokl::u32 slot);
+    ::cyveyl::Status stageUpload(cysokl::u32 slot, const void* data, cysokl::u64 size, ::cyveyl::rhi::BufferHandle target,
+                                 std::vector<Upload>& out);
+    static void recordUploads(::cyveyl::rhi::CommandList& cmd, const std::vector<Upload>& uploads);
     EmitterState* emitterState(const GpuEmitterFrame& frame, ::cyveyl::Status& status);
     FluidState* fluidState(const GpuFluidFrame& frame, ::cyveyl::Status& status);
     [[nodiscard]] const EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
@@ -90,6 +97,7 @@ private:
     cysokl::u32 framesInFlight_ = 3;
     std::vector<std::unique_ptr<EmitterState>> emitters_;
     std::vector<std::unique_ptr<FluidState>> fluids_;
+    std::array<std::unique_ptr<UploadArena>, 3> uploads_; // one per frame in flight
     std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;
     const void* importedGraph_ = nullptr;
     cysokl::u32 importedFrame_ = 0xFFFFFFFFu;

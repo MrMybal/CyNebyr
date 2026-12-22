@@ -424,4 +424,33 @@ TEST_CASE("B4: the GPU is told that the parent has no new event") {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// B5: a fluid kept the sources and settings it was created with (its GPU half: tests/CyveylEffects.cpp).
+TEST_CASE("B5: the sources of a CPU fluid changed in game are used") {
+    VfxSystem sys("Smoke");
+    FluidGridDesc fluid = cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 8).fluids()[0];
+    fluid.sources[0].densityRate = 0.0f;
+    fluid.sources[0].fuelRate = 0.0f;
+    sys.addFluid(fluid);
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    auto densest = [&]() {
+        f32 most = 0.0f;
+        for (const Vec4& cell : world.cpuFluid(h, 0)->scalars()) {
+            most = std::max(most, cell.x);
+        }
+        return most;
+    };
+    world.tick(kDt);
+    CHECK_MSG(densest() == 0.0f, std::to_string(densest()));
+    FluidGridDesc& live = world.system(h)->fluids()[0];
+    live.sources[0].densityRate = 50.0f;
+    world.tick(kDt);
+    CHECK_MSG(densest() > 0.1f, std::to_string(densest()));
+    // The grid itself cannot change size while it plays.
+    live.dimX *= 2u;
+    world.tick(kDt);
+    CHECK(world.cpuFluid(h, 0)->desc().dimX == fluid.dimX);
+}
+
 CYN_TEST_MAIN("cynebyr_world")

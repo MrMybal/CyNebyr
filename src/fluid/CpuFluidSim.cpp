@@ -94,7 +94,7 @@ Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
 }
 
 void CpuFluidSim::setDesc(const FluidGridDesc& desc) noexcept {
-    if (desc.dimX != nx_ || desc.dimY != ny_ || desc.dimZ != nz_) {
+    if (!desc.validGrid() || desc.dimX != nx_ || desc.dimY != ny_ || desc.dimZ != nz_) {
         return;
     }
     const std::size_t n = desc.sources.size() < gpu::CYN_FLUID_MAX_SOURCES ? desc.sources.size() : gpu::CYN_FLUID_MAX_SOURCES;

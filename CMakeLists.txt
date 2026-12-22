@@ -350,6 +350,9 @@ if(CYNEBYR_BUILD_TESTS)
             list(APPEND _cyn_cyveyl_env "VK_ADD_LAYER_PATH=${CYNEBYR_VK_LAYER_PATH}")
         endif()
         set_tests_properties(cynebyr_cyveyl_integration PROPERTIES ENVIRONMENT "${_cyn_cyveyl_env}" TIMEOUT 1800)
+        cynebyr_add_test(cynebyr_cyveyl_effects tests/CyveylEffects.cpp CyNebyr::CyveylExtension)
+        set_tests_properties(cynebyr_cyveyl_effects PROPERTIES
+            ENVIRONMENT "${_cyn_cyveyl_env};CYNEBYR_CYVEYL_CACHE=${CMAKE_CURRENT_BINARY_DIR}/cyveyl_effects_cache" TIMEOUT 1800)
     endif()
 endif()
 

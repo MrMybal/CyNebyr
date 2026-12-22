@@ -5,11 +5,13 @@
 #include "cynebyr/compiler/GraphValidator.h"
 #include "cynebyr/fluid/CpuFluidSim.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 namespace cynebyr::integration {
 
@@ -92,6 +94,7 @@ struct CyveylVfxExtension::EmitterState {
     std::vector<Owned> buffers;
     u32 frame[kMaxFrames]{};
     u32 render[kMaxFrames]{};
+    std::vector<gpu::float4> paramValues, auxValues; // last sent to the params / aux buffers
     u32 attributes = 0, counters = 0, alive[2]{}, dead = 0, params = 0, aux = 0, indirect = 0, events = 0, lights = 0,
         tlas = 0, ribbonTable = 0, ribbonHeads = 0, ribbonVertices = 0, meshVertices = 0, dummy = 0;
     rhi::PipelineHandle beginFrame{}, update{}, prepareSpawn{}, spawn{}, endFrame{}, exportLights{}, exportTlas{};
@@ -109,6 +112,7 @@ struct CyveylVfxExtension::FluidState {
     VfxInstanceHandle instance{};
     u32 fluidIndex = 0;
     FluidGridDesc desc{};
+    std::vector<gpu::GpuFluidSource> sourceValues; // last sent to the sources buffer
     std::vector<Owned> buffers;
     u32 descRing[kMaxFrames]{};
     u32 volumeRing[kMaxFrames]{};
@@ -122,7 +126,27 @@ struct CyveylVfxExtension::FluidState {
     bool hasVolume = false;
 };
 
+// Host-visible memory of one frame in flight, for the values that change while an effect plays. They
+// are copied into the buffers of the effect on the GPU timeline: the frames still in flight keep theirs.
+struct CyveylVfxExtension::UploadArena {
+    Owned buffer{};
+    u64 used = 0;
+    std::vector<rhi::BufferHandle> outgrown; // still read by the frame that filled them
+};
+
+struct CyveylVfxExtension::Upload {
+    rhi::BufferHandle source{};
+    u64 offset = 0;
+    u64 size = 0;
+    rhi::BufferHandle target{};
+};
+
 namespace {
+
+template <class T>
+bool sameBytes(const std::vector<T>& a, const std::vector<T>& b) {
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
+}
 
 // Allocates a bindless storage buffer (all CyNebyr buffers are storage buffers of the heap).
 CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool hostVisible, bool indirect,
@@ -163,6 +187,54 @@ CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool 
 
 } // namespace
 
+void CyveylVfxExtension::beginUploads(u32 slot) {
+    UploadArena& arena = *uploads_[slot];
+    for (const rhi::BufferHandle b : arena.outgrown) {
+        device_->destroyBuffer(b);
+    }
+    arena.outgrown.clear();
+    arena.used = 0;
+}
+
+CyStatus CyveylVfxExtension::stageUpload(u32 slot, const void* data, u64 size, rhi::BufferHandle target,
+                                         std::vector<Upload>& out) {
+    UploadArena& arena = *uploads_[slot];
+    if (arena.used + size > arena.buffer.desc.size) {
+        std::vector<Owned> grown;
+        u32 index = 0;
+        const u64 wanted = std::max<u64>({size, arena.buffer.desc.size * 2u, 64u * 1024u});
+        if (CyStatus s = allocate(*device_, grown, wanted, true, false, "CyNebyr.Uploads", index); !s) {
+            return s;
+        }
+        if (arena.buffer.handle.valid()) {
+            arena.outgrown.push_back(arena.buffer.handle);
+        }
+        arena.buffer = grown[index];
+        arena.used = 0;
+    }
+    std::memcpy(static_cast<u8*>(arena.buffer.mapped) + arena.used, data, static_cast<std::size_t>(size));
+    out.push_back({arena.buffer.handle, arena.used, size, target});
+    arena.used += (size + 15u) / 16u * 16u;
+    ++stats_.valueUploads;
+    return CyStatus::ok();
+}
+
+void CyveylVfxExtension::recordUploads(rhi::CommandList& cmd, const std::vector<Upload>& uploads) {
+    if (uploads.empty()) {
+        return;
+    }
+    constexpr rhi::AccessFlags kShader = rhi::AccessFlags::ShaderRead | rhi::AccessFlags::ShaderWrite;
+    rhi::BarrierBatch before;
+    before.memoryBarriers.push_back({rhi::PipelineStage::ComputeShader, kShader, rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite});
+    cmd.pipelineBarrier(before);
+    for (const Upload& u : uploads) {
+        cmd.copyBuffer(u.source, u.target, u.size, u.offset, 0u);
+    }
+    rhi::BarrierBatch after;
+    after.memoryBarriers.push_back({rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite, rhi::PipelineStage::ComputeShader, kShader});
+    cmd.pipelineBarrier(after);
+}
+
 CyveylVfxExtension::CyveylVfxExtension(VfxWorld& world, CyveylVfxExtensionConfig config)
     : world_(world), config_(std::move(config)) {
     if (config_.shaderCacheDir.empty()) {
@@ -194,6 +266,9 @@ CyStatus CyveylVfxExtension::onRegister(rr::ExtensionContext& ctx) {
     framesInFlight_ = ctx.maxFramesInFlight == 0 ? 1u : (ctx.maxFramesInFlight > kMaxFrames ? kMaxFrames : ctx.maxFramesInFlight);
     std::error_code ec;
     std::filesystem::create_directories(config_.shaderCacheDir, ec);
+    for (std::unique_ptr<UploadArena>& arena : uploads_) {
+        arena = std::make_unique<UploadArena>();
+    }
     return CyStatus::ok();
 }
 
@@ -226,6 +301,15 @@ void CyveylVfxExtension::onUnregister() {
         for (Owned& o : f->buffers) {
             device_->destroyBuffer(o.handle);
         }
+    }
+    for (std::unique_ptr<UploadArena>& arena : uploads_) {
+        for (const rhi::BufferHandle b : arena->outgrown) {
+            device_->destroyBuffer(b);
+        }
+        if (arena->buffer.handle.valid()) {
+            device_->destroyBuffer(arena->buffer.handle);
+        }
+        arena.reset();
     }
     emitters_.clear();
     fluids_.clear();
@@ -400,11 +484,6 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
     counters[gpu::CYN_COUNTER_DEAD] = st->capacity;
     std::memcpy(st->buffers[st->counters].mapped, counters.data(), sizeof(counters));
-    std::vector<gpu::float4> params;
-    std::vector<gpu::float4> aux;
-    packParams(emitter, st->shader.params, system, params, aux);
-    if (s) s = d.uploadBuffer(st->buffers[st->params].handle, params.data(), params.size() * sizeof(gpu::float4));
-    if (s) s = d.uploadBuffer(st->buffers[st->aux].handle, aux.data(), aux.size() * sizeof(gpu::float4));
     if (!s) {
         status = s;
         return nullptr;
@@ -513,10 +592,7 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
     if (s) s = allocate(d, st->buffers, cells * 4u, false, false, base + "pressure", st->pressure);
     if (s) s = allocate(d, st->buffers, cells * 4u, false, false, base + "pressureTmp", st->pressureTmp);
     if (s) s = allocate(d, st->buffers, cells * 16u, false, false, base + "aux", st->aux);
-    std::vector<gpu::GpuFluidSource> sources;
-    packFluidSources(st->desc, sources);
-    if (s) s = allocate(d, st->buffers, sources.size() * sizeof(gpu::GpuFluidSource), false, false, base + "sources", st->sources);
-    if (s) s = d.uploadBuffer(st->buffers[st->sources].handle, sources.data(), sources.size() * sizeof(gpu::GpuFluidSource));
+    if (s) s = allocate(d, st->buffers, gpu::CYN_FLUID_MAX_SOURCES * sizeof(gpu::GpuFluidSource), false, false, base + "sources", st->sources);
     std::vector<Vec4> init(cells, Vec4{0.0f, st->desc.ambientTemperature, 0.0f, 0.0f});
     if (s) s = d.uploadBuffer(st->buffers[st->scal].handle, init.data(), init.size() * sizeof(Vec4));
     if (!s) {
@@ -596,6 +672,8 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
     const WorldPos camera = bb.cameraUniforms.worldPosition;
     stats_.simulatedEmitters = 0;
     stats_.simulatedFluids = 0;
+    stats_.valueUploads = 0;
+    beginUploads(slot);
 
     for (const GpuFluidFrame& ff : world_.gpuFluidFrames()) {
         CyStatus s = CyStatus::ok();
@@ -603,7 +681,32 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
         if (fs == nullptr) {
             return s;
         }
-        fs->packed = ff.desc;
+        // Values may change in game, not the size of the grid (as CpuFluidSim::setDesc).
+        const VfxSystem& system = *std::as_const(world_).system(ff.instance);
+        const FluidGridDesc& live = system.fluids()[ff.fluidIndex];
+        std::vector<Upload> uploads;
+        if (live.validGrid() && live.dimX == fs->desc.dimX && live.dimY == fs->desc.dimY && live.dimZ == fs->desc.dimZ) {
+            fs->desc = live;
+            fs->packed = ff.desc;
+            std::vector<gpu::GpuFluidSource> sources;
+            packFluidSources(live, sources);
+            if (!sameBytes(sources, fs->sourceValues)) {
+                s = stageUpload(slot, sources.data(), sources.size() * sizeof(gpu::GpuFluidSource),
+                                fs->buffers[fs->sources].handle, uploads);
+                if (!s) {
+                    return s;
+                }
+                fs->sourceValues = std::move(sources);
+            }
+        } else {
+            fs->packed.cellDt.y = ff.desc.cellDt.y;
+            fs->packed.cellDt.w = ff.desc.cellDt.w;
+        }
+        for (const VfxEmitter& e : system.emitters()) {
+            if (const BindVolume* bv = e.graph.find<BindVolume>(); bv != nullptr && bv->fluidName == fs->desc.name) {
+                fs->volumeParams = *bv;
+            }
+        }
         std::memcpy(fs->buffers[fs->descRing[slot]].mapped, &fs->packed, sizeof(fs->packed));
         fs->gridMinCamRel = cyskalyr::toCameraRelative(world_.instancePosition(ff.instance), camera) + fs->desc.origin;
         gpu::GpuBindlessTable table{};
@@ -626,11 +729,13 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
             "CyNebyr.Fluid." + fs->desc.name, rhi::QueueType::Graphics,
             [handles](rg::PassBuilder& b) {
                 for (const rg::RgBufferHandle h : handles) {
-                    b.writeBuffer(h, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead | rhi::AccessFlags::ShaderWrite);
+                    b.writeBuffer(h, rhi::PipelineStage::ComputeShader | rhi::PipelineStage::Transfer,
+                                  rhi::AccessFlags::ShaderRead | rhi::AccessFlags::ShaderWrite | rhi::AccessFlags::TransferWrite);
                 }
                 b.setSideEffect(true);
             },
-            [fs, table, groups, jacobi](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
+            [fs, table, groups, jacobi, uploads](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
+                recordUploads(cmd, uploads);
                 auto run = [&](u32 k) {
                     cmd.bindComputePipeline(fs->kernels[k]);
                     cmd.pushConstants(table);
@@ -673,6 +778,26 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
             c.emitter.z |= gpu::CYN_FRAME_FLAG_TLAS_VALID;
         }
         std::memcpy(es->buffers[es->frame[slot]].mapped, &c, sizeof(c));
+
+        // Module values: setParam(), or fields written by the game through VfxWorld::system().
+        std::vector<Upload> uploads;
+        {
+            const VfxSystem& system = *std::as_const(world_).system(frame.instance);
+            std::vector<gpu::float4> params;
+            std::vector<gpu::float4> aux;
+            packParams(system.emitters()[frame.emitterIndex], es->shader.params, &system, params, aux);
+            if (!sameBytes(params, es->paramValues)) {
+                s = stageUpload(slot, params.data(), params.size() * sizeof(gpu::float4), es->buffers[es->params].handle, uploads);
+                es->paramValues = std::move(params);
+            }
+            if (s && !sameBytes(aux, es->auxValues)) {
+                s = stageUpload(slot, aux.data(), aux.size() * sizeof(gpu::float4), es->buffers[es->aux].handle, uploads);
+                es->auxValues = std::move(aux);
+            }
+            if (!s) {
+                return s;
+            }
+        }
 
         gpu::GpuBindlessTable t{};
         auto idx = [&](u32 o) { return es->buffers[o].bindless; };
@@ -732,8 +857,9 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
             "CyNebyr.Simulate." + es->name, rhi::QueueType::Graphics,
             [handles, indirect](rg::PassBuilder& b) {
                 for (const rg::RgBufferHandle h : handles) {
-                    rhi::PipelineStage stage = rhi::PipelineStage::ComputeShader;
-                    rhi::AccessFlags access = rhi::AccessFlags::ShaderRead | rhi::AccessFlags::ShaderWrite;
+                    rhi::PipelineStage stage = rhi::PipelineStage::ComputeShader | rhi::PipelineStage::Transfer;
+                    rhi::AccessFlags access =
+                        rhi::AccessFlags::ShaderRead | rhi::AccessFlags::ShaderWrite | rhi::AccessFlags::TransferWrite;
                     if (h.index == indirect.index) {
                         stage = stage | rhi::PipelineStage::DrawIndirect;
                         access = access | rhi::AccessFlags::IndirectCommandRead;
@@ -742,7 +868,8 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
                 }
                 b.setSideEffect(true);
             },
-            [es, t, indirectBuffer](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
+            [es, t, indirectBuffer, uploads](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
+                recordUploads(cmd, uploads);
                 constexpr u64 kDispatch = gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u;
                 auto bind = [&](rhi::PipelineHandle p) {
                     cmd.bindComputePipeline(p);

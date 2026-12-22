@@ -206,6 +206,11 @@ VfxSystem* VfxWorld::system(VfxInstanceHandle h) noexcept {
     return inst != nullptr ? &inst->system : nullptr;
 }
 
+const VfxSystem* VfxWorld::system(VfxInstanceHandle h) const noexcept {
+    const Instance* inst = find(h);
+    return inst != nullptr ? &inst->system : nullptr;
+}
+
 void VfxWorld::setCamera(const VfxCamera& camera) {
     camera_ = camera;
     if (cyskalyr::distance(camera.position, origin_) > config_.rebaseDistance) {
@@ -366,6 +371,9 @@ void VfxWorld::tick(f32 dt) {
                 continue;
             }
             if (inst->fluids[f] != nullptr) {
+                if (inst->fluids[f]->desc() != fd) { // values changed in game
+                    inst->fluids[f]->setDesc(fd);
+                }
                 inst->fluids[f]->step(dt);
             } else if (gpuFluidFrames_.size() < gpuFluidFrames_.capacity()) {
                 GpuFluidFrame frame;

@@ -90,6 +90,9 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
     cv::renderer::Renderer renderer;
     cv::renderer::RendererDesc rDesc{};
     rDesc.shaderSourceRoot = cyveylShaders;
+    if (std::filesystem::exists(cyveylShaders.parent_path() / "spv")) {
+        rDesc.precompiledSpvDir = cyveylShaders.parent_path() / "spv"; // installed next to the sources
+    }
     rDesc.shadowMapResolution = 512u;
     CHECK(renderer.initialize(*device, shaderSys, rDesc).isOk());
 

@@ -99,6 +99,7 @@ public:
     bool setPosition(VfxInstanceHandle h, const cyskalyr::DVec3& position);
     Status setParam(VfxInstanceHandle h, std::string_view name, cyskalyr::Vec4 value);
     [[nodiscard]] VfxSystem* system(VfxInstanceHandle h) noexcept;
+    [[nodiscard]] const VfxSystem* system(VfxInstanceHandle h) const noexcept;
 
     // May rebase the floating origin (WorldSpace particles are shifted at the next tick).
     void setCamera(const VfxCamera& camera);
