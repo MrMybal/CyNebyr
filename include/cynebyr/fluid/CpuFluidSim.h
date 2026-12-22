@@ -72,6 +72,7 @@ private:
     cysokl::u32 nz_ = 0;
     cysokl::u32 cells_ = 0;
     cysokl::f32 time_ = 0.0f;
+    cysokl::f64 preciseTime_ = 0.0; // see advanceClock()
     AlignedArray<cyskalyr::Vec4> velocity_;
     AlignedArray<cyskalyr::Vec4> velocityTmp_;
     AlignedArray<cyskalyr::Vec4> scalars_;

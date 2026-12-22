@@ -113,6 +113,7 @@ void CpuFluidSim::reset() noexcept {
         aux_[i] = {};
     }
     time_ = 0.0f;
+    preciseTime_ = 0.0;
     stats_ = {};
 }
 
@@ -381,7 +382,7 @@ void CpuFluidSim::step(f32 dt) {
         vel[c] = v;
     });
 
-    time_ += dt;
+    advanceClock(time_, preciseTime_, dt);
     stats_.maxDivergenceBefore = maxDivBefore;
 }
 

@@ -742,4 +742,77 @@ TEST_CASE("B13: the origin follows an effect that travels, the particles stay wh
     CHECK(sim.position(0).y == sim.position(0).y && world.stats().rebases == 2u);
 }
 
+// ---------------------------------------------------------------------------------------------
+// B14: clocks added up in f32: a wrong rate after a few hours, a dead emitter after six days.
+TEST_CASE("B14: an emitter keeps its rate after hours, and after days") {
+    VfxEmitter steady;
+    steady.add(SpawnRate{60.0f});
+    VfxEmitter bursts;
+    bursts.add(SpawnBurst{0.5f, 1u, 1.0f, 0u}); // one per second, forever
+    VfxEmitter loops = bursts;
+    loops.duration = 1.0f; // one per loop
+    loops.looping = 1;
+    *loops.graph.find<SpawnBurst>() = SpawnBurst{0.5f, 1u, 0.0f, 1u};
+    struct Case {
+        const char* name;
+        const VfxEmitter* emitter;
+        f64 perSecond;
+    };
+    for (const Case& k : {Case{"rate", &steady, 60.0}, Case{"bursts", &bursts, 1.0}, Case{"loops", &loops, 1.0}}) {
+        EmitterSpawnState state;
+        u64 spawned = 0;
+        for (u32 hour = 1; hour <= 12; ++hour) {
+            for (u32 i = 0; i < 60u * 3600u; ++i) {
+                spawned += advanceSpawnTimeline(*k.emitter, state, kDt, 1.0f);
+            }
+            const f64 expected = k.perSecond * 3600.0 * hour;
+            // Half a second at most, taken in the first minutes (kPreciseTimeAfter), whatever the hour.
+            CHECK_MSG(std::abs(static_cast<f64>(spawned) - expected) <= 0.5 * k.perSecond + 1.0,
+                      std::string(k.name) + ", hour " + std::to_string(hour) + ": " + std::to_string(spawned) + " for " +
+                          std::to_string(expected));
+        }
+        // A week later, a step used to be too small to move the clock.
+        state = {};
+        state.time = 604800.0f;
+        if (k.emitter == &bursts) {
+            (void)advanceSpawnTimeline(*k.emitter, state, kDt, 1.0f); // those of the week
+        }
+        spawned = 0;
+        for (u32 i = 0; i < 60u * 100u; ++i) {
+            spawned += advanceSpawnTimeline(*k.emitter, state, kDt, 1.0f);
+        }
+        CHECK_MSG(std::abs(static_cast<f64>(spawned) - 100.0 * k.perSecond) <= 2.0, std::string(k.name) + ": " + std::to_string(spawned));
+    }
+}
+
+TEST_CASE("B14: the time given to the simulations stays right for hours, fluids included") {
+    VfxSystem sys("Clock");
+    FluidGridDesc grid;
+    grid.name = "Grid";
+    grid.dimX = grid.dimY = grid.dimZ = 4;
+    grid.target = SimTarget::Gpu;
+    sys.addFluid(grid);
+    VfxEmitter e = makeBurstEmitter("E", 1);
+    e.target = SimTarget::Gpu;
+    sys.addEmitter(e);
+    VfxWorld world;
+    CHECK(world.spawn(sys, {}).valid());
+    CpuFluidSim fluid;
+    grid.target = SimTarget::Cpu;
+    grid.jacobiIterations = 0;
+    CHECK(fluid.initialize(grid).isOk());
+    constexpr u32 kSteps = 60u * 3600u * 10u;
+    for (u32 i = 0; i < kSteps; ++i) {
+        world.tick(kDt);
+    }
+    for (u32 i = 0; i < kSteps / 10u; ++i) {
+        fluid.step(kDt * 10.0f);
+    }
+    CHECK_MSG(std::abs(world.gpuFrames()[0].constants.time.y - 36000.0f) < 0.5f,
+              std::to_string(world.gpuFrames()[0].constants.time.y));
+    CHECK_MSG(std::abs(world.gpuFluidFrames()[0].desc.cellDt.w - 36000.0f) < 0.5f,
+              std::to_string(world.gpuFluidFrames()[0].desc.cellDt.w));
+    CHECK_MSG(std::abs(fluid.time() - 36000.0f) < 0.5f, std::to_string(fluid.time()));
+}
+
 CYN_TEST_MAIN("cynebyr_world")

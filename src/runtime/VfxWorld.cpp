@@ -39,7 +39,11 @@ struct VfxWorld::Instance {
     WorldPos origin{}; // of its WorldSpace particles (VfxWorldConfig::originPerInstance)
     std::vector<EmitterRuntime> emitters;
     std::vector<std::unique_ptr<CpuFluidSim>> fluids; // nullptr for GPU fluids
-    std::vector<f32> fluidTime;
+    struct FluidClock {
+        f32 time = 0.0f;
+        f64 preciseTime = 0.0;
+    };
+    std::vector<FluidClock> fluidTime;
 };
 
 namespace {
@@ -133,7 +137,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     inst.emitters.clear();
     inst.emitters.resize(inst.system.emitters().size());
     inst.fluids.clear();
-    inst.fluidTime.assign(inst.system.fluids().size(), 0.0f);
+    inst.fluidTime.assign(inst.system.fluids().size(), {});
     std::size_t gpuFluids = 0;
     for (const FluidGridDesc& fd : inst.system.fluids()) {
         if (fd.target == SimTarget::Cpu) {
@@ -460,11 +464,11 @@ void VfxWorld::tick(f32 dt) {
                 frame.instance = inst->handle;
                 frame.fluidIndex = f;
                 frame.worldTick = tick_;
-                frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f]);
+                frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f].time);
                 frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + fd.origin;
                 gpuFluidFrames_.push_back(frame);
             }
-            inst->fluidTime[f] += dt;
+            advanceClock(inst->fluidTime[f].time, inst->fluidTime[f].preciseTime, dt);
         }
         for (u32 i = 0; i < inst->emitters.size(); ++i) {
             inst->emitters[i].stepped = false;

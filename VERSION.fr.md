@@ -111,6 +111,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   n'est plus leur référence (lire `simulationOrigin()`, comme avant), et `VfxWorldStats::rebases`
   compte les déplacements des origines des exemplaires. `VfxWorldConfig::originPerInstance = false`
   rend l'origine unique qui suit la caméra. (B13)
+- Les horloges des émetteurs et des fluides ne dérivent plus : le débit devenait faux au bout de
+  trois heures, et un émetteur s'arrêtait après six jours. À partir de 1024 s elles tournent en f64
+  (`EmitterSpawnState::preciseTime`, `advanceClock`) ; avant, les résultats sont inchangés au bit
+  près. (B14)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

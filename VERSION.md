@@ -99,6 +99,10 @@ a bug-by-bug inventory.
   are relative to (read `simulationOrigin()`, as before), and `VfxWorldStats::rebases` counts the
   moves of the instances' origins. `VfxWorldConfig::originPerInstance = false` gives the single
   origin that follows the camera back. (B13)
+- The clocks of the emitters and of the fluids no longer drift: the spawn rate was wrong after three
+  hours, and an emitter stopped after six days. From 1024 s on they run in f64
+  (`EmitterSpawnState::preciseTime`, `advanceClock`); before that, results are unchanged to the last
+  bit. (B14)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

@@ -63,9 +63,26 @@ struct EmitterSpawnState {
     cysokl::u32 nextParticleId = 0;
     std::array<cysokl::u32, kMaxBurstModules> burstsFired{};
     bool finished = false;
+    cysokl::f64 preciseTime = 0.0; // see advanceClock()
 
     void reset() noexcept { *this = EmitterSpawnState{}; }
 };
+
+// Adds `dt` to a clock in seconds. Kept in f32, it would drift after a few hours of steps of 1/60 s, and stop
+// after six days: from this time on it runs in f64, in `preciseTime` (0 before), and `time` is that rounded.
+inline constexpr cysokl::f32 kPreciseTimeAfter = 1024.0f;
+inline void advanceClock(cysokl::f32& time, cysokl::f64& preciseTime, cysokl::f32 dt) noexcept {
+    if (preciseTime == 0.0) {
+        const cysokl::f32 next = time + dt;
+        if (next < kPreciseTimeAfter) {
+            time = next;
+            return;
+        }
+        preciseTime = static_cast<cysokl::f64>(time);
+    }
+    preciseTime += static_cast<cysokl::f64>(dt);
+    time = static_cast<cysokl::f32>(preciseTime);
+}
 
 // Advances `state` by dt and returns the number of particles to spawn this frame.
 // `rateScale` = LOD x budget multiplier applied to continuous rates (bursts are scaled too).
