@@ -2,6 +2,7 @@
 #include "cynebyr/runtime/AssetCodec.h"
 #include "../core/Prelude.h"
 
+#include "cynebyr/compiler/GraphValidator.h"
 #include "cynebyr/core/Hash.h"
 #include "cynebyr/core/Version.h"
 
@@ -585,7 +586,8 @@ Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path,
     return f ? Status::ok() : Status::error(StatusCode::IoError, "write failed");
 }
 
-Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out, const IVfxAssetCodec* codec) {
+Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out, const IVfxAssetCodec* codec,
+                     const VfxLimits& limits) {
     CYN_TRACE_SCOPE("CyNebyr.loadVfxSystem");
     std::ifstream f(path, std::ios::binary);
     if (!f) {
@@ -594,7 +596,16 @@ Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out, const IV
     std::vector<u8> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     const CyNebyrBinaryCodec fallback;
     const IVfxAssetCodec& c = codec != nullptr ? *codec : fallback;
-    return c.decode(bytes, out);
+    VfxSystem loaded;
+    Status s = c.decode(bytes, loaded);
+    if (s) {
+        s = checkLimits(loaded, limits);
+    }
+    if (!s) {
+        return s;
+    }
+    out = std::move(loaded);
+    return s;
 }
 
 } // namespace cynebyr

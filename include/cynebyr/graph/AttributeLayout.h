@@ -82,8 +82,16 @@ public:
     [[nodiscard]] constexpr cysokl::u32 bytesPerParticle() const noexcept { return streamCount_ * 4u; }
     [[nodiscard]] constexpr bool operator==(const AttributeLayout& o) const noexcept { return mask_ == o.mask_; }
 
-    // Capacity rounded so every stream starts 64-byte aligned (16 floats).
-    [[nodiscard]] static constexpr cysokl::u32 paddedCapacity(cysokl::u32 capacity) noexcept { return (capacity + 15u) / 16u * 16u; }
+    // Capacity rounded so every stream starts 64-byte aligned (16 floats). Above kMaxCapacity the rounding
+    // no longer fits in 32 bits: the simulators refuse such an emitter (VfxLimits refuses it far earlier).
+    static constexpr cysokl::u32 kMaxCapacity = 0xFFFFFFF0u;
+    [[nodiscard]] static constexpr cysokl::u32 paddedCapacity(cysokl::u32 capacity) noexcept {
+        return capacity > kMaxCapacity ? kMaxCapacity : (capacity + 15u) / 16u * 16u;
+    }
+    // 32-bit words of the streams of `capacity` particles (never wraps).
+    [[nodiscard]] constexpr cysokl::u64 streamWords(cysokl::u32 capacity) const noexcept {
+        return static_cast<cysokl::u64>(streamCount_) * paddedCapacity(capacity);
+    }
 
 private:
     constexpr void build(AttributeMask mask) noexcept {

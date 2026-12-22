@@ -115,7 +115,8 @@ impactSpeed, normal, age, lifetime, instance, system}`. Per-type budgets come fr
 * Validate live with `validateSystem()` (diagnostic codes in [GraphAndSlangCodegen.md](GraphAndSlangCodegen.md)).
 * Preview the generated GPU code with `SlangCodegen` (see `examples/SlangCodegenInspector.cpp`);
   `computeTopologyHash()` tells whether an edit needs a shader rebuild or only `packParams()`.
-* Save / load `.cynebyr` with `saveVfxSystem` / `loadVfxSystem` (or a CyKive `IVfxAssetCodec`).
+* Save / load `.cynebyr` with `saveVfxSystem` / `loadVfxSystem` (or a CyKive `IVfxAssetCodec`). A codec
+  used directly (`decode`) does not apply `VfxLimits`: call `checkLimits()` on its result.
 
 ## Versioning
 

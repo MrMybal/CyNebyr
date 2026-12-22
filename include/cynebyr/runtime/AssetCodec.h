@@ -8,6 +8,7 @@
 // skipped by readers, so newer writers stay readable by older readers (forward compatible).
 
 #include "cynebyr/core/Status.h"
+#include "cynebyr/graph/VfxLimits.h"
 #include "cynebyr/graph/VfxSystem.h"
 
 #include <filesystem>
@@ -34,7 +35,8 @@ public:
 
 [[nodiscard]] Status saveVfxSystem(const VfxSystem& system, const std::filesystem::path& path,
                                    const IVfxAssetCodec* codec = nullptr);
+// Refuses, with a message and without touching `out`, an effect larger than `limits`.
 [[nodiscard]] Status loadVfxSystem(const std::filesystem::path& path, VfxSystem& out,
-                                   const IVfxAssetCodec* codec = nullptr);
+                                   const IVfxAssetCodec* codec = nullptr, const VfxLimits& limits = {});
 
 } // namespace cynebyr

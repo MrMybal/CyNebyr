@@ -38,6 +38,7 @@ struct VfxWorldConfig {
     IVfxPhysicsCollision* physics = nullptr;
     IVfxEventSink* events = nullptr;
     cysokl::u32 grain = 2048;
+    VfxLimits limits{}; // spawn() refuses larger effects
 };
 
 struct VfxInstanceHandle {
@@ -90,8 +91,10 @@ public:
     VfxWorld(const VfxWorld&) = delete;
     VfxWorld& operator=(const VfxWorld&) = delete;
 
-    // Copies `system` (per-instance gameplay parameters) and allocates its simulators.
-    VfxInstanceHandle spawn(const VfxSystem& system, const cyskalyr::DVec3& position);
+    // Copies `system` (per-instance gameplay parameters) and allocates its simulators. An effect with
+    // validation errors (validateSystem) or larger than VfxWorldConfig::limits is refused: the handle is
+    // not valid() and `status`, when given, says why.
+    VfxInstanceHandle spawn(const VfxSystem& system, const cyskalyr::DVec3& position, Status* status = nullptr);
     bool destroy(VfxInstanceHandle h);
     bool setPosition(VfxInstanceHandle h, const cyskalyr::DVec3& position);
     Status setParam(VfxInstanceHandle h, std::string_view name, cyskalyr::Vec4 value);
@@ -102,6 +105,7 @@ public:
     void rebaseOrigin(const cyskalyr::DVec3& newOrigin);
     void tick(cysokl::f32 dt);
 
+    [[nodiscard]] const VfxWorldConfig& config() const noexcept { return config_; }
     [[nodiscard]] const cyskalyr::DVec3& floatingOrigin() const noexcept { return origin_; }
     [[nodiscard]] const VfxCamera& camera() const noexcept { return camera_; }
     [[nodiscard]] std::span<const GpuEmitterFrame> gpuFrames() const noexcept { return gpuFrames_; }

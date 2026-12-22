@@ -66,8 +66,18 @@ const VfxWorld::Instance* VfxWorld::find(VfxInstanceHandle h) const noexcept {
     return const_cast<VfxWorld*>(this)->find(h);
 }
 
-VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position) {
+VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position, Status* status) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.spawn");
+    auto refuse = [status](Status why) {
+        CYN_TRACE_LOG(Error, "CyNebyr.World", "Effect refused at spawn");
+        if (status != nullptr) {
+            *status = std::move(why);
+        }
+        return VfxInstanceHandle{};
+    };
+    if (const GraphValidationResult valid = validateSystem(system, config_.limits); !valid.ok()) {
+        return refuse(Status::error(StatusCode::ValidationFailed, valid.format()));
+    }
     u32 slot = 0;
     for (; slot < instances_.size(); ++slot) {
         if (!instances_[slot]->alive) {
@@ -76,7 +86,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     }
     if (slot == instances_.size()) {
         if (slot >= kIndexMask) {
-            return {};
+            return refuse(Status::error(StatusCode::OutOfMemory, "too many effect instances"));
         }
         instances_.push_back(std::make_unique<Instance>());
     }
@@ -93,8 +103,9 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     for (const FluidGridDesc& fd : inst.system.fluids()) {
         if (fd.target == SimTarget::Cpu) {
             auto sim = std::make_unique<CpuFluidSim>();
-            if (!sim->initialize(fd, config_.jobs)) {
-                sim.reset();
+            if (Status s = sim->initialize(fd, config_.jobs); !s) {
+                inst.alive = false;
+                return refuse(std::move(s));
             }
             inst.fluids.push_back(std::move(sim));
         } else {
@@ -122,8 +133,10 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
             cfg.physics = config_.physics;
             cfg.events = nullptr; // forwarded (with LWC positions) by the world
             cfg.emitterIndex = i;
-            if (!rt.sim.initialize(e, cfg)) {
-                rt.cpu = false;
+            if (Status s = rt.sim.initialize(e, cfg); !s) {
+                inst.alive = false;
+                inst.emitters.clear();
+                return refuse(std::move(s));
             }
             // Fluid -> particle coupling (system-space grids, CPU path).
             if (const SampleFluidVelocity* sf = e.graph.find<SampleFluidVelocity>()) {
@@ -150,6 +163,9 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     }
     gpuFrames_.reserve(gpuFrames_.capacity() + extraGpu);
     inst.handle = {((inst.generation & 0xFFFu) << kIndexBits) | (slot + 1u)};
+    if (status != nullptr) {
+        *status = Status::ok();
+    }
     return inst.handle;
 }
 

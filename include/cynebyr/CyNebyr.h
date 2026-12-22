@@ -18,6 +18,7 @@
 #include "cynebyr/graph/AttributeLayout.h"
 #include "cynebyr/graph/CurvesAndNoise.h"
 #include "cynebyr/graph/VfxEmitter.h"
+#include "cynebyr/graph/VfxLimits.h"
 #include "cynebyr/graph/VfxModules.h"
 #include "cynebyr/graph/VfxSystem.h"
 

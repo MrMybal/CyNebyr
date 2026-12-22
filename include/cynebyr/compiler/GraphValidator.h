@@ -4,7 +4,9 @@
 // type / value checks, SpawnFromEvents cycles, dead writes ("dead code"), reads of attributes
 // nobody writes, GPU-specific rules, and the minimal SoA AttributeLayout of each emitter.
 
+#include "cynebyr/core/Status.h"
 #include "cynebyr/graph/AttributeLayout.h"
+#include "cynebyr/graph/VfxLimits.h"
 #include "cynebyr/graph/VfxSystem.h"
 #include "cynebyr/shared/GpuFluidDesc.h"
 
@@ -39,11 +41,16 @@ struct GraphValidationResult {
 
 // Validates one emitter. `system` (optional) resolves SpawnFromEvents sources and fluid names.
 [[nodiscard]] GraphValidationResult validateEmitter(const VfxEmitter& emitter, const VfxSystem* system = nullptr,
-                                                    cysokl::i32 emitterIndex = -1);
-// Validates every emitter + system-level rules (event graph cycles, fluids, bindings).
-[[nodiscard]] GraphValidationResult validateSystem(const VfxSystem& system);
+                                                    cysokl::i32 emitterIndex = -1, const VfxLimits& limits = {});
+// Validates every emitter + system-level rules (event graph cycles, fluids, bindings, limits).
+[[nodiscard]] GraphValidationResult validateSystem(const VfxSystem& system, const VfxLimits& limits = {});
 
-// Total GPU event buffer capacity of an emitter (sum of EmitEvent* maxPerFrame budgets).
+// Only the sizes ("size-limit" diagnostics of validateSystem): an effect still being written may have
+// errors, it may not ask for more memory than `limits`. The first excess is the message.
+[[nodiscard]] Status checkLimits(const VfxSystem& system, const VfxLimits& limits = {});
+
+// Total GPU event buffer capacity of an emitter (sum of EmitEvent* maxPerFrame budgets), held at
+// 0xFFFFFFFF.
 [[nodiscard]] cysokl::u32 eventBufferCapacity(const VfxEmitter& emitter) noexcept;
 
 } // namespace cynebyr

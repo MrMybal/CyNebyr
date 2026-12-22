@@ -100,6 +100,7 @@ struct SlangCodegenOptions {
     bool depthCollisionUsesGBufferNormals = false; // binds gNormals (Cyveyl G-buffer)
     bool depthCollisionUsesHiZ = false;            // binds gHiZ (Cyveyl Hi-Z pyramid)
     bool emitComments = true;
+    VfxLimits limits{};                            // sizes generate() accepts (VfxWorldConfig::limits)
 };
 
 struct GeneratedEmitterShader {

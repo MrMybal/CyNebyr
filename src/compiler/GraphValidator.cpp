@@ -56,6 +56,74 @@ u32 eventModuleCount(const VfxEmitter& e) {
     return n;
 }
 
+// ---- sizes (VfxLimits) -----------------------------------------------------------------------
+struct EffectSizes {
+    u64 particles = 0;
+    u64 events = 0;
+    u64 fluidCells = 0;
+    u64 fieldCells = 0;
+    u64 ribbonSegments = 0;
+    u64 lights = 0;
+};
+
+void addSize(u64& total, u64 n) noexcept { total = n > ~u64{0} - total ? ~u64{0} : total + n; }
+
+void addSizes(EffectSizes& t, const VfxEmitter& e) {
+    addSize(t.particles, e.capacity);
+    u64 ribbons = 1;
+    u64 segments = 0;
+    for (const VfxModule& m : e.graph.modules()) {
+        if (const auto* a = std::get_if<EmitEventOnSpawn>(&m)) {
+            addSize(t.events, a->maxPerFrame);
+        } else if (const auto* b = std::get_if<EmitEventOnDeath>(&m)) {
+            addSize(t.events, b->maxPerFrame);
+        } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
+            addSize(t.events, c->maxPerFrame);
+        } else if (const auto* vf = std::get_if<VectorField>(&m)) {
+            addSize(t.fieldCells, gridCells(vf->field.nx, vf->field.ny, vf->field.nz));
+        } else if (const auto* ir = std::get_if<InitRibbon>(&m)) {
+            ribbons = ir->ribbonCount;
+        } else if (const auto* br = std::get_if<BindRibbon>(&m)) {
+            segments = br->maxSegments;
+        } else if (const auto* bl = std::get_if<BindLight>(&m)) {
+            addSize(t.lights, bl->maxLights);
+        }
+    }
+    addSize(t.ribbonSegments, saturatingMul(ribbons, segments));
+}
+
+void checkSizes(const EffectSizes& t, const VfxLimits& limits, const std::string& where, i32 ei, GraphValidationResult& r) {
+    auto check = [&](u64 value, u32 limit, const char* what, const char* setting) {
+        if (value > limit) {
+            add(r, DiagnosticSeverity::Error, ei, -1, "size-limit",
+                where + ": " + (value == ~u64{0} ? std::string("too many") : std::to_string(value)) + " " + what +
+                    ", more than the " + std::to_string(limit) + " allowed (VfxLimits::" + setting + ")");
+        }
+    };
+    check(t.particles, limits.maxParticles, "particles", "maxParticles");
+    check(t.events, limits.maxEventsPerFrame, "events per frame", "maxEventsPerFrame");
+    check(t.fluidCells, limits.maxFluidCells, "fluid cells", "maxFluidCells");
+    check(t.fieldCells, limits.maxVectorFieldCells, "vector field cells", "maxVectorFieldCells");
+    check(t.ribbonSegments, limits.maxRibbonSegments, "ribbon segments", "maxRibbonSegments");
+    check(t.lights, limits.maxLights, "lights", "maxLights");
+}
+
+void checkSystemSizes(const VfxSystem& system, const VfxLimits& limits, GraphValidationResult& r) {
+    EffectSizes total;
+    for (const VfxEmitter& e : system.emitters()) {
+        addSizes(total, e);
+    }
+    for (const FluidGridDesc& f : system.fluids()) {
+        addSize(total.fluidCells, gridCells(f.dimX, f.dimY, f.dimZ));
+        if (f.jacobiIterations > limits.maxFluidIterations) {
+            add(r, DiagnosticSeverity::Error, -1, -1, "size-limit",
+                "fluid '" + f.name + "': " + std::to_string(f.jacobiIterations) + " pressure iterations, more than the " +
+                    std::to_string(limits.maxFluidIterations) + " allowed (VfxLimits::maxFluidIterations)");
+        }
+    }
+    checkSizes(total, limits, "effect '" + system.name() + "'", -1, r);
+}
+
 void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
     for (u32 i = 0; i < e.graph.size(); ++i) {
         const VfxModule& m = e.graph[i];
@@ -195,7 +263,7 @@ std::string GraphValidationResult::format() const {
 }
 
 u32 eventBufferCapacity(const VfxEmitter& emitter) noexcept {
-    u32 n = 0;
+    u64 n = 0; // no wrap: three 32-bit budgets per module, far fewer than 2^32 modules
     for (const VfxModule& m : emitter.graph.modules()) {
         if (const auto* a = std::get_if<EmitEventOnSpawn>(&m)) {
             n += a->maxPerFrame;
@@ -205,15 +273,31 @@ u32 eventBufferCapacity(const VfxEmitter& emitter) noexcept {
             n += c->maxPerFrame;
         }
     }
-    return n;
+    return n < 0xFFFFFFFFu ? static_cast<u32>(n) : 0xFFFFFFFFu;
 }
 
-GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* system, i32 ei) {
+Status checkLimits(const VfxSystem& system, const VfxLimits& limits) {
+    GraphValidationResult r;
+    checkSystemSizes(system, limits, r);
+    return r.diagnostics.empty() ? Status::ok()
+                                 : Status::error(StatusCode::ValidationFailed, r.diagnostics.front().message);
+}
+
+GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* system, i32 ei, const VfxLimits& limits) {
     CYN_TRACE_SCOPE("CyNebyr.validateEmitter");
     GraphValidationResult r;
     r.layouts.push_back(computeMinimalLayout(e.graph));
     if (e.capacity == 0) {
         add(r, DiagnosticSeverity::Error, ei, -1, "capacity", emitterLabel(e) + ": capacity must be > 0");
+    }
+    if (system == nullptr) { // otherwise validateSystem() counts the whole effect
+        EffectSizes sizes;
+        addSizes(sizes, e);
+        checkSizes(sizes, limits, emitterLabel(e), ei, r);
+    }
+    if (e.target != SimTarget::Cpu && r.layouts.front().streamWords(e.capacity) > 0xFFFFFFFFu) {
+        add(r, DiagnosticSeverity::Error, ei, -1, "gpu-index-range",
+            emitterLabel(e) + ": its attribute streams do not fit the 32-bit indices of the shaders");
     }
     if (!e.graph.hasStage(ModuleStage::Spawn)) {
         add(r, DiagnosticSeverity::Warning, ei, -1, "no-spawn", emitterLabel(e) + ": no Spawn module, the emitter never spawns");
@@ -279,12 +363,12 @@ GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* syst
     return r;
 }
 
-GraphValidationResult validateSystem(const VfxSystem& system) {
+GraphValidationResult validateSystem(const VfxSystem& system, const VfxLimits& limits) {
     CYN_TRACE_SCOPE("CyNebyr.validateSystem");
     GraphValidationResult r;
     const auto& emitters = system.emitters();
     for (u32 i = 0; i < emitters.size(); ++i) {
-        GraphValidationResult er = validateEmitter(emitters[i], &system, static_cast<i32>(i));
+        GraphValidationResult er = validateEmitter(emitters[i], &system, static_cast<i32>(i), limits);
         r.diagnostics.insert(r.diagnostics.end(), er.diagnostics.begin(), er.diagnostics.end());
         r.layouts.push_back(er.layouts.front());
         for (u32 j = 0; j < i; ++j) {
@@ -314,8 +398,9 @@ GraphValidationResult validateSystem(const VfxSystem& system) {
             ++steps;
         }
     }
+    checkSystemSizes(system, limits, r);
     for (const FluidGridDesc& f : system.fluids()) {
-        if (f.dimX < 1 || f.dimY < 2 || f.dimZ < 2 || !(f.cellSize > 0.0f)) {
+        if (!f.validGrid()) {
             add(r, DiagnosticSeverity::Error, -1, -1, "fluid-grid", "fluid '" + f.name + "': invalid dimensions / cell size");
         }
         if (f.sources.size() > gpu::CYN_FLUID_MAX_SOURCES) {

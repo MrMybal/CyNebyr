@@ -6,6 +6,7 @@
 // gpu::GpuFluidGridDesc by packFluidGridDesc().
 
 #include "cynebyr/core/Types.h"
+#include "cynebyr/graph/VfxLimits.h"
 
 #include <string>
 #include <vector>
@@ -66,7 +67,15 @@ struct FluidGridDesc {
     std::vector<FluidSource> sources;
 
     [[nodiscard]] bool is3D() const noexcept { return dimX > 1; }
-    [[nodiscard]] cysokl::u32 cellCount() const noexcept { return dimX * dimY * dimZ; }
+    // Held at 0xFFFFFFFF (a grid the solvers refuse) when the product does not fit in 32 bits.
+    [[nodiscard]] cysokl::u32 cellCount() const noexcept {
+        const cysokl::u64 cells = gridCells(dimX, dimY, dimZ);
+        return cells < 0xFFFFFFFFu ? static_cast<cysokl::u32>(cells) : 0xFFFFFFFFu;
+    }
+    // Whether the solvers can hold this grid: at least a 2D plane, cells of a size, countable in 32 bits.
+    [[nodiscard]] bool validGrid() const noexcept {
+        return dimX >= 1 && dimY >= 2 && dimZ >= 2 && cellSize > 0.0f && cellCount() != 0xFFFFFFFFu;
+    }
     [[nodiscard]] cyskalyr::Vec3 extent() const noexcept {
         return {static_cast<cysokl::f32>(dimX) * cellSize, static_cast<cysokl::f32>(dimY) * cellSize, static_cast<cysokl::f32>(dimZ) * cellSize};
     }

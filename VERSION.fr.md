@@ -21,6 +21,20 @@ ces notes ne constituent pas un inventaire de chaque bug.
 - Les dépendances natives doivent correspondre à l'architecture cible et au même choix
   de bibliothèques statiques ou partagées.
 
+## À paraître
+
+- **Limites de taille (B1)** : `VfxLimits` fixe les plus grands nombres de particules, d'événements
+  par image, de cellules de fluide, d'itérations de fluide, de cellules de champ de vecteurs, de
+  segments de ruban et de lumières d'un effet. `loadVfxSystem(path, out, codec, limits)` refuse un
+  fichier qui les dépasse ; `VfxWorldConfig::limits` et `SlangCodegenOptions::limits` les règlent
+  pour un monde et pour le générateur de code. Nouveaux : `checkLimits`, `VfxWorld::config`,
+  `FluidGridDesc::validGrid`, `AttributeLayout::kMaxCapacity` / `streamWords`, et un argument
+  `VfxLimits` facultatif à `validateEmitter` / `validateSystem`.
+- **Comportement (B1)** : `VfxWorld::spawn` valide l'effet et rend une poignée invalide si
+  `validateSystem` signale une erreur ; son nouveau `Status*` facultatif dit pourquoi. Ces effets
+  étaient créés auparavant. `FluidGridDesc::cellCount` et `eventBufferCapacity` s'arrêtent à
+  0xFFFFFFFF au lieu de déborder.
+
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 
 - **Dépendances** : CySokl 0.3.1 et CySkalyr 0.12 (`find_package` / `find_dependency` ; 2.0.1

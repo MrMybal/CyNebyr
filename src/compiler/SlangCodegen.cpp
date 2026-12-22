@@ -116,7 +116,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     CYN_TRACE_SCOPE("CyNebyr.SlangCodegen.generate");
     out = GeneratedEmitterShader{};
     out.emitterName = e.name;
-    out.validation = validateEmitter(e, system, emitterIndex);
+    out.validation = validateEmitter(e, system, emitterIndex, options_.limits);
     if (!out.validation.ok()) {
         CYN_TRACE_LOG(Error, "CyNebyr.Graph", "Shader generation rejected an invalid emitter graph");
         return Status::error(StatusCode::ValidationFailed, out.validation.format());

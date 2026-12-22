@@ -336,6 +336,7 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     st->capacity = emitter.capacity;
 
     SlangCodegenOptions options;
+    options.limits = world_.config().limits;
     options.bindingModel = ShaderBindingModel::CyveylBindless;
     options.emitRenderEntryPoints = config_.renderSprites;
     options.spriteMotionVectors = false;

@@ -25,7 +25,10 @@ the code generator — there is no hand-written per-module glue elsewhere.
 `dead-write` (an Init write fully overwritten before any read), `default-read` (an attribute read
 but never written), `unused-attribute`, `event-cycle` (SpawnFromEvents cycles across emitters),
 `unknown-event-source`, `missing-parent-event`, `event-target-mismatch`, `gpu-event-filter`,
-`unknown-fluid`, `curve-keys`, `lifetime`, `axis-not-unit`, `bad-binding`, `capacity` …
+`unknown-fluid`, `curve-keys`, `lifetime`, `axis-not-unit`, `bad-binding`, `capacity`, `size-limit` …
+`VfxLimits` holds the largest sizes of an effect (particles, fluid / vector field cells, events, ribbon
+segments, lights): `loadVfxSystem()` refuses a file above them, `VfxWorld::spawn()` refuses any effect
+with an error. The defaults are generous; a game sets its own (`VfxWorldConfig::limits`).
 It also computes the **minimal SoA `AttributeLayout`**: mandatory streams (Position, Velocity,
 Age, Lifetime, ParticleId) plus only the attributes some module writes — an emitter without
 rotation or ribbons never allocates `Rotation` / `RibbonId` streams.

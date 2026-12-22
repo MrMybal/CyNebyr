@@ -68,7 +68,7 @@ Vec4 sampleField(const Grid& g, const Vec4* f, const Vec3& pos, Vec4* mn = nullp
 
 Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
     CYN_TRACE_SCOPE("CyNebyr.CpuFluidSim.initialize");
-    if (desc.dimX < 1 || desc.dimY < 2 || desc.dimZ < 2 || !(desc.cellSize > 0.0f)) {
+    if (!desc.validGrid()) {
         return Status::error(StatusCode::InvalidArgument, "invalid fluid grid dimensions");
     }
     if (desc.sources.size() > gpu::CYN_FLUID_MAX_SOURCES) {
@@ -81,7 +81,7 @@ Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
     nx_ = desc.dimX;
     ny_ = desc.dimY;
     nz_ = desc.dimZ;
-    cells_ = nx_ * ny_ * nz_;
+    cells_ = desc.cellCount();
     velocity_.resize(cells_);
     velocityTmp_.resize(cells_);
     scalars_.resize(cells_);

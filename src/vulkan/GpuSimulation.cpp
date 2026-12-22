@@ -367,6 +367,9 @@ Status GpuEmitterSimulation::readLights(std::vector<gpu::GpuLightParticle>& out)
 // ---------------------------------------------------------------------------------------------
 Status GpuFluidSimulation::initialize(VulkanRunner& runner, const FluidGridDesc& desc, const SlangToolchain& toolchain) {
     CYN_TRACE_SCOPE("CyNebyr.GpuFluidSimulation.initialize");
+    if (!desc.validGrid()) {
+        return Status::error(StatusCode::InvalidArgument, "invalid fluid grid dimensions");
+    }
     runner_ = &runner;
     desc_ = desc;
     cells_ = desc.cellCount();

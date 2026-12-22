@@ -16,6 +16,19 @@ a bug-by-bug inventory.
 - The bilingual local manual uses CyDoc 0.2.0; this is the reader/tooling version, not CyNebyr's.
 - Native dependencies must match the target architecture and static/shared flavour.
 
+## Unreleased
+
+- **Size limits (B1)**: `VfxLimits` sets the largest particles, events per frame, fluid cells, fluid
+  iterations, vector field cells, ribbon segments and lights of an effect. `loadVfxSystem(path, out,
+  codec, limits)` refuses a file above them; `VfxWorldConfig::limits` and
+  `SlangCodegenOptions::limits` set them for a world and the code generator. New: `checkLimits`,
+  `VfxWorld::config`, `FluidGridDesc::validGrid`, `AttributeLayout::kMaxCapacity` / `streamWords`,
+  and an optional `VfxLimits` argument on `validateEmitter` / `validateSystem`.
+- **Behaviour (B1)**: `VfxWorld::spawn` validates the effect and returns an invalid handle when
+  `validateSystem` reports an error; its new optional `Status*` says why. Such effects used to
+  spawn. `FluidGridDesc::cellCount` and `eventBufferCapacity` stop at 0xFFFFFFFF instead of
+  wrapping.
+
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
 - **Dependencies**: CySokl 0.3.1 and CySkalyr 0.12 (`find_package` / `find_dependency`; 2.0.1

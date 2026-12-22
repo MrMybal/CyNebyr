@@ -6,6 +6,7 @@
 
 #include "cynebyr/core/Hash.h"
 #include "cynebyr/core/Types.h"
+#include "cynebyr/graph/VfxLimits.h"
 
 #include <array>
 #include <cmath>
@@ -178,7 +179,7 @@ struct VectorField3D {
     std::vector<cyskalyr::Vec3> data;
 
     [[nodiscard]] bool valid() const noexcept {
-        return nx >= 2 && ny >= 2 && nz >= 2 && data.size() == static_cast<std::size_t>(nx) * ny * nz;
+        return nx >= 2 && ny >= 2 && nz >= 2 && data.size() == gridCells(nx, ny, nz);
     }
     [[nodiscard]] cyskalyr::Vec3 at(cysokl::u32 x, cysokl::u32 y, cysokl::u32 z) const noexcept { return data[(static_cast<std::size_t>(z) * ny + y) * nx + x]; }
     [[nodiscard]] cyskalyr::Vec3 sample(const cyskalyr::Vec3& p) const noexcept;

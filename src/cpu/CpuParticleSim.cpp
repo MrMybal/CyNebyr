@@ -56,6 +56,9 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
     if (emitter.capacity == 0) {
         return Status::error(StatusCode::InvalidArgument, "emitter capacity must be > 0");
     }
+    if (emitter.capacity > AttributeLayout::kMaxCapacity) {
+        return Status::error(StatusCode::InvalidArgument, "emitter capacity does not fit the simulator's 32-bit indices");
+    }
     emitter_ = &emitter;
     config_ = config;
     config_.grain = roundGrain(config.grain);
