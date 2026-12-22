@@ -193,6 +193,8 @@ a bug-by-bug inventory.
   id to   several particles, on the CPU too. For a backend: allocate from `frame.w` and `emitter.w`
   of the first   `GpuFrameConstants`, and `dims` of the first `GpuFluidGridDesc`, which do not
   change. The other settings of a fluid   whose dimensions are changed are now followed.
+- `EventReadbackRing::drain()` delivers the frames that wait in their order (B24): when two were
+  ready, the newest could   come first.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

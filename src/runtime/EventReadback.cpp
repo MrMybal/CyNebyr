@@ -41,11 +41,21 @@ void EventReadbackRing::submit(u32 tick, std::span<const gpu::GpuVfxEvent> event
 u32 EventReadbackRing::drain(u32 currentTick, IVfxEventSink& sink) noexcept {
     CYN_TRACE_SCOPE("CyNebyr.EventReadbackRing.drain");
     u32 total = 0;
-    for (u32 s = 0; s < frames_; ++s) {
-        Slot& slot = slots_[s];
-        if (!slot.pending || slot.tick + latency() > currentTick) {
-            continue;
+    for (;;) {
+        // The oldest frame first, among those that are ready.
+        u32 s = frames_;
+        i32 oldest = static_cast<i32>(latency());
+        for (u32 k = 0; k < frames_; ++k) {
+            const i32 age = static_cast<i32>(currentTick - slots_[k].tick);
+            if (slots_[k].pending && age >= oldest) {
+                oldest = age;
+                s = k;
+            }
         }
+        if (s == frames_) {
+            break;
+        }
+        Slot& slot = slots_[s];
         gpu::GpuVfxEvent* events = storage_.data() + static_cast<std::size_t>(s) * capacity_;
         u32 n = slot.count;
         if (n > maxPerFrame_) {

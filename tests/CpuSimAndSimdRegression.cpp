@@ -596,4 +596,33 @@ TEST_CASE("event readback ring: bounded, strongest impacts first, N-1 frames lat
     CHECK(ring.gpuDropped() == 3u);
 }
 
+// B24: the slots were read by number, whichever frame was in them.
+TEST_CASE("B24: the events of several GPU frames come in the order of the frames") {
+    for (const u32 frames : {1u, 2u, 3u, 8u}) {
+        for (const u32 first : {4u, 7u, 100u, 0xFFFFFFFEu}) { // the last ones go round 32 bits
+            if (first == 0xFFFFFFFEu && frames == 3u) {
+                continue; // two of these frames have the same slot: 2^32 is no multiple of 3
+            }
+            EventReadbackRing ring;
+            ring.configure(frames, 8, 8);
+            VfxEventRecorder rec(64);
+            gpu::GpuVfxEvent ev{};
+            ev.type = gpu::CYN_EVENT_COLLISION;
+            for (u32 k = 0; k < frames; ++k) {
+                ev.tick = first + k;
+                ring.submit(first + k, {&ev, 1}, 0);
+            }
+            if (frames > 1) {
+                CHECK(ring.drain(first + ring.latency() - 1u, rec) == 0u); // too early for all of them
+            }
+            CHECK(ring.drain(first + frames - 1u + ring.latency(), rec) == frames);
+            bool inOrder = rec.events().size() == frames;
+            for (u32 k = 0; inOrder && k < frames; ++k) {
+                inOrder = rec.events()[k].tick == first + k;
+            }
+            CHECK_MSG(inOrder, std::to_string(frames) + " frames from " + std::to_string(first));
+        }
+    }
+}
+
 CYN_TEST_MAIN("cynebyr_cpu_sim_simd")

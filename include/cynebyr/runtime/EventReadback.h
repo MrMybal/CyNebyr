@@ -21,7 +21,7 @@ public:
 
     // Backend side: the events of GPU frame `tick` landed in host memory.
     void submit(cysokl::u32 tick, std::span<const gpu::GpuVfxEvent> events, cysokl::u32 gpuDropped) noexcept;
-    // CPU side at frame `currentTick`: forwards every slot with tick + latency <= currentTick.
+    // CPU side at frame `currentTick`: forwards every slot with tick + latency <= currentTick, the oldest first.
     // Returns the number of events delivered.
     cysokl::u32 drain(cysokl::u32 currentTick, IVfxEventSink& sink) noexcept;
 

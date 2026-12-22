@@ -210,6 +210,8 @@ ces notes ne constituent pas un inventaire de chaque bug.
   aussi. Pour   un moteur de rendu : allouer selon `frame.w` et `emitter.w` du premier
   `GpuFrameConstants`, et `dims` du premier   `GpuFluidGridDesc`, qui ne changent pas. Les autres
   réglages d'un fluide dont on change les dimensions sont   maintenant suivis.
+- `EventReadbackRing::drain()` livre les images en attente dans leur ordre (B24) : quand deux
+  étaient prêtes, la plus   récente pouvait sortir la première.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 
