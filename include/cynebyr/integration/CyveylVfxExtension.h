@@ -45,8 +45,8 @@ struct CyveylVfxExtensionStats {
     cysokl::u32 emitters = 0;          // with buffers on the GPU
     cysokl::u32 fluids = 0;
     cysokl::u32 failedEffects = 0;     // emitters and fluids that could not be created: see lastError()
-    cysokl::u32 simulatedEmitters = 0; // last frame
-    cysokl::u32 simulatedFluids = 0;   // last frame
+    cysokl::u32 simulatedEmitters = 0; // last frame: steps, none without a tick
+    cysokl::u32 simulatedFluids = 0;   // last frame: steps
     cysokl::u32 spriteDraws = 0;       // last frame
     cysokl::u32 volumeDraws = 0;       // last frame
     cysokl::u32 compiledShaders = 0;
@@ -66,6 +66,9 @@ public:
     void onUnregister() override;
     [[nodiscard]] ::cyveyl::Status recordPasses(::cyveyl::renderer::RenderStage stage, ::cyveyl::graph::RenderGraph& rg,
                                                 const ::cyveyl::renderer::FrameBlackboard& blackboard) override;
+    // The ticks since the last frame that ran are recorded by the next one (see VfxWorld::queueGpuFrames()).
+    void onFrameCommitted(cysokl::u32 frameSlot) noexcept override;
+    void onFrameDiscarded(cysokl::u32 frameSlot) noexcept override;
 
     [[nodiscard]] const CyveylVfxExtensionStats& stats() const noexcept { return stats_; }
     // What went wrong last with an effect ("name: reason"). An effect that cannot be created is skipped until
@@ -89,7 +92,7 @@ private:
     struct Upload;
     void beginUploads(cysokl::u32 slot);
     ::cyveyl::Status stageUpload(cysokl::u32 slot, const void* data, cysokl::u64 size, ::cyveyl::rhi::BufferHandle target,
-                                 std::vector<Upload>& out);
+                                 std::vector<Upload>& out, cysokl::u64 targetOffset = 0);
     static void recordUploads(::cyveyl::rhi::CommandList& cmd, const std::vector<Upload>& uploads);
     // The program of a shader source, compiled the first time. nullptr with `status` when it is refused.
     Program* program(const std::string& stem, const std::string& source, const std::vector<std::string>& entries, bool sprite,
@@ -105,6 +108,13 @@ private:
     [[nodiscard]] EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
     [[nodiscard]] FluidState* findFluid(VfxInstanceHandle h, cysokl::u32 index) const;
     ::cyveyl::Status recordSimulation(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
+    void recordFluidStep(::cyveyl::graph::RenderGraph& rg, cysokl::u32 slot, const GpuFluidFrame& step);
+    void recordEmitterStep(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb, cysokl::u32 slot,
+                           const GpuEmitterFrame& step);
+    void recordExports(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb, cysokl::u32 slot,
+                       EmitterState& es);
+    [[nodiscard]] bool drawable(const EmitterState& es) const;
+    [[nodiscard]] cyskalyr::DVec3 drawOrigin(const EmitterState& es) const;
     ::cyveyl::Status recordTransparent(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
     // Imports a buffer once per RenderGraph frame so every pass shares the same graph node
     // (automatic Sync2 barriers between CyNebyr passes and Cyveyl passes).
@@ -121,6 +131,8 @@ private:
     std::map<std::string, std::unique_ptr<Program>> programs_; // by shader file name, which names the source
     std::map<std::string, ::cyveyl::Status> refusedPrograms_;
     std::string lastError_;
+    cysokl::u64 recordedTick_ = 0;  // last tick of the world whose steps were recorded
+    cysokl::u64 committedTick_ = 0; // last one of a frame that ran
     std::array<std::unique_ptr<UploadArena>, 3> uploads_; // one per frame in flight
     std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;
     const void* importedGraph_ = nullptr;

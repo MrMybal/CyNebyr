@@ -75,7 +75,8 @@ public:
     }
 
     // One frame seen from `eye` towards +X, waited for. Returns the status of the extension.
-    cv::Status frame(CyveylVfxExtension& ext, const WorldPos& eye) {
+    // `lost`: the frame is recorded, then given up before it runs.
+    cv::Status frame(CyveylVfxExtension& ext, const WorldPos& eye, bool lost = false) {
         namespace rhi = cv::rhi;
         cv::graph::RenderGraph graph;
         graph.setFrameSlot(frame_ % kFramesInFlight);
@@ -114,6 +115,10 @@ public:
                 s = st;
             }
         }
+        if (lost) {
+            ext.onFrameDiscarded(bb.frameSlot);
+            return s;
+        }
         CHECK(graph.compile(device_.get()).isOk());
         auto cmd = device_->beginCommandList();
         auto allocations = graph.execute(*device_, *cmd.value());
@@ -122,6 +127,7 @@ public:
         if (allocations) {
             allocations.value().release(*device_);
         }
+        ext.onFrameCommitted(bb.frameSlot);
         return s;
     }
 
@@ -543,6 +549,121 @@ TEST_CASE("B8: an effect that cannot be created leaves nothing behind and lets t
     CHECK(world.destroy(refused));
     CHECK(host.frame(ext, kEye).isOk());
     CHECK(ext.stats().failedEffects == 0u);
+}
+
+// ---------------------------------------------------------------------------------------------
+// B9: the steps of the last tick were run at every frame: again without a tick in between, and only the
+// last of several ticks.
+TEST_CASE("B9: a frame without a tick shows the effect without moving it on") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(makeStillSystem(20), {});
+    world.tick(kDt);
+    for (int i = 0; i < 4; ++i) {
+        CHECK(host.frame(ext, kEye).isOk());
+        CHECK_MSG(aliveOnGpu(ext, h) == 20u, std::to_string(aliveOnGpu(ext, h)));
+        CHECK_MSG(host.light() > 1.0f, std::to_string(host.light()));
+    }
+    // Seen by a camera that moved since: nothing of the drawing is left from the last step.
+    CHECK(host.frame(ext, kEye + WorldPos{0.0, -100.0, 0.0}).isOk());
+    CHECK_MSG(host.light(0, 43) == 0.0f && host.light(85, 128) > 1.0f, std::to_string(host.light(0, 43)));
+}
+
+TEST_CASE("B9: the lights of a frame without a tick follow the camera") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys = makeStillSystem(1);
+    *sys.emitters()[0].graph.find<InitSphere>() = InitSphere{{}, 0.0f, 0u, 0.0f, 0.0f};
+    sys.emitters()[0].add(BindLight{});
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    world.tick(kDt);
+    for (const f64 y : {0.0, -50.0, 120.0}) {
+        CHECK(host.frame(ext, kEye + WorldPos{0.0, y, 0.0}).isOk());
+        std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+        CHECK(ext.readCounters(h, 0, counters).isOk());
+        CHECK(counters[gpu::CYN_COUNTER_LIGHTS] == 1u);
+        const Vec4 light = readVec4(ext.lightBuffer(h, 0))[0]; // relative to the camera
+        CHECK_MSG(std::abs(light.x - 300.0f) < 1.0f && std::abs(light.y + static_cast<f32>(y)) < 1.0f,
+                  std::to_string(light.x) + " " + std::to_string(light.y));
+    }
+}
+
+TEST_CASE("B9: every tick between two frames is run") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys("Two");
+    VfxEmitter still = makeStillSystem(20).emitters()[0];
+    still.space = SimSpace::World;
+    still.lod.maxDistance = 1.0e9f;
+    sys.addEmitter(still);
+    VfxEmitter sparks = cyntest::makeSparksEmitter(2000, SimTarget::Gpu);
+    sparks.lod.maxDistance = 1.0e9f;
+    sys.addEmitter(sparks);
+    VfxSystem reference("Two");
+    still.target = SimTarget::Cpu;
+    sparks.target = SimTarget::Cpu;
+    reference.addEmitter(still);
+    reference.addEmitter(sparks);
+    VfxWorld world;
+    VfxWorld cpu;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    const VfxInstanceHandle c = cpu.spawn(reference, {});
+    VfxCamera camera;
+    for (u32 frame = 0; frame < 24; ++frame) {
+        for (u32 k = 0; k < frame % 4; ++k) { // 0 to 3 ticks per frame
+            // The floating origin moves in the first tick of some frames.
+            camera.position = {frame >= 12 ? 400000.0 : 0.0, 0.0, 0.0};
+            world.setCamera(camera);
+            cpu.setCamera(camera);
+            world.tick(kDt);
+            cpu.tick(kDt);
+        }
+        CHECK(host.frame(ext, kEye).isOk());
+        if (frame > 0) {
+            for (u32 e = 0; e < 2; ++e) {
+                const u32 expected = cpu.cpuSimulator(c, e)->aliveCount();
+                CHECK_MSG(aliveOnGpu(ext, h, e) == expected, std::to_string(aliveOnGpu(ext, h, e)) + " for " + std::to_string(expected));
+            }
+            CHECK_MSG(host.light() > 1.0f, std::to_string(frame) + ": " + std::to_string(host.light()));
+        }
+    }
+    CHECK(world.stats().rebases == 1u);
+}
+
+TEST_CASE("B9: the steps of a frame that was given up are run by the next one") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(makeStillSystem(20), {});
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye, true).isOk());
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye).isOk());
+    CHECK_MSG(aliveOnGpu(ext, h) == 20u, std::to_string(aliveOnGpu(ext, h)));
+    // Values sent by a lost frame are sent again.
+    CHECK(world.setParam(h, "Kill", {1.0f, 0.0f, 0.0f, 0.0f}).isOk());
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye, true).isOk());
+    CHECK(host.frame(ext, kEye).isOk());
+    CHECK_MSG(aliveOnGpu(ext, h) == 0u, std::to_string(aliveOnGpu(ext, h)));
 }
 
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }

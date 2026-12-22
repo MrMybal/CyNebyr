@@ -68,6 +68,20 @@ ces notes ne constituent pas un inventaire de chaque bug.
   qu'il avait alloué, est ignoré jusqu'à sa destruction, et n'arrête plus ni les effets suivants ni
   l'image : `recordPasses()` réussit, voir `stats().failedEffects`, `lastError()` et
   `retryFailedEffects()`. Un effet détruit entre le tick et l'image est ignoré. (B8)
+- Les effets GPU avancent d'un pas par tick, quelle que soit la cadence d'image : une image sans
+  tick ne refait plus le pas, plusieurs ticks entre deux images sont tous exécutés dans l'ordre (les
+  premiers, avec leurs apparitions et déplacements d'origine, étaient perdus), et les pas d'une
+  image abandonnée (`onFrameDiscarded()`) sont exécutés par la suivante. Nouveautés :
+  `VfxWorld::queueGpuFrames()`, `consumeGpuFrames()`, `tickCount()`,
+  `VfxWorldConfig::maxQueuedGpuTicks` (8), `GpuEmitterFrame::worldTick` et `simOrigin`,
+  `GpuFluidFrame::worldTick`, `EmitterRuntimeInfo::active`, `VfxWorldStats::droppedGpuFrames`. Sans
+  `queueGpuFrames(true)`, que demande l'extension Cyveyl, `gpuFrames()` ne contient toujours que le
+  dernier tick. (B9)
+- Le dessin ne dépend plus d'un pas exécuté dans la même image, et les lumières et instances TLAS
+  fournies à Cyveyl suivent la caméra à chaque image. (B9)
+- `VfxWorld::simulationOrigin()` et `EmitterRuntimeInfo::simOrigin` donnent l'origine à laquelle les
+  particules se rapportent maintenant : entre un changement d'origine et le pas suivant, ils
+  renvoyaient déjà la nouvelle, trop tôt. (B9)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

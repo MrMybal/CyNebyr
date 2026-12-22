@@ -38,6 +38,7 @@ struct VfxWorldConfig {
     IVfxPhysicsCollision* physics = nullptr;
     IVfxEventSink* events = nullptr;
     cysokl::u32 grain = 2048;
+    cysokl::u32 maxQueuedGpuTicks = 8; // see VfxWorld::queueGpuFrames()
     VfxLimits limits{}; // spawn() refuses larger effects
 };
 
@@ -53,6 +54,8 @@ struct GpuEmitterFrame {
     cysokl::u32 emitterIndex = 0;
     SimTarget target = SimTarget::Gpu;
     cysokl::u32 lodLevel = 0;
+    cysokl::u64 worldTick = 0;       // tick() that made this step: VfxWorld::tickCount() at that time
+    cyskalyr::DVec3 simOrigin{};     // absolute position of the origin of the particles during this step
     gpu::GpuFrameConstants constants{};
 };
 
@@ -60,6 +63,7 @@ struct GpuEmitterFrame {
 struct GpuFluidFrame {
     VfxInstanceHandle instance{};
     cysokl::u32 fluidIndex = 0;
+    cysokl::u64 worldTick = 0; // as GpuEmitterFrame::worldTick
     gpu::GpuFluidGridDesc desc{};
     cyskalyr::Vec3 gridOriginCamRel{}; // grid min corner relative to the camera (volume ray-march)
 };
@@ -67,11 +71,12 @@ struct GpuFluidFrame {
 struct EmitterRuntimeInfo {
     cysokl::u32 lodLevel = 0;
     bool culled = false;
+    bool active = true; // false while culled by CullBehavior::Pause or Kill: not simulated, nothing to draw
     cysokl::f32 rateScale = 1.0f;
     bool collisions = true;
     bool fluids = true;
     cysokl::u32 tick = 0;
-    cyskalyr::DVec3 simOrigin{};
+    cyskalyr::DVec3 simOrigin{}; // of the last step: the particles are relative to it
 };
 
 struct VfxWorldStats {
@@ -82,6 +87,7 @@ struct VfxWorldStats {
     cysokl::u32 culledEmitters = 0;
     cysokl::u32 rebases = 0;
     cysokl::u32 eventsForwarded = 0;
+    cysokl::u64 droppedGpuFrames = 0; // GPU steps given up, no consumer having run them in time
 };
 
 class VfxWorld {
@@ -112,12 +118,22 @@ public:
     [[nodiscard]] const VfxWorldConfig& config() const noexcept { return config_; }
     [[nodiscard]] const cyskalyr::DVec3& floatingOrigin() const noexcept { return origin_; }
     [[nodiscard]] const VfxCamera& camera() const noexcept { return camera_; }
+    // Steps for the GPU backend, the oldest first. By default those of the last tick, replaced by the next
+    // one: run them once after each tick().
     [[nodiscard]] std::span<const GpuEmitterFrame> gpuFrames() const noexcept { return gpuFrames_; }
     [[nodiscard]] std::span<const GpuFluidFrame> gpuFluidFrames() const noexcept { return gpuFluidFrames_; }
+    // For a backend that runs at its own pace, a renderer (no tick, or several, between two frames): the steps
+    // then stay until consumeGpuFrames(). Beyond VfxWorldConfig::maxQueuedGpuTicks ticks the oldest are given
+    // up: their time and spawns are lost, not the moves of the floating origin. CyveylVfxExtension asks for it.
+    void queueGpuFrames(bool enabled);
+    // The steps up to this tick (GpuEmitterFrame::worldTick) were run.
+    void consumeGpuFrames(cysokl::u64 worldTick);
+    [[nodiscard]] cysokl::u64 tickCount() const noexcept { return tick_; }
     [[nodiscard]] const CpuFluidSim* cpuFluid(VfxInstanceHandle h, cysokl::u32 fluidIndex) const noexcept;
     [[nodiscard]] const CpuParticleSim* cpuSimulator(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
     [[nodiscard]] EmitterRuntimeInfo emitterInfo(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
-    // Absolute position of particle-space origin of an emitter (instance for Local, origin for World).
+    // Absolute position of the origin of the particles as they are now: the instance for a Local emitter, the
+    // floating origin of its last step for a World one (it moves at the next step after a rebase).
     [[nodiscard]] cyskalyr::DVec3 simulationOrigin(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
     void bindVelocityField(VfxInstanceHandle h, cysokl::u32 emitterIndex, const IVfxVelocityField* field) noexcept;
     [[nodiscard]] cyskalyr::DVec3 instancePosition(VfxInstanceHandle h) const noexcept;
@@ -129,6 +145,7 @@ private:
     [[nodiscard]] Instance* find(VfxInstanceHandle h) noexcept;
     [[nodiscard]] const Instance* find(VfxInstanceHandle h) const noexcept;
     void deliverEvents();
+    void dropGpuFrames(cysokl::u64 upToTick);
     void tickEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
 
     VfxWorldConfig config_;
@@ -139,6 +156,8 @@ private:
     std::vector<GpuFluidFrame> gpuFluidFrames_;
     std::vector<VfxEvent> eventStaging_;
     bool ticking_ = false;
+    bool queueGpu_ = false;
+    cysokl::u64 tick_ = 0;
     VfxWorldStats stats_{};
 };
 

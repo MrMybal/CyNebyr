@@ -116,7 +116,8 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
             ++gpuFluids;
         }
     }
-    gpuFluidFrames_.reserve(gpuFluidFrames_.capacity() + gpuFluids);
+    const std::size_t queuedTicks = queueGpu_ ? cyskalyr::max(config_.maxQueuedGpuTicks, 1u) : 1u;
+    gpuFluidFrames_.reserve(gpuFluidFrames_.capacity() + gpuFluids * queuedTicks);
 
     std::size_t extraEvents = 0;
     std::size_t extraGpu = 0;
@@ -124,6 +125,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
         const VfxEmitter& e = inst.system.emitters()[i];
         EmitterRuntime& rt = inst.emitters[i];
         rt.cpu = e.target == SimTarget::Cpu;
+        rt.info.simOrigin = e.space == SimSpace::World ? origin_ : position;
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
             rt.parentIndex = inst.system.emitterIndex(sfe->sourceEmitter);
             rt.eventReserve = sfe->maxSpawnsPerFrame;
@@ -164,7 +166,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     if (eventStaging_.capacity() < extraEvents) {
         eventStaging_.reserve(extraEvents);
     }
-    gpuFrames_.reserve(gpuFrames_.capacity() + extraGpu);
+    gpuFrames_.reserve(gpuFrames_.capacity() + extraGpu * queuedTicks);
     inst.handle = {((inst.generation & 0xFFFu) << kIndexBits) | (slot + 1u)};
     if (status != nullptr) {
         *status = Status::ok();
@@ -259,7 +261,8 @@ WorldPos VfxWorld::simulationOrigin(VfxInstanceHandle h, u32 emitterIndex) const
     if (inst == nullptr || emitterIndex >= inst->emitters.size()) {
         return {};
     }
-    return inst->system.emitters()[emitterIndex].space == SimSpace::World ? origin_ : inst->position;
+    return inst->system.emitters()[emitterIndex].space == SimSpace::World ? inst->emitters[emitterIndex].info.simOrigin
+                                                                          : inst->position;
 }
 
 WorldPos VfxWorld::instancePosition(VfxInstanceHandle h) const noexcept {
@@ -280,6 +283,43 @@ const CpuFluidSim* VfxWorld::cpuFluid(VfxInstanceHandle h, u32 fluidIndex) const
         return nullptr;
     }
     return inst->fluids[fluidIndex].get();
+}
+
+void VfxWorld::queueGpuFrames(bool enabled) {
+    if (enabled && !queueGpu_) {
+        const std::size_t ticks = cyskalyr::max(config_.maxQueuedGpuTicks, 1u);
+        gpuFrames_.reserve(gpuFrames_.capacity() * ticks);
+        gpuFluidFrames_.reserve(gpuFluidFrames_.capacity() * ticks);
+    }
+    queueGpu_ = enabled;
+}
+
+void VfxWorld::consumeGpuFrames(u64 worldTick) {
+    const auto done = [worldTick](const auto& f) { return f.worldTick <= worldTick; };
+    gpuFrames_.erase(gpuFrames_.begin(), std::find_if_not(gpuFrames_.begin(), gpuFrames_.end(), done));
+    gpuFluidFrames_.erase(gpuFluidFrames_.begin(), std::find_if_not(gpuFluidFrames_.begin(), gpuFluidFrames_.end(), done));
+}
+
+// The particles on the GPU still have to follow the origin moves of the steps they will never run.
+void VfxWorld::dropGpuFrames(u64 upToTick) {
+    const auto kept = std::find_if(gpuFrames_.begin(), gpuFrames_.end(), [=](const GpuEmitterFrame& f) { return f.worldTick > upToTick; });
+    for (auto f = gpuFrames_.begin(); f != kept; ++f) {
+        const gpu::float4 shift = f->constants.originShift;
+        if (shift.x == 0.0f && shift.y == 0.0f && shift.z == 0.0f) {
+            continue;
+        }
+        const auto next = std::find_if(kept, gpuFrames_.end(), [&](const GpuEmitterFrame& n) {
+            return n.instance == f->instance && n.emitterIndex == f->emitterIndex;
+        });
+        if (next != gpuFrames_.end()) {
+            gpu::float4& to = next->constants.originShift;
+            to = {to.x + shift.x, to.y + shift.y, to.z + shift.z, 0.0f};
+        } else if (Instance* inst = find(f->instance)) {
+            inst->emitters[f->emitterIndex].pendingShift += Vec3{shift.x, shift.y, shift.z};
+        }
+    }
+    stats_.droppedGpuFrames += static_cast<u64>(kept - gpuFrames_.begin());
+    consumeGpuFrames(upToTick);
 }
 
 // After every emitter stepped, so that the sink sees a finished tick and may do anything to the world:
@@ -326,8 +366,13 @@ void VfxWorld::tick(f32 dt) {
         return;
     }
     ticking_ = true;
-    gpuFrames_.clear();
-    gpuFluidFrames_.clear();
+    ++tick_;
+    if (!queueGpu_) {
+        gpuFrames_.clear();
+        gpuFluidFrames_.clear();
+    } else if (tick_ > cyskalyr::max(config_.maxQueuedGpuTicks, 1u)) {
+        dropGpuFrames(tick_ - cyskalyr::max(config_.maxQueuedGpuTicks, 1u));
+    }
     const u32 prevCpuAlive = stats_.cpuAlive;
     stats_.instances = 0;
     stats_.cpuEmitters = 0;
@@ -379,6 +424,7 @@ void VfxWorld::tick(f32 dt) {
                 GpuFluidFrame frame;
                 frame.instance = inst->handle;
                 frame.fluidIndex = f;
+                frame.worldTick = tick_;
                 frame.desc = packFluidGridDesc(fd, dt, inst->fluidTime[f]);
                 frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + fd.origin;
                 gpuFluidFrames_.push_back(frame);
@@ -422,7 +468,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     info.rateScale = e.lod.spawnRateScale[level] * (rt.cpu ? cpuBudgetScale : gpuBudgetScale);
     info.collisions = d <= e.lod.disableCollisionDistance;
     info.fluids = d <= e.lod.disableFluid3DDistance;
-    info.simOrigin = e.space == SimSpace::World ? origin_ : inst.position;
+    info.active = !culled || e.lod.cullBehavior == CullBehavior::TickLowRate;
 
     f32 stepDt = dt;
     if (culled) {
@@ -445,6 +491,8 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         case CullBehavior::None: break;
         }
     }
+
+    info.simOrigin = e.space == SimSpace::World ? origin_ : inst.position;
 
     // ---- timeline ----
     const u32 spawnCount = advanceSpawnTimeline(e, rt.spawn, stepDt, info.rateScale);
@@ -503,6 +551,8 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         f.emitterIndex = index;
         f.target = e.target;
         f.lodLevel = level;
+        f.worldTick = tick_;
+        f.simOrigin = info.simOrigin;
         gpu::GpuFrameConstants& c = f.constants;
         c.time = {stepDt, rt.spawn.time, info.rateScale, stepDt > 0.0f ? 1.0f / stepDt : 0.0f};
         c.frame = {tick, spawnCount, spawnBase, e.capacity};

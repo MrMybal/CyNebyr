@@ -60,6 +60,19 @@ a bug-by-bug inventory.
   frees what it had allocated, is skipped until it is destroyed, and no longer stops the effects
   after it nor the frame: `recordPasses()` succeeds, see `stats().failedEffects`, `lastError()` and
   `retryFailedEffects()`. An effect destroyed between the tick and the frame is ignored. (B8)
+- GPU effects run once per tick, whatever the frame rate: a frame without a tick no longer steps
+  them again, several ticks between two frames are all run in order (the first ones, with their
+  spawns and origin moves, were lost), and the steps of a frame that was given up
+  (`onFrameDiscarded()`) are run by the next one. New: `VfxWorld::queueGpuFrames()`,
+  `consumeGpuFrames()`, `tickCount()`, `VfxWorldConfig::maxQueuedGpuTicks` (8),
+  `GpuEmitterFrame::worldTick` and `simOrigin`, `GpuFluidFrame::worldTick`,
+  `EmitterRuntimeInfo::active`, `VfxWorldStats::droppedGpuFrames`. Without `queueGpuFrames(true)`,
+  which the Cyveyl extension asks for, `gpuFrames()` still holds the last tick only. (B9)
+- Drawing no longer depends on a step having run in the same frame, and the lights and TLAS
+  instances exported to Cyveyl follow the camera at every frame. (B9)
+- `VfxWorld::simulationOrigin()` and `EmitterRuntimeInfo::simOrigin` give the origin the particles
+  are relative to now: between a rebase and the next step they used to return the new origin, too
+  early. (B9)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

@@ -453,4 +453,84 @@ TEST_CASE("B5: the sources of a CPU fluid changed in game are used") {
     CHECK(world.cpuFluid(h, 0)->desc().dimX == fluid.dimX);
 }
 
+// ---------------------------------------------------------------------------------------------
+// B9: the steps for the GPU of a tick replaced those of the previous one, run or not (what the renderer
+// does with them: tests/CyveylEffects.cpp).
+TEST_CASE("B9: the steps for the GPU wait for a consumer that runs at its own pace") {
+    VfxSystem sys("Queue");
+    VfxEmitter e = makeBurstEmitter("Queue", 10, 100.0f, 64);
+    e.target = SimTarget::Gpu;
+    e.space = SimSpace::World;
+    e.lod.maxDistance = 1.0e9f;
+    sys.addEmitter(e);
+    e.name = "Second";
+    sys.addEmitter(e);
+    VfxWorldConfig cfg;
+    cfg.maxQueuedGpuTicks = 4;
+    VfxWorld world(cfg);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    world.tick(kDt);
+    world.tick(kDt);
+    CHECK(world.gpuFrames().size() == 2u); // by default: the last tick
+    world.queueGpuFrames(true);
+    world.tick(kDt);
+    world.tick(kDt);
+    CHECK(world.gpuFrames().size() == 6u);
+    CHECK(world.gpuFrames().front().worldTick == 2u && world.gpuFrames().back().worldTick == world.tickCount());
+    world.consumeGpuFrames(3);
+    CHECK(world.gpuFrames().size() == 2u && world.gpuFrames().front().worldTick == 4u);
+    world.consumeGpuFrames(world.tickCount());
+    CHECK(world.gpuFrames().empty());
+
+    // Nobody reads: bounded, without allocating, and the particles still follow the origin.
+    VfxCamera camera;
+    camera.position = {1.0e6, 0.0, 0.0};
+    world.setCamera(camera);
+    const u64 allocations = cyntest::gAllocs.load();
+    for (int i = 0; i < 40; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(cyntest::gAllocs.load() == allocations);
+    CHECK_MSG(world.gpuFrames().size() == 8u, std::to_string(world.gpuFrames().size()));
+    CHECK(world.stats().droppedGpuFrames == 72u);
+    auto shiftOf = [&](u32 emitter) {
+        f32 shift = 0.0f;
+        for (const GpuEmitterFrame& f : world.gpuFrames()) {
+            shift += f.emitterIndex == emitter ? f.constants.originShift.x : 0.0f;
+        }
+        return shift;
+    };
+    CHECK_MSG(std::abs(shiftOf(0) - 1.0e6f) <= 6400.0f, std::to_string(shiftOf(0)));
+    CHECK_MSG(std::abs(shiftOf(1) - 1.0e6f) <= 6400.0f, std::to_string(shiftOf(1)));
+    // Paused for longer than the queue lasts: handed over when it runs again.
+    f32& distance = world.system(h)->emitters()[1].lod.maxDistance;
+    distance = 1.0f;
+    for (int i = 0; i < 10; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(shiftOf(1) == 0.0f && !world.emitterInfo(h, 1).active && world.emitterInfo(h, 0).active);
+    distance = 1.0e9f;
+    world.tick(kDt);
+    CHECK_MSG(std::abs(shiftOf(1) - 1.0e6f) <= 6400.0f, std::to_string(shiftOf(1)));
+    world.queueGpuFrames(false);
+    world.tick(kDt);
+    CHECK(world.gpuFrames().size() == 2u);
+}
+
+TEST_CASE("B9: the simulation origin is the one the particles are relative to") {
+    VfxSystem sys("Origin");
+    VfxEmitter e = makeBurstEmitter("Origin", 10, 100.0f);
+    e.space = SimSpace::World;
+    sys.addEmitter(e);
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    world.tick(kDt);
+    VfxCamera camera;
+    camera.position = {1.0e6, 0.0, 0.0};
+    world.setCamera(camera); // moves the origin, the particles follow at the next tick
+    CHECK_MSG(farthestFrom(world, h, 0, {}) < 1000.0, std::to_string(farthestFrom(world, h, 0, {})));
+    world.tick(kDt);
+    CHECK_MSG(farthestFrom(world, h, 0, {}) < 1000.0, std::to_string(farthestFrom(world, h, 0, {})));
+}
+
 CYN_TEST_MAIN("cynebyr_world")
