@@ -74,7 +74,6 @@ Status compileWithSlangc(const SlangcInvocation& inv, std::string* log) {
     if (inv.output.has_parent_path()) {
         std::filesystem::create_directories(inv.output.parent_path(), ec);
     }
-    std::filesystem::remove(inv.output, ec); // never mistake a stale output for success
 
     std::vector<std::filesystem::path> args{inv.source};
     for (const std::string& a : inv.overrideArguments.empty() ? defaultSlangcArguments() : inv.overrideArguments) {
@@ -100,14 +99,12 @@ Status compileWithSlangc(const SlangcInvocation& inv, std::string* log) {
     }
     if (result.exitCode != 0 || !std::filesystem::exists(output, ec)) {
         std::filesystem::remove(output, ec);
+        std::filesystem::remove(inv.output, ec); // the former one is not what was asked for
         CYN_TRACE_LOG(Error, "CyNebyr.Slang", "Slang compilation failed; inspect the returned Status and compiler log");
         return Status::error(StatusCode::GpuError, (result.started ? "slangc failed (" + std::to_string(result.exitCode) + "): "
                                                                    : std::string("slangc could not be started: ")) + result.output);
     }
-    if (Status s = replaceFile(output, inv.output); !s && !std::filesystem::exists(inv.output, ec)) {
-        return s; // (kept in use by the other process: it is the same shader)
-    }
-    return Status::ok();
+    return replaceFile(output, inv.output);
 }
 
 } // namespace cynebyr

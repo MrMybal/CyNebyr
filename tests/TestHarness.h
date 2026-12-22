@@ -6,11 +6,31 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
+#include <random>
 #include <string>
 #include <vector>
 
 namespace cyntest {
+
+// For the files of a test: a folder that no other process has (the same test may run from two builds at the same
+// time), deleted at the end.
+inline const std::filesystem::path& tempFolder() {
+    struct Folder {
+        std::filesystem::path path =
+            std::filesystem::temp_directory_path() / ("cynebyr_test_" + std::to_string(std::random_device{}()));
+        Folder() { std::filesystem::create_directories(path); }
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+        Folder(const Folder&) = delete;
+        Folder& operator=(const Folder&) = delete;
+    };
+    static const Folder folder;
+    return folder.path;
+}
 
 struct TestCase {
     const char* name;

@@ -27,7 +27,7 @@ namespace {
 constexpr f32 kDt = 1.0f / 60.0f;
 
 std::filesystem::path tempFile(const char* name) {
-    return std::filesystem::temp_directory_path() / (std::string("cynebyr_world_") + name + ".cynebyr");
+    return cyntest::tempFolder() / (std::string(name) + ".cynebyr");
 }
 
 // One origin for all the World emitters, that follows the camera: moves it at will.
@@ -1923,8 +1923,7 @@ TEST_CASE("B23: no two particles share an id once an effect asks for more spawns
 // B26: the file of an effect was emptied, then written: whatever stopped it in between lost the former effect.
 TEST_CASE("B26: the former file stays whole until the new one is complete") {
     namespace fs = std::filesystem;
-    const fs::path folder = fs::temp_directory_path() / "cynebyr_b26";
-    fs::remove_all(folder);
+    const fs::path folder = cyntest::tempFolder() / "b26";
     CHECK(fs::create_directories(folder));
     const fs::path file = folder / "Effect.cynebyr";
     const VfxSystem small = only(makeBurstEmitter("Small", 10));

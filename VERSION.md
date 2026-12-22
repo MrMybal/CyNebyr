@@ -203,6 +203,11 @@ a bug-by-bug inventory.
   gets the old effect or the new one, never a part. A write error that only shows when the file is
   closed is reported. On Windows the call is refused, after a few tries, if a program keeps the
   former file open. `loadVfxSystem()` closes the file before it decodes it.
+- `compileWithSlangc()` no longer deletes the former output before it starts the compiler (B11): of
+  two games that share a shader cache, one could lose the shader it had just compiled, and then the
+  effect. The same shader compiled again is left in place. If a program keeps the output open while
+  another shader is to replace it, on Windows, the call reports an error; it used to succeed with
+  the former shader.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

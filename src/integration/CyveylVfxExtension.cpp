@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <mutex>
 #include <span>
@@ -35,13 +34,6 @@ std::string hex64(u64 v) {
     char b[24];
     std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(v));
     return b;
-}
-
-std::string readText(const std::filesystem::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
 }
 
 // Column c of a cyskalyr::Mat4 (the shared structures hold columns, read by cynTransformColumns).
@@ -571,7 +563,7 @@ CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxEx
     }
     const std::filesystem::path src = cfg.shaderCacheDir / (stem + ".slang");
     std::error_code ec;
-    const bool same = std::filesystem::exists(src, ec) && readText(src) == source;
+    const bool same = std::filesystem::exists(src, ec) && readFile(src) == source;
     if (!same) {
         if (const Status s = writeFile(src, source); !s) {
             return cyError(s.message());

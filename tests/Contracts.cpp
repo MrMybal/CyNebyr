@@ -678,7 +678,7 @@ TEST_CASE(".cynebyr binary round-trip is lossless and byte-stable") {
     CHECK(std::string(formerStatus.message()).find("version 1") != std::string::npos);
     CHECK(!codec.decode(std::span<const u8>(bytes.data(), 10), tmp).isOk());
 
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "cynebyr_contracts_roundtrip.cynebyr";
+    const std::filesystem::path path = cyntest::tempFolder() / "roundtrip.cynebyr";
     CHECK(saveVfxSystem(sys, path).isOk());
     VfxSystem loaded;
     CHECK(loadVfxSystem(path, loaded).isOk());

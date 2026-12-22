@@ -223,6 +223,11 @@ ces notes ne constituent pas un inventaire de chaque bug.
   n'apparaît qu'à la fermeture du fichier est signalée. Sous Windows l'appel est refusé, après
   quelques essais, si un programme garde l'ancien fichier ouvert. `loadVfxSystem()` ferme le fichier
   avant de le décoder.
+- `compileWithSlangc()` n'efface plus l'ancien résultat avant de lancer le compilateur (B11) : de
+  deux jeux qui partagent un cache de shaders, l'un pouvait perdre le shader qu'il venait de
+  compiler, puis l'effet. Le même shader compilé à nouveau est laissé en place. Si un programme
+  garde le résultat ouvert alors qu'un autre shader doit le remplacer, sous Windows, l'appel signale
+  une erreur ; il réussissait avec l'ancien shader.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

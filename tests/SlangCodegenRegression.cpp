@@ -13,6 +13,7 @@
 #include "cynebyr/compiler/SlangCodegen.h"
 
 #include <bit>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -25,11 +26,7 @@ namespace {
 
 bool contains(const std::string& s, const std::string& token) { return s.find(token) != std::string::npos; }
 
-std::filesystem::path outDir() {
-    std::filesystem::path p = std::filesystem::temp_directory_path() / "cynebyr_codegen_regression";
-    std::filesystem::create_directories(p);
-    return p;
-}
+const std::filesystem::path& outDir() { return cyntest::tempFolder(); }
 
 #if defined(CYNEBYR_SLANGC_PATH)
 constexpr bool kHaveSlangc = true;
@@ -390,6 +387,56 @@ TEST_CASE("B11: slangc is started without a shell") {
     const Status refused = compileWithSlangc(inv, &log);
     CHECK(!refused.isOk() && contains(refused.message(), "unknown_name") && contains(log, "unknown_name"));
     CHECK(!std::filesystem::exists(inv.output));
+}
+
+// Two games may share a cache: the output was deleted before slangc started, under the one that had just made it.
+TEST_CASE("B11: a shader compiled again can be read all along") {
+    if (!kHaveSlangc) {
+        return;
+    }
+    const std::filesystem::path source = outDir() / "Shared.slang";
+    {
+        std::ofstream f(source);
+        f << "[[vk::binding(0, 0)]] RWStructuredBuffer<uint> gOut;\n"
+             "[shader(\"compute\")]\n[numthreads(1, 1, 1)]\nvoid csMain() { gOut[0] = CYN_VALUE; }\n";
+    }
+    SlangcInvocation inv;
+    inv.slangc = kSlangc;
+    inv.source = source;
+    inv.entryPoint = "csMain";
+    inv.output = outDir() / "Shared.spv";
+    inv.defines = {"CYN_VALUE=1u"};
+    CHECK(compileWithSlangc(inv).isOk() && isSpirv(inv.output));
+    std::atomic<bool> over{false};
+    Status again;
+    std::thread other([&] {
+        again = compileWithSlangc(inv);
+        over = true;
+    });
+    u32 reads = 0;
+    u32 missing = 0;
+    while (!over) {
+        ++reads;
+        missing += isSpirv(inv.output) ? 0u : 1u;
+    }
+    other.join();
+    CHECK(again.isOk() && isSpirv(inv.output));
+    CHECK_MSG(reads > 0u && missing == 0u, std::to_string(missing) + " of " + std::to_string(reads) + " reads");
+
+    // Another shader for this file while it is open: put there, or refused (Windows), never taken for done.
+    const auto bytes = [&] {
+        std::ifstream f(inv.output, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    const std::string former = bytes();
+    {
+        std::ifstream reading(inv.output, std::ios::binary);
+        CHECK(compileWithSlangc(inv).isOk()); // the same one is there already
+        inv.defines = {"CYN_VALUE=2u"};
+        const Status changed = compileWithSlangc(inv);
+        CHECK_MSG(changed.isOk() == (bytes() != former), changed.message());
+    }
+    CHECK(compileWithSlangc(inv).isOk() && bytes() != former);
 }
 
 TEST_CASE("B11: the generated source does not depend on the name of the emitter") {

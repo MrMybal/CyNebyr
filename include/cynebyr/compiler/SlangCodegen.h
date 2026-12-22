@@ -162,7 +162,8 @@ struct SlangcInvocation {
 // Read once per process for the same directories.
 [[nodiscard]] cysokl::u64 shaderLibraryDigest(const std::vector<std::filesystem::path>& includeDirs);
 // Runs slangc without a shell; `log` receives the compiler output. The output file appears complete or not
-// at all. Never downloads anything.
+// at all; the former one stays until then, and for good if it is the same shader (processes may share a cache). An
+// error removes it. Never downloads anything.
 [[nodiscard]] Status compileWithSlangc(const SlangcInvocation& invocation, std::string* log = nullptr);
 
 } // namespace cynebyr

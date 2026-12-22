@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <fstream>
+#include <iterator>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -43,8 +44,18 @@ std::filesystem::path temporaryName(const std::filesystem::path& path) {
     return path.parent_path() / name;
 }
 
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
 Status replaceFile(const std::filesystem::path& from, const std::filesystem::path& to) {
     std::error_code ec;
+    if (std::filesystem::is_regular_file(to, ec) && std::filesystem::file_size(to, ec) == std::filesystem::file_size(from, ec) &&
+        !ec && readFile(to) == readFile(from)) {
+        std::filesystem::remove(from, ec);
+        return Status::ok();
+    }
     std::filesystem::rename(from, to, ec); // replaces an existing file, on Windows too
 #if defined(_WIN32)
     // Not while another program or thread reads it: that does not last.

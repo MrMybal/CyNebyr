@@ -8,19 +8,11 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <fstream>
 #include <sstream>
 #include <thread>
 
 namespace cynebyr::vkr {
 namespace {
-
-std::string readText(const std::filesystem::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
 
 std::string hexName(u64 v) {
     char buf[24];
@@ -38,7 +30,7 @@ Status compileEntries(const std::string& kind, const std::string& source, const 
     const std::string stem =
         kind + "_" + hexName(cysokl::fnv1a64(source.data(), source.size(), shaderLibraryDigest(tc.includeDirs)));
     const std::filesystem::path src = tc.cacheDir / (stem + ".slang");
-    const bool sameSource = std::filesystem::exists(src, ec) && readText(src) == source;
+    const bool sameSource = std::filesystem::exists(src, ec) && readFile(src) == source;
     if (!sameSource) {
         if (Status s = writeFile(src, source); !s) {
             return s;
