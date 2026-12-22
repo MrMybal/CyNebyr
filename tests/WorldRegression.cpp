@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 
 using namespace cynebyr;
 using cyntest::makeSparksEmitter;
@@ -19,6 +20,13 @@ constexpr f32 kDt = 1.0f / 60.0f;
 
 std::filesystem::path tempFile(const char* name) {
     return std::filesystem::temp_directory_path() / (std::string("cynebyr_world_") + name + ".cynebyr");
+}
+
+// One origin for all the World emitters, that follows the camera: moves it at will.
+VfxWorldConfig sharedOrigin() {
+    VfxWorldConfig cfg;
+    cfg.originPerInstance = false;
+    return cfg;
 }
 
 // One burst of particles that live a second: the smallest emitter that does something.
@@ -344,7 +352,7 @@ TEST_CASE("B3: a sub-emitter that reads the events one tick later follows the or
     // The child comes first: it reads the events of the previous tick, before the origin or the effect moved.
     for (const bool moveCamera : {true, false}) {
         const WorldPos at{50000.0, 2000.0, 300.0};
-        VfxWorld world;
+        VfxWorld world(sharedOrigin());
         world.setCamera(VfxCamera{.position = at});
         const VfxInstanceHandle h =
             world.spawn(makeRocketSystem(moveCamera ? SimSpace::World : SimSpace::Local, SimSpace::World, true), at);
@@ -465,7 +473,7 @@ TEST_CASE("B9: the steps for the GPU wait for a consumer that runs at its own pa
     sys.addEmitter(e);
     e.name = "Second";
     sys.addEmitter(e);
-    VfxWorldConfig cfg;
+    VfxWorldConfig cfg = sharedOrigin();
     cfg.maxQueuedGpuTicks = 4;
     VfxWorld world(cfg);
     const VfxInstanceHandle h = world.spawn(sys, {});
@@ -522,7 +530,7 @@ TEST_CASE("B9: the simulation origin is the one the particles are relative to") 
     VfxEmitter e = makeBurstEmitter("Origin", 10, 100.0f);
     e.space = SimSpace::World;
     sys.addEmitter(e);
-    VfxWorld world;
+    VfxWorld world(sharedOrigin());
     const VfxInstanceHandle h = world.spawn(sys, {});
     world.tick(kDt);
     VfxCamera camera;
@@ -569,7 +577,7 @@ TEST_CASE("B12: planes, vortices, attractors, fields and boxes stay in place whe
         VfxSystem sys("Placed");
         sys.addEmitter(cyntest::makePlacedEmitter(which));
         VfxWorld still;
-        VfxWorld moving;
+        VfxWorld moving(sharedOrigin());
         const VfxInstanceHandle hs = still.spawn(sys, {});
         const VfxInstanceHandle hm = moving.spawn(sys, {});
         u32 fewest = 400;
@@ -611,7 +619,7 @@ TEST_CASE("B12: a World emitter reads the velocity field around its effect, as a
     e.space = SimSpace::Local;
     local.addEmitter(e);
     const WorldPos at{30000.0, -7000.0, 500.0};
-    VfxWorld a;
+    VfxWorld a(sharedOrigin());
     VfxWorld b;
     const VfxInstanceHandle ha = a.spawn(world, at);
     const VfxInstanceHandle hb = b.spawn(local, at);
@@ -626,6 +634,112 @@ TEST_CASE("B12: a World emitter reads the velocity field around its effect, as a
     }
     const f64 gap = worstGap(a, ha, b, hb);
     CHECK_MSG(gap >= 0.0 && gap < 1.0, std::to_string(gap) + " cm");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B13: only the camera moved the origin of the particles: far away, a server without one lost precision.
+namespace {
+
+void ignoreCamera(VfxEmitter& e) {
+    e.lod.cullBehavior = CullBehavior::None;
+    e.lod.distances = {1.0e30f, 1.0e30f, 1.0e30f};
+}
+
+} // namespace
+
+TEST_CASE("B13: far from the origin, a World emitter is as precise as a Local one without any camera") {
+    VfxSystem local("Local");
+    local.addEmitter(cyntest::makeBallisticEmitter(SimSpace::Local));
+    VfxSystem inWorld("World");
+    inWorld.addEmitter(cyntest::makeBallisticEmitter(SimSpace::World));
+    ignoreCamera(local.emitters()[0]);
+    ignoreCamera(inWorld.emitters()[0]);
+    for (const WorldPos at : {WorldPos{1.68e7, -3.0e6, 5000.0}, WorldPos{7.0e12, 1.0e13, 2.5e12}}) { // 168 km, 10^8 km
+        VfxWorld world;
+        const VfxInstanceHandle hl = world.spawn(local, at);
+        const VfxInstanceHandle hw = world.spawn(inWorld, at);
+        for (int i = 0; i < 120; ++i) {
+            world.tick(kDt);
+        }
+        const f64 gap = worstGap(world, hw, world, hl);
+        CHECK_MSG(gap >= 0.0 && gap < 0.1 && world.cpuSimulator(hw, 0)->aliveCount() > 100u, std::to_string(gap) + " cm");
+    }
+}
+
+TEST_CASE("B13: the particles are the same whatever is looked at") {
+    VfxEmitter e = cyntest::makePlacedEmitter(1);
+    VfxSystem sys("Seen");
+    sys.addEmitter(e);
+    VfxWorld near;
+    VfxWorld far;
+    const WorldPos at{0.0, 0.0, 0.0};
+    const VfxInstanceHandle a = near.spawn(sys, at);
+    const VfxInstanceHandle b = far.spawn(sys, at);
+    for (int i = 0; i < 60; ++i) {
+        far.setCamera(VfxCamera{.position = {i * 7.0e4, 0.0, i * -3.0e4}});
+        near.tick(kDt);
+        far.tick(kDt);
+    }
+    const f64 gap = worstGap(near, a, far, b);
+    CHECK_MSG(gap == 0.0, std::to_string(gap) + " cm");
+}
+
+TEST_CASE("B13: the origin follows an effect that travels, the particles stay where they were born") {
+    // One particle per step, that never moves.
+    VfxSystem sys("Trail");
+    for (const SimTarget target : {SimTarget::Cpu, SimTarget::Gpu}) {
+        VfxEmitter e;
+        e.name = target == SimTarget::Cpu ? "Cpu" : "Gpu";
+        e.space = SimSpace::World;
+        e.target = target;
+        e.capacity = 256;
+        e.add(SpawnRate{60.0f});
+        e.add(InitLifetime{100.0f, 100.0f});
+        ignoreCamera(e);
+        sys.addEmitter(e);
+    }
+    const auto place = [](int tick) { return WorldPos{3.0e8, 5000.0 * tick, -1.0e8}; };
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(sys, place(0));
+    const VfxInstanceHandle idle = world.spawn(sys, {});
+    WorldPos gpuOrigin{};
+    for (int i = 0; i < 100; ++i) {
+        CHECK(world.setPosition(h, place(i)));
+        world.tick(kDt);
+        for (const GpuEmitterFrame& f : world.gpuFrames()) {
+            if (f.instance != h) {
+                continue;
+            }
+            // The step tells by how much its particles have to move, and where the new ones appear.
+            const gpu::float4 s = f.constants.originShift;
+            if (i > 0) {
+                CHECK(cyskalyr::distance(cyskalyr::toWorld({s.x, s.y, s.z}, gpuOrigin), f.simOrigin) == 0.0);
+            }
+            gpuOrigin = f.simOrigin;
+            const gpu::float4 o = f.constants.emitterOrigin;
+            CHECK(cyskalyr::distance(cyskalyr::toWorld({o.x, o.y, o.z}, f.simOrigin), place(i)) < 0.1);
+            CHECK(cyskalyr::length(Vec3{o.x, o.y, o.z}) < 210000.0f);
+        }
+    }
+    const CpuParticleSim& sim = *world.cpuSimulator(h, 0);
+    CHECK_MSG(sim.aliveCount() >= 98u, std::to_string(sim.aliveCount()));
+    f64 worst = 0.0;
+    for (u32 i = 0; i < sim.aliveCount(); ++i) {
+        const WorldPos at = cyskalyr::toWorld(sim.position(i), world.simulationOrigin(h, 0));
+        f64 closest = 1e300;
+        for (int t = 0; t < 100; ++t) {
+            closest = std::min(closest, cyskalyr::distance(at, place(t)));
+        }
+        worst = std::max(worst, closest);
+    }
+    CHECK_MSG(worst < 0.1, std::to_string(worst) + " cm");
+    CHECK(world.stats().rebases == 2u); // 5 km, moved every 2 048 m
+    CHECK(cyskalyr::distance(world.simulationOrigin(idle, 0), {}) == 0.0); // each effect has its own
+    // A place that is no place moves nothing.
+    CHECK(world.setPosition(h, {std::numeric_limits<f64>::quiet_NaN(), 0.0, 0.0}));
+    CHECK(world.setPosition(h, place(99)));
+    world.tick(kDt);
+    CHECK(sim.position(0).y == sim.position(0).y && world.stats().rebases == 2u);
 }
 
 CYN_TEST_MAIN("cynebyr_world")

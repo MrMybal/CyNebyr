@@ -381,7 +381,9 @@ TEST_CASE("Floating Origin: WorldSpace precision at 10^8 km matches a LocalSpace
     VfxSystem worldSys("World");
     worldSys.addEmitter(cyntest::makeBallisticEmitter(SimSpace::World));
 
-    VfxWorld world;
+    VfxWorldConfig shared;
+    shared.originPerInstance = false; // one origin, that follows the camera
+    VfxWorld world(shared);
     const VfxInstanceHandle hl = world.spawn(localSys, far);
     const VfxInstanceHandle hw = world.spawn(worldSys, far);
     world.setCamera(VfxCamera{.position = far + WorldPos{4000.0, 30000.0, 1000.0}});

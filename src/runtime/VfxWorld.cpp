@@ -36,6 +36,7 @@ struct VfxWorld::Instance {
     VfxInstanceHandle handle{};
     VfxSystem system;
     WorldPos position{};
+    WorldPos origin{}; // of its WorldSpace particles (VfxWorldConfig::originPerInstance)
     std::vector<EmitterRuntime> emitters;
     std::vector<std::unique_ptr<CpuFluidSim>> fluids; // nullptr for GPU fluids
     std::vector<f32> fluidTime;
@@ -69,6 +70,36 @@ const VfxWorld::Instance* VfxWorld::find(VfxInstanceHandle h) const noexcept {
     return const_cast<VfxWorld*>(this)->find(h);
 }
 
+// `current`, or a better origin for what is at `place` when it is too far.
+WorldPos VfxWorld::originNear(const WorldPos& place, const WorldPos& current) const noexcept {
+    const f64 away = cyskalyr::distance(place, current);
+    if (!std::isfinite(away) || away <= config_.rebaseDistance) {
+        return current;
+    }
+    return config_.rebaseSnap > 0.0 ? cyskalyr::snapOrigin(place, config_.rebaseSnap) : place;
+}
+
+const WorldPos& VfxWorld::worldSpaceOrigin(const Instance& inst) const noexcept {
+    return config_.originPerInstance ? inst.origin : origin_;
+}
+
+// The origin of an instance goes with it when it is far, its particles staying in place.
+void VfxWorld::followInstance(Instance& inst) noexcept {
+    const WorldPos next = originNear(inst.position, inst.origin);
+    if (!config_.originPerInstance || next == inst.origin) {
+        return;
+    }
+    // Both origins are multiples of the snap step -> the float delta is exact.
+    const Vec3 delta = cyskalyr::toCameraRelative(next, inst.origin);
+    inst.origin = next;
+    ++stats_.rebases;
+    for (u32 i = 0; i < inst.emitters.size(); ++i) {
+        if (inst.system.emitters()[i].space == SimSpace::World) {
+            inst.emitters[i].pendingShift += delta;
+        }
+    }
+}
+
 VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position, Status* status) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.spawn");
     auto refuse = [status](Status why) {
@@ -98,6 +129,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     inst.alive = true;
     inst.system = system;
     inst.position = position;
+    inst.origin = originNear(position, {});
     inst.emitters.clear();
     inst.emitters.resize(inst.system.emitters().size());
     inst.fluids.clear();
@@ -125,7 +157,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
         const VfxEmitter& e = inst.system.emitters()[i];
         EmitterRuntime& rt = inst.emitters[i];
         rt.cpu = e.target == SimTarget::Cpu;
-        rt.info.simOrigin = e.space == SimSpace::World ? origin_ : position;
+        rt.info.simOrigin = e.space == SimSpace::World ? worldSpaceOrigin(inst) : position;
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {
             rt.parentIndex = inst.system.emitterIndex(sfe->sourceEmitter);
             rt.eventReserve = sfe->maxSpawnsPerFrame;
@@ -191,6 +223,7 @@ bool VfxWorld::setPosition(VfxInstanceHandle h, const WorldPos& position) {
         return false;
     }
     inst->position = position;
+    followInstance(*inst);
     return true;
 }
 
@@ -224,9 +257,11 @@ void VfxWorld::rebaseOrigin(const WorldPos& newOriginRaw) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.rebaseOrigin");
     const WorldPos newOrigin =
         config_.rebaseSnap > 0.0 ? cyskalyr::snapOrigin(newOriginRaw, config_.rebaseSnap) : newOriginRaw;
-    // Both origins are multiples of the snap step -> the float delta is exact.
     const Vec3 delta = cyskalyr::toCameraRelative(newOrigin, origin_);
     origin_ = newOrigin;
+    if (config_.originPerInstance) {
+        return; // no particle is relative to it
+    }
     ++stats_.rebases;
     for (auto& inst : instances_) {
         if (!inst->alive) {
@@ -492,7 +527,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         }
     }
 
-    info.simOrigin = e.space == SimSpace::World ? origin_ : inst.position;
+    info.simOrigin = e.space == SimSpace::World ? worldSpaceOrigin(inst) : inst.position;
 
     // ---- timeline ----
     const u32 spawnCount = advanceSpawnTimeline(e, rt.spawn, stepDt, info.rateScale);
@@ -501,7 +536,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     const u32 eventBase = rt.spawn.nextParticleId;
     rt.spawn.nextParticleId += rt.eventReserve;
 
-    const Vec3 systemToSim = e.space == SimSpace::World ? cyskalyr::toCameraRelative(inst.position, origin_) : Vec3{};
+    const Vec3 systemToSim = e.space == SimSpace::World ? cyskalyr::toCameraRelative(inst.position, info.simOrigin) : Vec3{};
     const Vec3 spawnOrigin = systemToSim + e.localOffset;
     const Vec3 shift = rt.pendingShift;
     rt.pendingShift = {};

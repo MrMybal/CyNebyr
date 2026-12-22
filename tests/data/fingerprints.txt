@@ -37,11 +37,11 @@ world.smokeAndFire.particles             cf134112b66a9652 alive=599 rebases=0 cu
 world.smokeAndFire.origins               3ecb33e15783bec5 
 world.smokeAndFire.fluids                04d1a023dab44ac8 
 world.smokeAndFire.events                cbf29ce484222325 
-world.lwc.far.particles                  db6e51aa6d094611 alive=500 rebases=3 culled=0 eventsForwarded=0 events=0
-world.lwc.far.origins                    8e24e4f4ffc5cbbd 
+world.lwc.far.particles                  85f1f47ec1ae29df alive=500 rebases=0 culled=0 eventsForwarded=0 events=0
+world.lwc.far.origins                    c7ea7b6d3bb994c6 
 world.lwc.far.fluids                     cbf29ce484222325 
 world.lwc.far.events                     cbf29ce484222325 
-world.lwc.far.local.particles            5ed3be198764262b alive=500 rebases=3 culled=0 eventsForwarded=0 events=0
+world.lwc.far.local.particles            5ed3be198764262b alive=500 rebases=0 culled=0 eventsForwarded=0 events=0
 world.lwc.far.local.origins              43524c980cfff4a7 
 world.lwc.far.local.fluids               cbf29ce484222325 
 world.lwc.far.local.events               cbf29ce484222325 

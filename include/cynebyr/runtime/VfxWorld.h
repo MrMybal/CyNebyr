@@ -3,7 +3,7 @@
 // VfxWorld: main runtime facade.
 //   * instances of VfxSystem placed with LWC double positions (WorldPos);
 //   * Floating Origin: WorldSpace particles live relative to a double-precision origin that is
-//     rebased (snapped to a power-of-two grid -> exact float deltas) when the camera moves away;
+//     rebased (snapped to a coarse grid -> exact float deltas) when their instance moves away from it;
 //   * LocalSpace particles stay centred on their instance (always near 0,0,0 in float);
 //   * LOD by camera distance (spawn-rate scaling, collision / 3D fluid disable), frustum culling
 //     (Pause / TickLowRate / Kill) and global CPU / GPU particle budgets;
@@ -29,7 +29,11 @@ struct VfxCamera {
 };
 
 struct VfxWorldConfig {
-    cysokl::f64 rebaseDistance = 204800.0; // rebase the floating origin when the camera is farther (cm)
+    // The WorldSpace particles of an instance live relative to an origin of its own, that follows the instance: no
+    // camera is needed, and the particles are the same whatever is looked at. false: a single origin for all the
+    // instances, moved by setCamera() and rebaseOrigin() (precise near the camera only).
+    bool originPerInstance = true;
+    cysokl::f64 rebaseDistance = 204800.0; // move the origin when the instance (or the camera) is farther (cm)
     cysokl::f64 rebaseSnap = 6400.0;       // origin snapped to multiples of this (cm; integers -> exact deltas)
     cysokl::u32 maxCpuParticles = 2000000;
     cysokl::u32 maxGpuParticles = 16000000;
@@ -85,7 +89,7 @@ struct VfxWorldStats {
     cysokl::u32 gpuEmitters = 0;
     cysokl::u32 cpuAlive = 0;
     cysokl::u32 culledEmitters = 0;
-    cysokl::u32 rebases = 0;
+    cysokl::u32 rebases = 0; // moves of an origin that particles were relative to, since the start
     cysokl::u32 eventsForwarded = 0;
     cysokl::u64 droppedGpuFrames = 0; // GPU steps given up, no consumer having run them in time
 };
@@ -107,8 +111,10 @@ public:
     [[nodiscard]] VfxSystem* system(VfxInstanceHandle h) noexcept;
     [[nodiscard]] const VfxSystem* system(VfxInstanceHandle h) const noexcept;
 
-    // May rebase the floating origin (WorldSpace particles are shifted at the next tick).
+    // LOD, culling and the camera-relative data of the GPU steps.
     void setCamera(const VfxCamera& camera);
+    // Moves floatingOrigin(), as setCamera() does when the camera is far from it. No particle depends on it, unless
+    // VfxWorldConfig::originPerInstance is false: the WorldSpace ones are then shifted at the next tick.
     void rebaseOrigin(const cyskalyr::DVec3& newOrigin);
     // Steps every effect, then delivers their events to VfxWorldConfig::events, on this thread, in the order
     // of the instances and of their emitters. The sink may spawn, destroy, move... any effect: a new one
@@ -116,6 +122,7 @@ public:
     void tick(cysokl::f32 dt);
 
     [[nodiscard]] const VfxWorldConfig& config() const noexcept { return config_; }
+    // Follows the camera. The particles are relative to simulationOrigin(), not to it.
     [[nodiscard]] const cyskalyr::DVec3& floatingOrigin() const noexcept { return origin_; }
     [[nodiscard]] const VfxCamera& camera() const noexcept { return camera_; }
     // Steps for the GPU backend, the oldest first. By default those of the last tick, replaced by the next
@@ -133,7 +140,7 @@ public:
     [[nodiscard]] const CpuParticleSim* cpuSimulator(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
     [[nodiscard]] EmitterRuntimeInfo emitterInfo(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
     // Absolute position of the origin of the particles as they are now: the instance for a Local emitter, the
-    // floating origin of its last step for a World one (it moves at the next step after a rebase).
+    // origin of its last step for a World one (after a rebase, it moves at the next step).
     [[nodiscard]] cyskalyr::DVec3 simulationOrigin(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
     void bindVelocityField(VfxInstanceHandle h, cysokl::u32 emitterIndex, const IVfxVelocityField* field) noexcept;
     [[nodiscard]] cyskalyr::DVec3 instancePosition(VfxInstanceHandle h) const noexcept;
@@ -144,6 +151,9 @@ private:
     struct Instance;
     [[nodiscard]] Instance* find(VfxInstanceHandle h) noexcept;
     [[nodiscard]] const Instance* find(VfxInstanceHandle h) const noexcept;
+    [[nodiscard]] cyskalyr::DVec3 originNear(const cyskalyr::DVec3& place, const cyskalyr::DVec3& current) const noexcept;
+    [[nodiscard]] const cyskalyr::DVec3& worldSpaceOrigin(const Instance& inst) const noexcept;
+    void followInstance(Instance& inst) noexcept;
     void deliverEvents();
     void dropGpuFrames(cysokl::u64 upToTick);
     void tickEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);

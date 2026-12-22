@@ -104,6 +104,13 @@ ces notes ne constituent pas un inventaire de chaque bug.
   (`worldToSim`, `systemToSim`), nouveau `CpuStepContext::systemToSim` ;
   `IVfxVelocityField::sampleVelocity` reçoit une position relative à l'effet (sans changement pour
   les émetteurs « locaux »). Les shaders générés sont à recompiler. (B12)
+- Chaque exemplaire d'un effet a sa propre origine mobile, qui le suit (`spawn`, `setPosition`) :
+  loin de l'origine absolue, les émetteurs « monde » sont précis sans caméra, par exemple sur un
+  serveur, et leurs particules sont les mêmes quel que soit le point de vue. **Changement de
+  comportement :** `setCamera` et `rebaseOrigin` ne déplacent plus de particules, `floatingOrigin()`
+  n'est plus leur référence (lire `simulationOrigin()`, comme avant), et `VfxWorldStats::rebases`
+  compte les déplacements des origines des exemplaires. `VfxWorldConfig::originPerInstance = false`
+  rend l'origine unique qui suit la caméra. (B13)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

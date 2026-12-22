@@ -58,16 +58,19 @@ GPU → CPU: the backend copies each frame's event buffer into one of N host-vis
 ## LWC, floating origin, LOD
 
 * Instances are placed with `cyskalyr::DVec3` (double, cm). LocalSpace particles stay relative to their
-  instance; WorldSpace particles live relative to the world floating origin.
+  instance; WorldSpace particles live relative to a floating origin.
 * The places the modules hold (vortex centre, attractor, vector field bounds, kill box, collision plane)
   are relative to the effect for a LocalSpace emitter and absolute for a WorldSpace one: they are brought to
   the current origin at every step, on the CPU (f64) and in the generated shaders
   (`GpuFrameConstants::worldToSim`). Fluid grids and bound velocity fields are around the effect for both
   (`systemToSim`).
-* `VfxWorld::setCamera()` rebases the origin when the camera is farther than `rebaseDistance`
-  (204800 cm = 2048 m); the origin is snapped to a 6400 cm (64 m) grid (`cyskalyr::snapOrigin`):
-  origins are whole centimetres, so the f32 shift between two of them is exact.
-  Measured: 0.018 cm error at 1.25·10⁸ km from the absolute origin (camera nearby).
+* Each instance has its own origin, moved by `spawn()` and `setPosition()` when the instance is farther
+  than `rebaseDistance` (204800 cm = 2048 m) from it; no camera is needed (dedicated server) and the
+  particles are the same whatever is looked at. The origin is snapped to a 6400 cm (64 m) grid
+  (`cyskalyr::snapOrigin`): origins are whole centimetres, so the f32 shift between two of them is exact.
+  With `VfxWorldConfig::originPerInstance = false` a single origin follows the camera instead
+  (`setCamera()`, `rebaseOrigin()`): precise near the camera only.
+  Read `simulationOrigin()` to place particles, not `floatingOrigin()`.
 * LOD: 4 levels by distance (spawn-rate multipliers), collisions disabled beyond
   `disableCollisionDistance`, 3D fluids paused beyond `disableFluid3DDistance`, culling by distance
   or frustum with `Pause`, `TickLowRate` or `Kill`; global CPU / GPU particle budgets.

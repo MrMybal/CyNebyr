@@ -467,7 +467,9 @@ TEST_CASE("B12: placed modules of a World emitter, CPU == GPU while the origin m
         VfxSystem gpuSys("Gpu");
         gpuSys.addEmitter(cyntest::makePlacedEmitter(which, SimTarget::Gpu));
         VfxWorld still; // CPU, origin never moved: where the particles have to be
-        VfxWorld moving;
+        VfxWorldConfig shared;
+        shared.originPerInstance = false; // moved by the camera
+        VfxWorld moving(shared);
         const VfxInstanceHandle hc = still.spawn(cpuSys, {});
         const VfxInstanceHandle hg = moving.spawn(gpuSys, {});
         GpuEmitterSimulation sim;

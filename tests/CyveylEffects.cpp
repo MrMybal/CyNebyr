@@ -663,8 +663,10 @@ TEST_CASE("B9: every tick between two frames is run") {
     sparks.target = SimTarget::Cpu;
     reference.addEmitter(still);
     reference.addEmitter(sparks);
-    VfxWorld world;
-    VfxWorld cpu;
+    VfxWorldConfig shared;
+    shared.originPerInstance = false; // moved by the camera
+    VfxWorld world(shared);
+    VfxWorld cpu(shared);
     CyveylVfxExtension ext(world, Host::config());
     host.attach(ext);
     const VfxInstanceHandle h = world.spawn(sys, {});

@@ -92,6 +92,13 @@ a bug-by-bug inventory.
   `GpuFrameConstants` grows to 256 bytes (`worldToSim`, `systemToSim`), new
   `CpuStepContext::systemToSim`; `IVfxVelocityField::sampleVelocity` receives a position relative to
   the effect (unchanged for Local emitters). Generated shaders have to be compiled again. (B12)
+- Every effect instance has its own floating origin, that follows it (`spawn`, `setPosition`): far
+  from the absolute origin the World emitters are precise without any camera, on a server for
+  instance, and their particles are the same whatever is looked at. **Behaviour change:**
+  `setCamera` and `rebaseOrigin` no longer move particles, `floatingOrigin()` is no longer what they
+  are relative to (read `simulationOrigin()`, as before), and `VfxWorldStats::rebases` counts the
+  moves of the instances' origins. `VfxWorldConfig::originPerInstance = false` gives the single
+  origin that follows the camera back. (B13)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
