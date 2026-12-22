@@ -493,6 +493,9 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     }
     s.line("p.position = simPosition;");
     s.line("p.velocity = cynPlacedModules() ? simVelocity + cynToWorld(p.velocity - formerVelocity) : p.velocity;");
+    if (e.graph.hasType(ModuleType::RayQueryCollision)) {
+        s.line("float3 from = p.position;");
+    }
     s.line("p.position = float3(p.position.x + p.velocity.x * dt, p.position.y + p.velocity.y * dt, p.position.z + p.velocity.z * dt);");
     bool anyCollision = false;
     for (const u32 i : order) {
@@ -525,7 +528,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
                        P.f("radius") + " * cynScale(), col);");
                 break;
             case ModuleType::RayQueryCollision:
-                s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_TLAS_VALID) != 0u) cynRayQueryCollide(p.position, p.velocity, dt, " +
+                s.line("if ((gFrame.emitter.z & CYN_FRAME_FLAG_TLAS_VALID) != 0u) cynRayQueryCollide(p.position, from, p.velocity, " +
                        P.f("radius") + " * cynScale(), " + P.f("restitution") + ", " + P.f("friction") + ", col);");
                 break;
             default: break;

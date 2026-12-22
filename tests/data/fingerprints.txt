@@ -56,8 +56,8 @@ codegen.trail.packedParams               ba5a5f75c42bd785 params=20 aux=1
 codegen.trail.slang.descriptorSets       871da1e13fc0a62a ok=1 bytes=8712 topology=746c502616a14367 entryPoints=8
 codegen.trail.slang.cyveylBindless       1324a70fc474f697 ok=1 bytes=8712 topology=746c502616a14367 entryPoints=8
 codegen.debris.packedParams              1503bc383d11410c params=36 aux=1
-codegen.debris.slang.descriptorSets      0b3d901ae5f78964 ok=1 bytes=10064 topology=33635fb706f1f63b entryPoints=9
-codegen.debris.slang.cyveylBindless      a3a26c97803243c1 ok=1 bytes=10064 topology=33635fb706f1f63b entryPoints=9
+codegen.debris.slang.descriptorSets      bbe026c3acff0eb6 ok=1 bytes=10096 topology=33635fb706f1f63b entryPoints=9
+codegen.debris.slang.cyveylBindless      7e85c41d34c6a197 ok=1 bytes=10096 topology=33635fb706f1f63b entryPoints=9
 codegen.aux.packedParams                 3acdadfdc32b886b params=16 aux=73
 codegen.aux.slang.descriptorSets         79d65c93569c04fb ok=1 bytes=7154 topology=63e305b25b528879 entryPoints=7
 codegen.aux.slang.cyveylBindless         46ed6fa62ddbc952 ok=1 bytes=7154 topology=63e305b25b528879 entryPoints=7

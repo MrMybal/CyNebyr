@@ -191,19 +191,18 @@ float3 cynHitNormal(RayDesc ray, float t, uint instance, uint geometry, uint pri
     return dot(n, dir) > 0.0 ? -n : n;
 }
 
-// Sweeps the segment travelled this frame against the TLAS: nearest hit, answered like the CPU does with
+// Sweeps the segment travelled this frame, since `from`, against the TLAS: nearest hit, answered like the CPU does with
 // IVfxPhysicsCollision (sphere put on the surface, velocity reflected on its normal).
-void cynRayQueryCollide(inout float3 p, inout float3 v, float dt, float radius, float restitution, float friction,
+void cynRayQueryCollide(inout float3 p, float3 from, inout float3 v, float radius, float restitution, float friction,
                         inout CynCollision col)
 {
-    float3 camRel = p + gFrame.simToCamera.xyz;
-    float3 travel = v * dt;
+    float3 travel = p - from; // not v * dt: a plane may have turned the particle back
     float dist = length(travel);
     if (dist <= 1e-6)
         return;
     float3 dir = travel / dist;
     RayDesc ray;
-    ray.Origin = camRel - travel;
+    ray.Origin = from + gFrame.simToCamera.xyz;
     ray.Direction = dir;
     ray.TMin = 0.0;
     ray.TMax = dist + radius;

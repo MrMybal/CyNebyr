@@ -625,4 +625,73 @@ TEST_CASE("B24: the events of several GPU frames come in the order of the frames
     }
 }
 
+// B25: the way of a particle was worked out from its speed, already turned by the plane it had just met.
+namespace {
+
+// A wall across +X, that stands on the ground (z >= 0), and the segments it was asked about.
+struct Wall final : IVfxPhysicsCollision {
+    f32 x = 50.0f;
+    std::vector<VfxCollisionQuery> asked;
+
+    void sweepParticles(std::span<const VfxCollisionQuery> queries, std::span<VfxCollisionHit> hits, const WorldPos&) override {
+        for (std::size_t i = 0; i < queries.size(); ++i) {
+            const VfxCollisionQuery& q = queries[i];
+            asked.push_back(q);
+            if (q.start.x > x || q.end.x <= x) {
+                continue;
+            }
+            const f32 t = (x - q.start.x) / (q.end.x - q.start.x);
+            const Vec3 at = q.start + (q.end - q.start) * t;
+            if (at.z >= 0.0f) {
+                hits[i].hit = 1;
+                hits[i].fraction = t;
+                hits[i].position = at;
+                hits[i].normal = {-1.0f, 0.0f, 0.0f};
+            }
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("B25: a particle that bounces on a plane is swept from where it was") {
+    VfxEmitter e;
+    e.name = "Bounce";
+    e.capacity = 1024;
+    e.add(SpawnBurst{0.0f, 500u, 0.0f, 1u});
+    e.add(InitBox{{0.0f, 0.0f, 40.0f}, {20.0f, 20.0f, 30.0f}});
+    e.add(InitVelocity{{900.0f, 0.0f, -900.0f}, {300.0f, 0.0f, 300.0f}});
+    e.add(InitLifetime{100.0f, 100.0f});
+    e.add(PlaneCollision{{0.0f, 0.0f, 1.0f}, 0.0f, 0.8f, 0.0f, 0.0f});
+    e.add(PhysicsCollision{0.5f, 0.0f, 0.0f, 0xFFFFFFFFu});
+    Wall wall;
+    CpuParticleSim sim;
+    CpuSimConfig cfg;
+    cfg.physics = &wall;
+    CHECK(sim.initialize(e, cfg).isOk());
+    std::vector<Vec3> before;
+    u32 wrongStarts = 0;
+    for (u32 f = 0; f < 30; ++f) {
+        CpuStepContext ctx;
+        ctx.tick = f;
+        ctx.spawnCount = f == 0 ? 500u : 0u;
+        before.clear();
+        for (u32 i = 0; i < sim.aliveCount(); ++i) {
+            before.push_back(sim.position(i));
+        }
+        wall.asked.clear();
+        sim.step(ctx);
+        CHECK(wall.asked.size() == before.size());
+        for (std::size_t i = 0; i < wall.asked.size() && i < before.size(); ++i) {
+            wrongStarts += cyskalyr::length(wall.asked[i].start - before[i]) > 0.01f ? 1u : 0u;
+        }
+    }
+    CHECK_MSG(wrongStarts == 0u, std::to_string(wrongStarts));
+    u32 through = 0;
+    for (u32 i = 0; i < sim.aliveCount(); ++i) {
+        through += sim.position(i).x > wall.x + 0.01f ? 1u : 0u;
+    }
+    CHECK_MSG(through == 0u, std::to_string(through) + " particles of 500 went through the wall");
+}
+
 CYN_TEST_MAIN("cynebyr_cpu_sim_simd")

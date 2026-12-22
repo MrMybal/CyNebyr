@@ -842,6 +842,49 @@ TEST_CASE("B10: particles bounce on the surface the ray met, at the nearest hit"
     host.setTriangles({});
 }
 
+// B25: the ray started from where the speed, already turned by a plane, seemed to come from: under the ground.
+TEST_CASE("B25: a particle that bounces on a plane is stopped by a wall of the scene") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    if (!host.device().capabilities().hasRayQuery) {
+        std::printf("    no ray query on this device\n");
+        return;
+    }
+    const f32 wall = 40.0f; // across +X, standing on the ground at z = 0
+    const auto at = [&](f32 y, f32 z) { return Vec3{300.0f + wall, y, z}; }; // relative to kEye
+    host.setTriangles({at(-500.0f, 0.0f), at(500.0f, 0.0f), at(-500.0f, 900.0f), at(500.0f, 900.0f), at(-500.0f, 900.0f), at(500.0f, 0.0f)});
+    u32 through = 0;
+    for (u32 k = 0; k < 8; ++k) { // heights: the bounce comes before the wall, with it or after it
+        VfxEmitter e;
+        e.name = "Bounce";
+        e.target = SimTarget::Gpu;
+        e.capacity = 16;
+        e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
+        e.add(InitSphere{{0.0f, 0.0f, 2.0f + 5.0f * static_cast<f32>(k)}, 0.0f, 0u, 0.0f, 0.0f});
+        e.add(InitVelocity{{1500.0f, 0.0f, -1200.0f}, {}});
+        e.add(InitLifetime{100.0f, 100.0f});
+        e.add(PlaneCollision{{0.0f, 0.0f, 1.0f}, 0.0f, 0.9f, 0.0f, 0.0f});
+        e.add(RayQueryCollision{0.5f, 0.0f, 0.0f});
+        e.add(BindLight{});
+        VfxSystem sys("Bounce");
+        sys.addEmitter(e);
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        for (int i = 0; i < 8; ++i) {
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        const f32 x = readVec4(ext.lightBuffer(h, 0))[0].x - 300.0f;
+        through += x > wall + 0.1f ? 1u : 0u;
+    }
+    CHECK_MSG(through == 0u, std::to_string(through) + " of 8 went through the wall");
+    host.setTriangles({});
+}
+
 // ---------------------------------------------------------------------------------------------
 // B11: the name of the emitter was part of the file names and of the command line of the compiler.
 TEST_CASE("B11: any emitter name can be compiled and drawn") {

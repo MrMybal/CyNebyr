@@ -212,6 +212,12 @@ ces notes ne constituent pas un inventaire de chaque bug.
   réglages d'un fluide dont on change les dimensions sont   maintenant suivis.
 - `EventReadbackRing::drain()` livre les images en attente dans leur ordre (B24) : quand deux
   étaient prêtes, la plus   récente pouvait sortir la première.
+- Après un rebond sur un `PlaneCollision`, le trajet d'une particule est toujours suivi depuis
+  l'endroit où elle était   avant le pas (B25), pour `IVfxPhysicsCollision` sur le processeur et
+  pour `RayQueryCollision` sur la carte. Il était   recalculé avec la vitesse d'après le rebond,
+  donc depuis le dessous du plan : 108 particules sur 500 traversaient un   mur posé sur le sol.
+  `cynRayQueryCollide()` prend cette position à la place de la durée du pas, et le code généré des
+  émetteurs qui ont un `RayQueryCollision` change.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

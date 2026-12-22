@@ -472,7 +472,6 @@ void CpuParticleSim::physicsRange(const CpuStepContext& ctx, const VfxModule& mo
     for (u32 i = b; i < e; ++i) {
         VfxCollisionQuery& q = queries_[i];
         q.end = {px[i], py[i], pz[i]};
-        q.start = {px[i] - vx[i] * ctx.dt, py[i] - vy[i] * ctx.dt, pz[i] - vz[i] * ctx.dt};
         q.radius = radius;
         q.mask = mask;
         hits_[i] = VfxCollisionHit{};
@@ -682,6 +681,11 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
     const WorldPos worldOrigin = world ? ctx.simOrigin : WorldPos{};
     const Vec3 toSim = cyskalyr::toCameraRelative(WorldPos{}, worldOrigin);
 
+    if (ctx.collisionsEnabled && config_.physics != nullptr && queries_.size() != 0) {
+        for (u32 i = 0; i < n; ++i) { // where physicsRange() sweeps from, whatever the planes do in between
+            queries_[b + i].start = {px[i], py[i], pz[i]};
+        }
+    }
     k.integrate(P, vx, vy, vz, dt, n);
 
     if (ctx.collisionsEnabled) {

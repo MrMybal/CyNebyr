@@ -195,6 +195,12 @@ a bug-by-bug inventory.
   change. The other settings of a fluid   whose dimensions are changed are now followed.
 - `EventReadbackRing::drain()` delivers the frames that wait in their order (B24): when two were
   ready, the newest could   come first.
+- After a bounce on a `PlaneCollision`, the way of a particle is still followed from where it was
+  before the step (B25),   for `IVfxPhysicsCollision` on the CPU and for `RayQueryCollision` on the
+  GPU. It was worked out from the speed after   the bounce, hence from under the plane: 108
+  particles of 500 went through a wall standing on the ground.   `cynRayQueryCollide()` takes this
+  position instead of the duration of the step, and the generated code of the emitters   that have a
+  `RayQueryCollision` changes.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 
