@@ -82,6 +82,11 @@ ces notes ne constituent pas un inventaire de chaque bug.
 - `VfxWorld::simulationOrigin()` et `EmitterRuntimeInfo::simOrigin` donnent l'origine à laquelle les
   particules se rapportent maintenant : entre un changement d'origine et le pas suivant, ils
   renvoyaient déjà la nouvelle, trop tôt. (B9)
+- Les collisions par lancer de rayon (`RayQueryCollision` sur la carte graphique) rebondissent selon
+  la vraie normale du triangle touché, et sur le plus proche : les particules repartaient d'où elles
+  venaient, parfois à cause d'un triangle caché. Position au contact comme côté processeur : la
+  sphère est posée sur la surface selon cette normale. Les shaders générés sont à recompiler
+  (l'extension le fait). (B10)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

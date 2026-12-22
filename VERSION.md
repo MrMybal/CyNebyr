@@ -73,6 +73,10 @@ a bug-by-bug inventory.
 - `VfxWorld::simulationOrigin()` and `EmitterRuntimeInfo::simOrigin` give the origin the particles
   are relative to now: between a rebase and the next step they used to return the new origin, too
   early. (B9)
+- Ray query collisions (`RayQueryCollision` on the GPU) bounce on the real normal of the triangle
+  they meet, and on the nearest one: particles used to go back where they came from, sometimes from
+  a hidden triangle. Contact position as on the CPU: the sphere is put on the surface along that
+  normal. Generated shaders have to be compiled again (done by the extension). (B10)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

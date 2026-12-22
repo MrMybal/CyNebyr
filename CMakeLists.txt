@@ -353,6 +353,8 @@ if(CYNEBYR_BUILD_TESTS)
         cynebyr_add_test(cynebyr_cyveyl_effects tests/CyveylEffects.cpp CyNebyr::CyveylExtension)
         set_tests_properties(cynebyr_cyveyl_effects PROPERTIES
             ENVIRONMENT "${_cyn_cyveyl_env};CYNEBYR_CYVEYL_CACHE=${CMAKE_CURRENT_BINARY_DIR}/cyveyl_effects_cache" TIMEOUT 1800)
+        # Two processes that compile with Cyveyl at the same time fight over its temporary files.
+        set_tests_properties(cynebyr_cyveyl_integration cynebyr_cyveyl_effects PROPERTIES RESOURCE_LOCK cyveyl_slangc)
     endif()
 endif()
 

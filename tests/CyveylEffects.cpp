@@ -97,6 +97,8 @@ public:
         bb.frameSlot = frame_ % kFramesInFlight;
         bb.device = device_.get();
         bb.shaderSystem = shaders_.get();
+        bb.tlasHandle = tlas_;
+        bb.tlasBindlessIndex = tlas_.valid() ? device_->getAccelerationStructureBindlessIndex(tlas_) : cv::kInvalidBindlessIndex;
         cv::renderer::CameraUniformsSnapshot& cu = bb.cameraUniforms;
         cu.worldPosition = eye;
         cu.prevWorldPosition = eye;
@@ -156,10 +158,53 @@ public:
         return sum;
     }
 
+    // The triangles seen by the ray queries of the next frames, given relative to kEye (none: removed).
+    void setTriangles(const std::vector<Vec3>& corners) {
+        namespace rhi = cv::rhi;
+        (void)device_->waitIdle();
+        if (tlas_.valid()) {
+            device_->destroyAccelerationStructure(tlas_);
+            device_->destroyAccelerationStructure(blas_);
+            device_->destroyBuffer(corners_);
+            device_->destroyBuffer(indices_);
+            tlas_ = {};
+        }
+        if (corners.empty()) {
+            return;
+        }
+        std::vector<u32> indices(corners.size());
+        for (u32 i = 0; i < indices.size(); ++i) {
+            indices[i] = i;
+        }
+        rhi::BufferDesc bd{};
+        bd.usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst | rhi::BufferUsage::ShaderDeviceAddress |
+                   rhi::BufferUsage::AccelerationStructureBuildInput;
+        bd.size = corners.size() * sizeof(Vec3);
+        corners_ = device_->createBuffer(bd).takeValue();
+        CHECK(device_->uploadBuffer(corners_, corners.data(), bd.size).isOk());
+        bd.size = indices.size() * sizeof(u32);
+        indices_ = device_->createBuffer(bd).takeValue();
+        CHECK(device_->uploadBuffer(indices_, indices.data(), bd.size).isOk());
+        rhi::BlasGeometryInput g{};
+        g.vertexBuffer = corners_;
+        g.vertexCount = static_cast<u32>(corners.size());
+        g.vertexStride = sizeof(Vec3);
+        g.indexBuffer = indices_;
+        g.triangleCount = static_cast<u32>(corners.size() / 3);
+        rhi::BlasDesc blas{};
+        blas.geometries.push_back(g);
+        blas_ = device_->createBlas(blas).takeValue();
+        rhi::TlasDesc tlas{};
+        tlas.instances.push_back({});
+        tlas.instances[0].blas = blas_;
+        tlas_ = device_->createTlas(tlas).takeValue();
+    }
+
     void shutdown() {
         if (device_ == nullptr) {
             return;
         }
+        setTriangles({});
         device_->destroyTexture(hdr_);
         shaders_->clear();
         (void)device_->waitIdle();
@@ -200,6 +245,8 @@ private:
     std::unique_ptr<cv::shader::ShaderSystem> shaders_;
     cv::rhi::TextureDesc hdrDesc_{};
     cv::rhi::TextureHandle hdr_{};
+    cv::rhi::AccelerationStructureHandle tlas_{}, blas_{};
+    cv::rhi::BufferHandle corners_{}, indices_{};
     u32 frame_ = 0;
 };
 
@@ -664,6 +711,108 @@ TEST_CASE("B9: the steps of a frame that was given up are run by the next one") 
     CHECK(host.frame(ext, kEye, true).isOk());
     CHECK(host.frame(ext, kEye).isOk());
     CHECK_MSG(aliveOnGpu(ext, h) == 0u, std::to_string(aliveOnGpu(ext, h)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// B10: a ray query collision sent the particle back where it came from (normal = - direction) and took
+// any triangle met on the way.
+TEST_CASE("B10: particles bounce on the surface the ray met, at the nearest hit") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    if (!host.device().capabilities().hasRayQuery) {
+        std::printf("    no ray query on this device\n");
+        return;
+    }
+    struct Case {
+        const char* name;
+        Vec3 normal;
+        f32 cell;    // side of the squares of the ground (two triangles each)
+        Vec3 velocity;
+    };
+    for (const Case& k : {Case{"flat", {0.0f, 0.0f, 1.0f}, 400.0f, {0.0f, 150.0f, -200.0f}},
+                          Case{"slope", cyskalyr::normalize(Vec3{0.2f, -0.5f, 1.0f}), 400.0f, {30.0f, 150.0f, -200.0f}},
+                          Case{"fast", cyskalyr::normalize(Vec3{0.0f, 0.4f, 1.0f}), 400.0f, {0.0f, 900.0f, -3000.0f}},
+                          Case{"fine mesh", cyskalyr::normalize(Vec3{0.1f, 0.3f, 1.0f}), 7.0f, {-40.0f, 90.0f, -200.0f}},
+                          Case{"grazing", {0.0f, 0.0f, 1.0f}, 400.0f, {0.0f, 200.0f, -20.0f}}}) {
+        // Ground through (0, 0, -20), and others below that the nearest one hides.
+        std::vector<Vec3> corners;
+        const Vec3 side = cyskalyr::normalize(cyskalyr::cross(k.normal, Vec3{1.0f, 0.0f, 0.0f}));
+        const Vec3 front = cyskalyr::cross(side, k.normal);
+        const i32 cells = k.cell > 100.0f ? 1 : 24;
+        for (const f32 depth : {24.0f, 22.0f, 20.0f, 21.0f, 23.0f}) {
+            const Vec3 centre = Vec3{300.0f, 0.0f, -20.0f} - k.normal * (depth - 20.0f); // relative to kEye
+            auto corner = [&](i32 u, i32 v) {
+                return centre + front * ((static_cast<f32>(u) - 0.43f) * k.cell) + side * ((static_cast<f32>(v) - 0.39f) * k.cell);
+            };
+            for (i32 u = -cells; u < cells; ++u) {
+                for (i32 v = -cells; v < cells; ++v) {
+                    corners.insert(corners.end(), {corner(u, v), corner(u + 1, v), corner(u, v + 1)});
+                    corners.insert(corners.end(), {corner(u + 1, v + 1), corner(u, v + 1), corner(u + 1, v)});
+                }
+            }
+        }
+        host.setTriangles(corners);
+
+        // The same bounce on the CPU, against the plane of the ground.
+        VfxEmitter e;
+        e.name = "Bounce";
+        e.capacity = 16;
+        e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
+        e.add(InitSphere{{}, 0.0f, 0u, 0.0f, 0.0f});
+        e.add(InitVelocity{k.velocity, {}});
+        e.add(InitLifetime{100.0f, 100.0f});
+        VfxEmitter reference = e;
+        const f32 radius = 2.0f;
+        reference.add(PlaneCollision{k.normal, 20.0f * k.normal.z, 1.0f, 0.0f, radius});
+        e.target = SimTarget::Gpu;
+        e.add(RayQueryCollision{1.0f, 0.0f, radius});
+        e.add(BindLight{});
+        VfxSystem gpuSystem("Bounce");
+        gpuSystem.addEmitter(e);
+        VfxSystem cpuSystem("Bounce");
+        cpuSystem.addEmitter(reference);
+        VfxWorld world;
+        VfxWorld cpu;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle h = world.spawn(gpuSystem, {});
+        const VfxInstanceHandle c = cpu.spawn(cpuSystem, {});
+        bool bounced = false;
+        for (int i = 0; i < 90 && !bounced; ++i) {
+            world.tick(kDt);
+            cpu.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+            const Vec3 v = cpu.cpuSimulator(c, 0)->velocity(0);
+            bounced = cyskalyr::dot(v, k.normal) > 0.0f;
+        }
+        CHECK(bounced);
+        // A ray only meets a grazed ground once the centre of the particle reaches it: a few steps later.
+        for (int i = 0; i < 8; ++i) {
+            world.tick(kDt);
+            cpu.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        // Then four steps: the direction taken shows, wherever each path put the particle at the contact.
+        const Vec4 at = readVec4(ext.lightBuffer(h, 0))[0];
+        for (int i = 0; i < 4; ++i) {
+            world.tick(kDt);
+            cpu.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        const Vec4 after = readVec4(ext.lightBuffer(h, 0))[0];
+        const Vec3 velocity = Vec3{after.x - at.x, after.y - at.y, after.z - at.z} / (4.0f * kDt);
+        const Vec3 expected = cpu.cpuSimulator(c, 0)->velocity(0);
+        const f32 error = cyskalyr::length(velocity - expected) / cyskalyr::length(expected);
+        CHECK_MSG(error < 0.02f, std::string(k.name) + ": " + std::to_string(velocity.x) + " " + std::to_string(velocity.y) + " " +
+                                     std::to_string(velocity.z) + " for " + std::to_string(expected.x) + " " +
+                                     std::to_string(expected.y) + " " + std::to_string(expected.z));
+        // Kept on the right side of the first ground.
+        const f32 height = cyskalyr::dot(Vec3{at.x - 300.0f, at.y, at.z + 20.0f}, k.normal);
+        CHECK_MSG(height > radius * 0.9f, std::string(k.name) + ": " + std::to_string(height));
+    }
+    host.setTriangles({});
 }
 
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }

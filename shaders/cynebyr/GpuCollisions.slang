@@ -135,7 +135,60 @@ void cynDepthCollide(inout float3 p, inout float3 v, float dt, float restitution
 [[vk::binding(15, 0)]] RaytracingAccelerationStructure gTlas;
 #endif
 
-// Sweeps the segment travelled this frame against the TLAS (first hit, opaque).
+// Meets one given triangle again with a ray, whatever stands before it. Returns the distance, or -1.
+float cynRayMeetsTriangle(RayDesc ray, uint instance, uint geometry, uint primitive)
+{
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    q.TraceRayInline(gTlas, 0u, 0xFFu, ray);
+    while (q.Proceed())
+    {
+        if (q.CandidatePrimitiveIndex() == primitive && q.CandidateInstanceIndex() == instance &&
+            q.CandidateGeometryIndex() == geometry)
+            return q.CandidateTriangleRayT();
+    }
+    return -1.0;
+}
+
+// Normal of the triangle met at the distance t, on the side the ray comes from. The vertices cannot be read
+// from the acceleration structure (Cyveyl does not enable VK_KHR_ray_tracing_position_fetch): two parallel
+// rays that meet the same triangle give two more points of its plane.
+float3 cynHitNormal(RayDesc ray, float t, uint instance, uint geometry, uint primitive)
+{
+    float3 dir = ray.Direction;
+    float3 hit = ray.Origin + dir * t;
+    float3 axisA = cynNormalizeSafe(abs(dir.z) < 0.9 ? cross(dir, float3(0.0, 0.0, 1.0)) : cross(dir, float3(1.0, 0.0, 0.0)));
+    float3 axisB = cross(dir, axisA);
+    float3 edges[2];
+    for (uint axis = 0u; axis < 2u; ++axis)
+    {
+        float3 side = axis == 0u ? axisA : axisB;
+        // Wide for the precision of the positions first, then closer to stay on a small triangle.
+        float width = max(1.0, length(hit) * 2e-4);
+        bool found = false;
+        for (uint k = 0u; k < 8u && !found; ++k)
+        {
+            float offset = (k & 1u) == 0u ? width : 0.0 - width;
+            RayDesc near = ray;
+            near.Origin = ray.Origin + side * offset;
+            near.TMax = t + width * 1000.0; // up to a grazing ray
+            float nearT = cynRayMeetsTriangle(near, instance, geometry, primitive);
+            if (nearT >= 0.0)
+            {
+                edges[axis] = (near.Origin + dir * nearT - hit) / offset;
+                found = true;
+            }
+            if ((k & 1u) != 0u)
+                width = width * 0.125;
+        }
+        if (!found)
+            return -dir; // the very corner of a triangle
+    }
+    float3 n = cynNormalizeSafe(cross(edges[0], edges[1]));
+    return dot(n, dir) > 0.0 ? -n : n;
+}
+
+// Sweeps the segment travelled this frame against the TLAS: nearest hit, answered like the CPU does with
+// IVfxPhysicsCollision (sphere put on the surface, velocity reflected on its normal).
 void cynRayQueryCollide(inout float3 p, inout float3 v, float dt, float radius, float restitution, float friction,
                         inout CynCollision col)
 {
@@ -150,15 +203,15 @@ void cynRayQueryCollide(inout float3 p, inout float3 v, float dt, float radius, 
     ray.Direction = dir;
     ray.TMin = 0.0;
     ray.TMax = dist + radius;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     q.TraceRayInline(gTlas, 0u, 0xFFu, ray);
     q.Proceed();
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
         float t = q.CommittedRayT();
-        float3 hitCam = ray.Origin + dir * max(t - radius, 0.0);
-        p = hitCam - gFrame.simToCamera.xyz;
-        cynRespond(v, -dir, restitution, friction, col);
+        float3 n = cynHitNormal(ray, t, q.CommittedInstanceIndex(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
+        p = ray.Origin + dir * t + n * radius - gFrame.simToCamera.xyz;
+        cynRespond(v, n, restitution, friction, col);
     }
 }
 #endif
