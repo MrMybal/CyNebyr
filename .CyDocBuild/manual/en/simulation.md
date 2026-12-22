@@ -5,7 +5,7 @@ description: Choose an execution path, manage floating origins and route bounded
 section: Reference
 parent: overview
 order: 40
-revision: 2
+revision: 3
 ---
 
 ## Choose the target {#targets}
@@ -67,7 +67,9 @@ velocity, impact information and instance/system identifiers. Event modules limi
 their per-frame output. `SpawnFromEvents` links child emitters to a source emitter;
 GPU-to-GPU routing avoids a CPU readback.
 
-For GPU-to-CPU events, configure `EventReadbackRing`, submit completed backend
+The Cyveyl extension reads the events of Hybrid emitters back and gives them to
+`VfxWorld::postEvents()`: the next `tick()` delivers them, a few frames late. In your own
+backend, do the same or configure `EventReadbackRing`, submit completed backend
 copies, then drain the ring into the sink. With N slots, delivery is N−1 frames
 later; the budget retains the strongest impacts. The host manages GPU copies and
 synchronisation.

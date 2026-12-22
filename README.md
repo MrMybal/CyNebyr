@@ -27,7 +27,7 @@ rendering and optional physics, audio and ECS services.
 
 > **2.0.2 · Source distribution**
 >
-> The renderer extension requires Cyveyl 2.3. Read the
+> The renderer extension requires Cyveyl 2.7. Read the
 > [version notes and integration limits](VERSION.md) and the
 > [issue tracker](https://github.com/MrMybal/CyNebyr/issues).
 
@@ -36,7 +36,7 @@ rendering and optional physics, audio and ECS services.
 Create sparks, trails, event-driven secondary emitters and volumetric effects.
 `VfxWorld` manages timelines, large-world positions, floating origins, LOD and
 budgets. Use the CPU simulator, connect a GPU backend or enable the Cyveyl extension
-to draw sprites and volumes. This repository provides a library and examples,
+to draw sprites, ribbons, meshes and volumes. This repository provides a library and examples,
 without a standalone graphical editor.
 
 ## Features
@@ -111,7 +111,7 @@ Vulkan 1.3; `CYNEBYR_VK_LAYER_PATH` selects validation layers and
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Measurement executable |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Examples |
 | `CYNEBYR_TRACE` | OFF | CyInsightLib instrumentation in CyNebyr only |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl 2.3 extension |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl 2.7 extension |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | Sanitizers |
 
 Helpers: `scripts/build.py`, `scripts/validate.py`, `scripts/verify_simd.py`,

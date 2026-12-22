@@ -131,6 +131,34 @@ TEST_CASE("validator: dead writes, default reads, values and renderer info") {
     CHECK(validateEmitter(empty).has("no-spawn"));
 }
 
+TEST_CASE("A3: a blend is additive or alpha, and does not change the shaders") {
+    VfxEmitter e = cyntest::makeSparksEmitter(1024, SimTarget::Gpu);
+    e.add(BindRibbon{});
+    const GeneratedEmitterShader additive = gen(e);
+    for (const u32 blend : {kBlendAdditive, kBlendAlpha, 2u, 0xFFFFFFFFu}) {
+        e.graph.find<BindSprite>()->blend = blend;
+        e.graph.find<BindRibbon>()->blend = kBlendAdditive;
+        CHECK(validateEmitter(e).has("blend") == (blend > kBlendAlpha) && validateEmitter(e).ok() == (blend <= kBlendAlpha));
+        e.graph.find<BindSprite>()->blend = kBlendAdditive;
+        e.graph.find<BindRibbon>()->blend = blend;
+        CHECK(validateEmitter(e).has("blend") == (blend > kBlendAlpha) && validateEmitter(e).ok() == (blend <= kBlendAlpha));
+    }
+    e.graph.find<BindSprite>()->blend = e.graph.find<BindRibbon>()->blend = kBlendAlpha; // changed in game
+    CHECK(gen(e).source == additive.source);
+}
+
+TEST_CASE("A3: a ribbon has the shaders that draw it, unless none is asked for") {
+    const GeneratedEmitterShader drawn = gen(cyntest::makeTrailEmitter());
+    CHECK(drawn.hasEntryPoint("vsRibbon") && drawn.hasEntryPoint("fsRibbon"));
+    SlangCodegenOptions none;
+    none.emitRenderEntryPoints = false;
+    const GeneratedEmitterShader simulated = gen(cyntest::makeTrailEmitter(), nullptr, -1, none);
+    CHECK(!simulated.hasEntryPoint("vsRibbon") && !simulated.hasEntryPoint("fsRibbon") && simulated.hasEntryPoint("csRibbonBuild"));
+    if (kHaveSlangc) {
+        CHECK(compileAll(simulated) > 0u);
+    }
+}
+
 TEST_CASE("validator: SpawnFromEvents sources, cycles, GPU rules, fluids and bindings") {
     const VfxSystem fw = cyntest::makeFireworkSystem(SimTarget::Gpu);
     CHECK(validateSystem(fw).ok());

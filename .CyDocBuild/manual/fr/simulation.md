@@ -5,7 +5,7 @@ description: Choisir l'exécution, gérer les origines flottantes et transmettre
 section: Référence
 parent: overview
 order: 40
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Choisir la cible {#targets}
@@ -75,7 +75,9 @@ identifiants d'instance et de système. Les modules d'événements limitent leur
 production par image. `SpawnFromEvents` relie les enfants à un émetteur source ;
 la transmission GPU vers GPU évite un retour CPU.
 
-Pour les événements GPU vers CPU, configurer `EventReadbackRing`, soumettre les
+L'extension Cyveyl relit les événements des émetteurs Hybrid et les confie à
+`VfxWorld::postEvents()` : le `tick()` suivant les livre, avec quelques images de retard.
+Dans un autre backend, faire de même ou configurer `EventReadbackRing`, soumettre les
 copies achevées du backend, puis vider l'anneau vers le récepteur. Avec N emplacements,
 la livraison arrive N−1 images plus tard ; le budget retient les impacts les plus
 forts. L'hôte gère les copies GPU et la synchronisation.

@@ -152,6 +152,26 @@ CYN_CONST(uint, CYN_TABLE_VOLUME_SCALARS, 1u);
 CYN_CONST(uint, CYN_TABLE_VOLUME_DEPTH, 2u);   // sampled texture index
 CYN_CONST(uint, CYN_TABLE_VOLUME_HDR, 3u);     // storage texture index
 CYN_CONST(uint, CYN_TABLE_VOLUME_GRID, 4u);
+// Back-to-front sort table slots (ParticleSort.slang). From CYN_TABLE_SORT_STREAM on: values, not indices.
+CYN_CONST(uint, CYN_TABLE_SORT_ALIVE, 0u);
+CYN_CONST(uint, CYN_TABLE_SORT_ATTRIBUTES, 1u);
+CYN_CONST(uint, CYN_TABLE_SORT_COUNTERS, 2u);
+CYN_CONST(uint, CYN_TABLE_SORT_PAIRS, 3u);   // uint2 (key, slot) per particle
+CYN_CONST(uint, CYN_TABLE_SORT_SORTED, 4u);  // uint per particle: the alive list, the farthest first
+CYN_CONST(uint, CYN_TABLE_SORT_ARGS, 5u);    // uint4 per dispatch: CYN_SORT_ARGS_*
+CYN_CONST(uint, CYN_TABLE_SORT_STREAM, 6u);  // of the position
+CYN_CONST(uint, CYN_TABLE_SORT_PADDED_CAPACITY, 7u);
+CYN_CONST(uint, CYN_TABLE_SORT_BLOCK, 8u);   // csSortFlip, csSortDisperse: size of the blocks of this pass
+CYN_CONST(uint, CYN_TABLE_SORT_DEPTH, 12u);  // 4 floats: depth = dot(xyz, position in the simulation) + w
+CYN_CONST(uint, CYN_SORT_LOCAL_BLOCK, 1024u); // sorted by one thread group: a power of two
+CYN_CONST(uint, CYN_SORT_LOCAL_BLOCK_LOG2, 10u);
+// Dispatches of the sort, 16 bytes each: one group per 64 particles, then one per block of CYN_SORT_LOCAL_BLOCK,
+// then these two again for the blocks of 2^(CYN_SORT_LOCAL_BLOCK_LOG2 + 1) and so on (no group when all fit in half of one).
+CYN_CONST(uint, CYN_SORT_ARGS_COUNT, 46u);
+
+// GpuRenderConstants.params.y
+CYN_CONST(uint, CYN_RENDER_FLAG_STRAIGHT_ALPHA, 1u); // the colour is not multiplied by its opacity: for an alpha blend state
+CYN_CONST(uint, CYN_RENDER_FLAG_SUN, 2u);            // meshes: sunDirection and sunColor are set
 
 // Per-view uniform block of the render entry points (sprites, ribbons, meshes). 256 bytes.
 struct GpuRenderConstants {
@@ -162,8 +182,10 @@ struct GpuRenderConstants {
     float4 simToCamera;      // xyz = simulation space -> camera-relative render space (current)
     float4 prevSimToCamera;  // xyz = previous frame offset (camera motion for motion vectors)
     float4 viewport;         // x = width, y = height, z = near plane, w = global soft-particle scale
-    uint4 params;            // x = frame index, y = flags, zw = reserved
-    float4 reserved[2];
+    uint4 params;            // x = frame index, y = CYN_RENDER_FLAG_*, z = 1 + index of the texture of the material (0: none),
+                             // w = index of its sampler (both CYN_BINDLESS = 1 only)
+    float4 sunDirection;     // xyz = towards the sun, w = ambient light
+    float4 sunColor;         // rgb = light a surface facing the sun receives
 };
 CYN_SIZE_CHECK(GpuRenderConstants, 256);
 

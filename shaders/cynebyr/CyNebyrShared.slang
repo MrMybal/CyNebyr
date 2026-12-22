@@ -35,6 +35,7 @@
 [[vk::binding(1, 0)]] Texture2D<float> gCynSampledFloat[];
 [[vk::binding(1, 0)]] Texture2D<float4> gCynSampled4[];
 [[vk::binding(2, 0)]] RWTexture2D<float4> gCynStorageTex[];
+[[vk::binding(3, 0)]] SamplerState gCynSamplers[];
 [[vk::binding(4, 0)]] RaytracingAccelerationStructure gCynAccel[];
 
 uint cynTable(uint slot)
@@ -112,6 +113,7 @@ struct CynStructBuf<T>
 #endif
 
 static const float CYN_TWO_PI = 6.28318530718;
+static const float CYN_INV_PI = 0.318309886184;
 static const uint CYN_RNG_STREAMS_PER_MODULE = 8u;
 
 // PCG-RXS-M-XS 32-bit hash (== cynebyr::pcgHash).

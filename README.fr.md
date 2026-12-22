@@ -28,7 +28,7 @@ d'audio et d'ECS.
 
 > **2.0.2 · Distribution source**
 >
-> L'extension de rendu nécessite Cyveyl 2.3. Consulter les
+> L'extension de rendu nécessite Cyveyl 2.7. Consulter les
 > [notes de version et limites d'intégration](VERSION.fr.md) et le
 > [suivi des problèmes](https://github.com/MrMybal/CyNebyr/issues).
 
@@ -37,7 +37,7 @@ d'audio et d'ECS.
 Créer des étincelles, traînées, émetteurs secondaires pilotés par événements et
 effets volumétriques. `VfxWorld` gère les chronologies, les grandes coordonnées,
 les origines flottantes, les LOD et budgets. Utiliser le simulateur CPU, brancher
-un backend GPU ou activer l'extension Cyveyl pour dessiner sprites et volumes.
+un backend GPU ou activer l'extension Cyveyl pour dessiner sprites, rubans, meshes et volumes.
 Ce dépôt contient une bibliothèque et des exemples, sans éditeur graphique autonome.
 
 ## Fonctionnalités
@@ -113,7 +113,7 @@ et `CYNEBYR_REQUIRE_VALIDATION_LAYERS=ON` les impose.
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Exécutable de mesure |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Exemples |
 | `CYNEBYR_TRACE` | OFF | Instrumentation CyInsightLib dans CyNebyr uniquement |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl 2.3 |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl 2.7 |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | Sanitizers |
 
 Scripts : `scripts/build.py`, `scripts/validate.py`, `scripts/verify_simd.py`,

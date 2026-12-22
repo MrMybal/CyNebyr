@@ -59,7 +59,8 @@ include/cynebyr/runtime   VfxWorld, EventReadbackRing, AssetCodec (.cynebyr)
 include/cynebyr/vulkan    VulkanRunner, GpuEmitterSimulation, GpuFluidSimulation (opt-in)
 include/cynebyr/integration CyveylVfxExtension (opt-in)
 shaders/cynebyr           CyNebyrShared, ParticleRuntime, ForcesAndNoise, GpuCollisions, GpuEvents,
-                          FluidGrid2D3D, RibbonBuilder, SpriteRender, MeshParticleRender, VolumeRaymarch
+                          FluidGrid2D3D, RenderCommon, ParticleSort, RibbonBuilder, SpriteRender,
+                          MeshParticleRender, VolumeRaymarch
 src/simd                  Scalar / Sse2 / Avx2 / Avx512 / Neon / Sve kernels (one template, per-file ISA flags)
 ```
 

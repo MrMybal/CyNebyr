@@ -4,7 +4,7 @@ title: CyNebyr
 description: Build particle effects, smoke and fire with one graph and CPU, GPU or hybrid execution.
 section: Manual
 order: 0
-revision: 3
+revision: 4
 ---
 
 ## Start here {#start}
@@ -27,7 +27,7 @@ The host supplies rendering and any physics, audio or ECS integration.
 | `CyNebyr::GpuShaders` | Slang library and shader include paths | Core |
 | `CyNebyr::CyNebyr` | Core and GpuShaders together | Core dependencies |
 | `CyNebyr::VulkanRunner` | Optional headless GPU runner | Vulkan 1.3, bundled volk and Vulkan-Headers |
-| `CyNebyr::CyveylExtension` | Optional Cyveyl renderer extension | Cyveyl 2.3 and its dependencies |
+| `CyNebyr::CyveylExtension` | Optional Cyveyl renderer extension | Cyveyl 2.7 and its dependencies |
 
 The default CMake configure step performs no downloads. `Core` has no Vulkan or Cyveyl
 dependency. GPU and hybrid targets require a backend to consume the frame records;
@@ -42,8 +42,7 @@ Cyngine uses +X forward, +Y right, +Z up, a left-handed frame, centimetres, seco
 and radians. Public vectors and scalar types come from CySkalyr and CySokl.
 Read [frame and units](doc:frame-units) before importing an existing effect.
 
-The Cyveyl extension renders sprites and volumes. Ribbon and mesh drawing, external
-light-list ingestion, TLAS integration and production depth collision need host
+The Cyveyl extension renders sprites, ribbons, meshes and volumes. External light-list ingestion, TLAS integration and production depth collision need host
 renderer work; [integration](doc:integration#renderer) describes those boundaries.
 See [troubleshooting](doc:troubleshooting) for common setup failures.
 

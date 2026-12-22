@@ -15,7 +15,7 @@ target_link_libraries(<target> PRIVATE CyNebyr::CyveylExtension)    # when insta
 Verified: `cmake --install <build> --prefix build/install` + a fresh `find_package(CyNebyr)` consumer
 (`scripts/validate.py`). `find_dependency(CySokl 0.3.1)` and `find_dependency(CySkalyr 0.12)` need their
 prefixes on `CMAKE_PREFIX_PATH`, the same flavour (static or shared). The Cyveyl-enabled install
-(`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.3)`
+(`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.7)`
 (Cyveyl's package finds Cyprisme 0.8 itself).
 
 Package variables: `CyNebyr_SHADERS_DIR` (`share/CyNebyr/shaders`, add as slangc / libslang `-I`),
@@ -46,8 +46,9 @@ renderer.registerExtension(&vfx, 10);
 |---|---|
 | `ExtensionContext::device`, `shaderSystem`, `maxFramesInFlight` | all allocations / shader registration (no second VkDevice) |
 | `FrameBlackboard::cameraUniforms` (`worldPosition`, `prevWorldPosition`, `view`, `viewProj`, `prevViewProj`, `invViewProj`, `nearPlane`, `deltaTime`, `frameIndex`) | frame constants, LWC offsets, sprites (camera right / up = rows 1 / 2 of Cyveyl's `view`, whose rows are forward, right, up), volume ray-march; the matrices are copied by columns into the shared structures |
-| `hdrColorTarget` (ColorAttachment + Storage + Sampled) | additive sprites, volume ray-march |
-| `depthBuffer` (reversed-Z, sampled) | volume occlusion (soft particles / depth collisions: see below) |
+| `hdrColorTarget` (ColorAttachment + Storage + Sampled) | sprites, ribbons, meshes, volume ray-march |
+| `depthBuffer` (reversed-Z, sampled, depth attachment) | occlusion and softness of the sprites, ribbons and volumes; the mesh particles write it (depth collisions: see below) |
+| `scene` (first directional light, `luminanceUnit()`) | light of the mesh particles |
 | `tlasBindlessIndex` | `RayQueryCollision` (`CYN_FRAME_FLAG_TLAS_VALID`) |
 | `frameSlot` | ring buffers for frame / render constants |
 
@@ -65,9 +66,11 @@ What CyNebyr publishes back:
 
 Open items for Cyveyl (not required by CyNebyr 2.0): a public API to inject external light lists and
 TLAS instances; sampled access to the *previous* frame depth / Hi-Z in `PreCullCompute` so
-`DepthCollision` can run in production (the shaders and `CYN_FRAME_FLAG_DEPTH_VALID` are ready);
-drawing ribbons (`csRibbon*` vertex buffer, 3 float4 per vertex) and mesh particles from Cyprisme
-meshlets in `GeometryOpaque`.
+`DepthCollision` can run in production (the shaders and `CYN_FRAME_FLAG_DEPTH_VALID` are ready); motion vectors
+that a colour attachment can write, so that the mesh particles have theirs.
+
+The textures and the triangles of the effects are given by the game: `setMaterial()` and `setMesh()`, see
+[CyveylIntegration.md](CyveylIntegration.md).
 
 ## Cyphys (physics)
 
@@ -92,9 +95,11 @@ Fill `hit`, `position` (contact on the surface), `normal`, `fraction`, `material
 `VfxWorldConfig::events`. Events are batched per emitter step: `VfxEvent{type (Spawn/Death/Collision),
 emitterIndex, particleId, tick, position (sim space), worldPosition (LWC double), velocity,
 impactSpeed, normal, age, lifetime, instance, system}`. Per-type budgets come from the
-`EmitEventOn*` modules (`maxPerFrame`). For GPU / Hybrid emitters, feed the GPU event copies into
-`cynebyr::EventReadbackRing` (`configure(framesInFlight, gpuCapacity, maxEventsPerFrame)`, then
-`submit()` / `drain(tick, sink)`): bounded, N-1 frames of latency, strongest impacts first.
+`EmitEventOn*` modules (`maxPerFrame`). With Cyveyl, the events of the Hybrid emitters reach the same sink by
+themselves, a few frames late, those of the strongest impacts (`maxEventsPerStep`). In another backend, give them to
+`VfxWorld::postEvents()`, or feed the GPU event copies into `cynebyr::EventReadbackRing`
+(`configure(framesInFlight, gpuCapacity, maxEventsPerFrame)`, then `submit()` / `drain(tick, sink)`): bounded,
+N-1 frames of latency, strongest impacts first.
 
 ## CyOrbe (ECS)
 

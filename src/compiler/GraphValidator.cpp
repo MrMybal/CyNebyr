@@ -241,6 +241,11 @@ void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
         if (const auto* br = std::get_if<BindRibbon>(&m); br != nullptr && br->maxSegments < 2) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "ribbon-segments", where + ": maxSegments must be >= 2");
         }
+        const auto* sprite = std::get_if<BindSprite>(&m);
+        const auto* trail = std::get_if<BindRibbon>(&m);
+        if ((sprite != nullptr && sprite->blend > kBlendAlpha) || (trail != nullptr && trail->blend > kBlendAlpha)) {
+            add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "blend", where + ": blend must be 0 (additive) or 1 (alpha)");
+        }
         if (moduleType(m) == ModuleType::DepthCollision || moduleType(m) == ModuleType::RayQueryCollision) {
             if (e.target == SimTarget::Cpu) {
                 add(r, DiagnosticSeverity::Info, ei, static_cast<i32>(i), "cpu-physics-hook",

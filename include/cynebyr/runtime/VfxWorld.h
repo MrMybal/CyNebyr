@@ -44,6 +44,7 @@ struct VfxWorldConfig {
     IVfxEventSink* events = nullptr;
     cysokl::u32 grain = 2048;
     cysokl::u32 maxQueuedGpuTicks = 8; // see VfxWorld::queueGpuFrames()
+    cysokl::u32 maxPostedEvents = 1024; // see VfxWorld::postEvents()
     // Memory of the simulators of destroyed effects, kept for the next ones (the oldest is given back first).
     cysokl::u64 spareSimulatorBytes = 64u * 1024u * 1024u;
     bool autoDestroy = false; // what setAutoDestroy() is at first for every effect
@@ -101,6 +102,7 @@ struct VfxWorldStats {
     cysokl::u32 rebases = 0; // moves of an origin that particles were relative to, since the start
     cysokl::u32 eventsForwarded = 0;
     cysokl::u64 droppedGpuFrames = 0; // GPU steps given up, no consumer having run them in time
+    cysokl::u64 droppedEvents = 0;    // posted beyond VfxWorldConfig::maxPostedEvents
 };
 
 class VfxWorld {
@@ -162,6 +164,12 @@ public:
     void queueGpuFrames(bool enabled);
     // The steps up to this tick (GpuEmitterFrame::worldTick) were run.
     void consumeGpuFrames(cysokl::u64 worldTick);
+    // Events that come from elsewhere: those of the Hybrid emitters, read back from the GPU by whoever steps them
+    // (CyveylVfxExtension does it), a few frames late. The next tick() gives them to VfxWorldConfig::events before
+    // those it makes, in the order they came, one call per emitter and step; also when their effect is over by then.
+    // Everything is to be filled in: worldPosition, instance, system... Beyond VfxWorldConfig::maxPostedEvents between
+    // two ticks they are dropped (VfxWorldStats::droppedEvents). On the thread of tick(); nothing without a sink.
+    void postEvents(std::span<const VfxEvent> events);
     [[nodiscard]] cysokl::u64 tickCount() const noexcept { return tick_; }
     [[nodiscard]] const CpuFluidSim* cpuFluid(VfxInstanceHandle h, cysokl::u32 fluidIndex) const noexcept;
     [[nodiscard]] const CpuParticleSim* cpuSimulator(VfxInstanceHandle h, cysokl::u32 emitterIndex) const noexcept;
@@ -192,6 +200,7 @@ private:
     void keepSimulators(Instance& inst);
     [[nodiscard]] Spare takeSpare(bool fluid, std::size_t bytes);
     void deliverEvents();
+    void deliverPostedEvents();
     void dropGpuFrames(cysokl::u64 upToTick);
     void reserveGpuFrames();
     void planEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
@@ -205,6 +214,8 @@ private:
     std::vector<GpuEmitterFrame> gpuFrames_;
     std::vector<GpuFluidFrame> gpuFluidFrames_;
     std::vector<VfxEvent> eventStaging_;
+    std::vector<VfxEvent> posted_;     // since the last tick
+    std::vector<VfxEvent> delivering_; // those of before, while the sink may post others
     std::vector<Instance*> smallInstances_; // of the tick: stepped each on one thread
     std::vector<Spare> spares_; // the oldest first
     std::size_t spareBytes_ = 0;

@@ -686,6 +686,65 @@ TEST_CASE(".cynebyr binary round-trip is lossless and byte-stable") {
     std::filesystem::remove(path);
 }
 
+TEST_CASE("A3: a file made before the blend and the material of the meshes gives the look it had") {
+    VfxEmitter e;
+    e.name = "Smoke";
+    e.add(SpawnRate{});
+    BindSprite sprite;
+    sprite.materialId = 4u;
+    sprite.blend = kBlendAlpha;
+    e.add(sprite);
+    BindRibbon ribbon;
+    ribbon.width = 0.7f;
+    ribbon.blend = kBlendAlpha;
+    e.add(ribbon);
+    VfxSystem sys("Smoke");
+    sys.addEmitter(e);
+    VfxEmitter debris;
+    debris.name = "Debris";
+    debris.add(SpawnRate{});
+    BindMesh mesh;
+    mesh.meshId = 6u;
+    mesh.materialId = 9u;
+    debris.add(mesh);
+    VfxSystem meshes("Debris");
+    meshes.addEmitter(debris);
+    CyNebyrBinaryCodec codec;
+    // As if the field did not exist: under a name that nothing has, as the new fields are for an older version.
+    const auto without = [&codec](const VfxSystem& s, std::string_view field) {
+        std::vector<u8> bytes;
+        CHECK(codec.encode(s, bytes).isOk());
+        const u64 name = cysokl::fnv1a64(field);
+        const u64 unknown = cysokl::fnv1a64("no such field");
+        u32 found = 0;
+        for (std::size_t i = 20; i + 8 <= bytes.size(); ++i) {
+            if (std::memcmp(bytes.data() + i, &name, 8) == 0) {
+                std::memcpy(bytes.data() + i, &unknown, 8);
+                ++found;
+            }
+        }
+        CHECK(found > 0u);
+        const std::string_view payload(reinterpret_cast<const char*>(bytes.data()) + 20, bytes.size() - 20);
+        const u64 hash = cysokl::fnv1a64(payload);
+        std::memcpy(bytes.data() + 12, &hash, 8);
+        VfxSystem back;
+        const Status st = codec.decode(bytes, back);
+        CHECK_MSG(st.isOk(), st.message());
+        return back;
+    };
+    const VfxSystem former = without(sys, "blend");
+    const BindSprite& s = *former.emitters()[0].graph.find<BindSprite>();
+    const BindRibbon& r = *former.emitters()[0].graph.find<BindRibbon>();
+    CHECK(s.blend == kBlendAdditive && s.materialId == 4u && r.blend == kBlendAdditive && r.width == 0.7f);
+    const VfxSystem formerMesh = without(meshes, "materialId");
+    CHECK(formerMesh.emitters()[0].graph.find<BindMesh>()->materialId == 0u);
+    CHECK(formerMesh.emitters()[0].graph.find<BindMesh>()->meshId == 6u);
+    std::vector<u8> bytes;
+    VfxSystem back;
+    CHECK(codec.encode(sys, bytes).isOk() && codec.decode(bytes, back).isOk());
+    CHECK(back.emitters()[0].graph.find<BindSprite>()->blend == kBlendAlpha && back.emitters()[0].graph.find<BindRibbon>()->blend == kBlendAlpha);
+}
+
 TEST_CASE("gameplay parameters drive module fields without topology change") {
     VfxSystem sys = makeEverythingSystem();
     CHECK(sys.setParam("Intensity", Vec4{42.0f, 0, 0, 0}).isOk());

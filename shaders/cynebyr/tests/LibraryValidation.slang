@@ -82,8 +82,11 @@ void csValidateRibbons(uint3 tid : SV_DispatchThreadID)
     cynRibbonClear(tid.x, 4u, 32u);
     cynRibbonScatter(tid.x, tid.x * 3u, tid.x % 4u, 4u, 32u);
     uint slot = cynRibbonPointSlot(tid.x % 4u, tid.x % 32u, 32u);
-    float3 p = slot != 0xFFFFFFFFu ? cynLoad3(0u, slot) : float3(0.0, 0.0, 0.0);
-    cynRibbonWritePair(tid.x * 2u, p + gFrame.simToCamera.xyz, float3(0.0, 1.0, 0.0), 0.1, float(tid.x), float4(1.0, 1.0, 1.0, 1.0),
+    uint at;
+    uint before = cynRibbonPointBefore(tid.x % 4u, tid.x % 32u, 32u, at);
+    uint after = cynRibbonPointAfter(tid.x % 4u, tid.x % 32u, 32u);
+    float3 p = slot != 0xFFFFFFFFu ? cynLoad3(0u, before) + cynLoad3(0u, after) : float3(0.0, 0.0, 0.0);
+    cynRibbonWritePair(tid.x * 2u, p + gFrame.simToCamera.xyz, float3(0.0, 1.0, 0.0), 0.1, cynRibbonU(tid.x % 4u, at, 32u, 0.5), float4(1.0, 1.0, 1.0, 1.0),
                        tid.x % 4u, slot != 0xFFFFFFFFu);
 }
 
@@ -102,6 +105,18 @@ CynSpriteTargets fsValidateSprite(CynSpriteVaryings v)
 }
 
 [shader("vertex")]
+CynRibbonVaryings vsValidateRibbon(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    return cynRibbonVertex(vertexId, instanceId, 4u, 32u);
+}
+
+[shader("fragment")]
+float4 fsValidateRibbon(CynRibbonVaryings v) : SV_Target0
+{
+    return cynShadeRibbon(v);
+}
+
+[shader("vertex")]
 CynMeshVaryings vsValidateMesh(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
     uint slot = gAliveOut[instanceId];
@@ -111,5 +126,5 @@ CynMeshVaryings vsValidateMesh(uint vertexId : SV_VertexID, uint instanceId : SV
 [shader("fragment")]
 float4 fsValidateMesh(CynMeshVaryings v) : SV_Target0
 {
-    return float4(v.color.rgb * (0.5 + 0.5 * saturate(v.normal.y)), v.color.a);
+    return cynShadeMesh(v);
 }

@@ -1,10 +1,13 @@
 // CyNebyr mesh particles + light particles:
-//   * instanced mesh rendering (vertices from Cyprisme meshlets / any mesh: [2i] position, [2i+1] normal),
+//   * instanced mesh rendering (any mesh, 3 vertices per triangle: [2i] position + u, [2i+1] normal + v),
 //   * export of VkAccelerationStructureInstanceKHR records so Cyveyl's path tracer sees the debris,
 //   * export of a compact emissive light list for Cyveyl ReSTIR DI.
 #pragma once
 
 #include "cynebyr/ParticleRuntime.slang"
+#if CYN_USE_RENDER
+#include "cynebyr/RenderCommon.slang"
+#endif
 
 #ifndef CYN_USE_MESH
 #define CYN_USE_MESH 0
@@ -49,14 +52,17 @@ struct CynMeshVaryings
     float4 color : COLOR0;
     float4 currClip : TEXCOORD0;
     float4 prevClip : TEXCOORD1;
+    float2 uv : TEXCOORD2;
 };
 
 CynMeshVaryings cynBuildMeshVertex(uint vertexId, float3 simPos, float3 velocity, float rotation, float scale,
                                    float4 color)
 {
     float3x3 m = cynParticleBasis(velocity, rotation, scale);
-    float3 local = gMeshVertices[vertexId * 2u].xyz;
-    float3 n = gMeshVertices[vertexId * 2u + 1u].xyz;
+    float4 place = gMeshVertices[vertexId * 2u];
+    float4 facing = gMeshVertices[vertexId * 2u + 1u];
+    float3 local = place.xyz;
+    float3 n = facing.xyz;
     float3 world = mul(m, local);
     float3 camPos = simPos + gRender.simToCamera.xyz + world;
     float3 prevCamPos = simPos - velocity * gRender.cameraUp.w + gRender.prevSimToCamera.xyz + world;
@@ -67,7 +73,19 @@ CynMeshVaryings cynBuildMeshVertex(uint vertexId, float3 simPos, float3 velocity
     o.position = o.currClip;
     o.normal = cynNormalizeSafe(mul(m, n));
     o.color = color;
+    o.uv = float2(place.w, facing.w);
     return o;
+}
+
+// Opaque. Matt surface under the sun of the scene, or without one (CYN_RENDER_FLAG_SUN) lighter towards the sky.
+float4 cynShadeMesh(CynMeshVaryings v)
+{
+    float3 color = v.color.rgb * cynMaterial(v.uv, float4(1.0, 1.0, 1.0, 1.0)).rgb;
+    float3 n = cynNormalizeSafe(v.normal);
+    if ((gRender.params.y & CYN_RENDER_FLAG_SUN) == 0u)
+        return float4(color * (0.35 + 0.65 * cynClamp01(dot(n, CYN_WORLD_UP) * 0.5 + 0.5)), 1.0);
+    float3 sun = gRender.sunColor.rgb * cynClamp01(dot(n, gRender.sunDirection.xyz)) * CYN_INV_PI;
+    return float4(color * (sun + gRender.sunDirection.w), 1.0);
 }
 
 // Writes one TLAS instance (camera-relative transform, Cyveyl LWC convention).

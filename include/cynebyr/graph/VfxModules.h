@@ -360,36 +360,43 @@ struct EmitEventOnCollision {
 };
 
 // ---- Render --------------------------------------------------------------------------------
+// How a sprite or a ribbon covers what is behind it.
+inline constexpr cysokl::u32 kBlendAdditive = 0; // it adds its light: sparks, fire, magic
+inline constexpr cysokl::u32 kBlendAlpha = 1;    // it hides what is behind by its opacity: smoke, dust, debris
+
 struct BindSprite {
     CYN_MODULE(BindSprite, Render, kAttrPos | kAttrColor | kAttrSize | kAttrSizeScale | kAttrRot, 0)
-    cysokl::u32 materialId = 0;
+    cysokl::u32 materialId = 0;        // texture the renderer has for this number; none: a soft disc
     cysokl::u32 flipbookColumns = 1;
     cysokl::u32 flipbookRows = 1;
     cysokl::f32 flipbookFps = 0.0f;    // 0 = frame from normalized age
     cysokl::f32 softness = 50.0f;      // soft-particle depth fade distance (cm)
     cysokl::u32 velocityAligned = 0;   // 0 = camera facing, 1 = stretched along velocity
     cysokl::u32 motionVectors = 1;
+    cysokl::u32 blend = kBlendAdditive;
     CYN_FIELDS(CYN_F(materialId); CYN_F(flipbookColumns); CYN_F(flipbookRows); CYN_F(flipbookFps); CYN_F(softness);
-               CYN_F(velocityAligned); CYN_F(motionVectors))
+               CYN_F(velocityAligned); CYN_F(motionVectors); CYN_F(blend))
 };
 
 struct BindRibbon {
     CYN_MODULE(BindRibbon, Render, kAttrPos | kAttrColor | kAttrSize | kAttrSizeScale | kAttrRibbon | kAttrId, 0)
-    cysokl::u32 materialId = 0;
+    cysokl::u32 materialId = 0;    // as BindSprite; none: soft edges
     cysokl::f32 width = 0.2f;      // ribbon width as a fraction of the particle size (size 100 cm -> 20 cm)
-    cysokl::f32 uvTiling = 1.0f;
+    cysokl::f32 uvTiling = 1.0f;   // how many times the texture goes by from a particle to the next
     cysokl::u32 maxSegments = 64;
-    CYN_FIELDS(CYN_F(materialId); CYN_F(width); CYN_F(uvTiling); CYN_F(maxSegments))
+    cysokl::u32 blend = kBlendAdditive;
+    CYN_FIELDS(CYN_F(materialId); CYN_F(width); CYN_F(uvTiling); CYN_F(maxSegments); CYN_F(blend))
 };
 
 struct BindMesh {
     CYN_MODULE(BindMesh, Render, kAttrPos | kAttrVel | kAttrColor | kAttrSize | kAttrSizeScale | kAttrRot, 0)
-    cysokl::u32 meshId = 0;        // Cyprisme meshlet mesh handle (opaque for CyNebyr)
+    cysokl::u32 meshId = 0;        // the renderer has its triangles (CyveylVfxExtension::setMesh)
     cysokl::f32 scale = 0.01f;     // mesh scale per cm of particle size: a 100 cm particle shows the mesh at its own size
     cysokl::u32 exportToTlas = 0;  // 1 = also emit VkAccelerationStructureInstanceKHR records (path tracing)
     cysokl::u32 blasLow = 0;       // BLAS device address (low/high) supplied by the renderer
     cysokl::u32 blasHigh = 0;
-    CYN_FIELDS(CYN_F(meshId); CYN_F(scale); CYN_F(exportToTlas); CYN_F(blasLow); CYN_F(blasHigh))
+    cysokl::u32 materialId = 0;    // as BindSprite; none: the colour of the particle alone
+    CYN_FIELDS(CYN_F(meshId); CYN_F(scale); CYN_F(exportToTlas); CYN_F(blasLow); CYN_F(blasHigh); CYN_F(materialId))
 };
 
 // Emissive particles exported as a compact light list (Cyveyl ReSTIR DI).

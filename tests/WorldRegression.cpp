@@ -302,6 +302,78 @@ TEST_CASE("B2: events are delivered without allocating") {
     CHECK(received == 80u);
 }
 
+TEST_CASE("A3: the events read back from the GPU reach the game at the next tick, before those of the tick") {
+    CallbackSink sink;
+    VfxWorldConfig cfg;
+    cfg.events = &sink;
+    cfg.maxPostedEvents = 16;
+    VfxWorld world(cfg);
+    const VfxInstanceHandle dying = world.spawn(makeDyingSystem(10, 16), {});
+    std::vector<VfxEvent> received;
+    std::vector<std::size_t> calls;
+    sink.fn = [&](std::span<const VfxEvent> events) {
+        received.insert(received.end(), events.begin(), events.end());
+        calls.push_back(events.size());
+    };
+    const auto event = [](u64 instance, u32 emitter, u32 tick, u32 particle) {
+        VfxEvent e;
+        e.instance = instance;
+        e.emitterIndex = emitter;
+        e.tick = tick;
+        e.particleId = particle;
+        e.worldPosition = {1.0e9, 2.0, 3.0};
+        return e;
+    };
+    // Two steps of an emitter, then another emitter, then an effect that is gone.
+    const std::vector<VfxEvent> posted = {event(700, 0, 5, 1), event(700, 0, 5, 2), event(700, 0, 6, 1), event(700, 1, 6, 1), event(900, 1, 6, 1)};
+    world.postEvents(std::span(posted).first(2));
+    world.postEvents(std::span(posted).subspan(2));
+    world.postEvents({});
+    CHECK(received.empty()); // in the callback of a tick, as the others
+    received.reserve(64);
+    calls.reserve(16);
+    cyntest::gAllocs = 0;
+    cyntest::gCountAllocs = true;
+    world.tick(kDt);
+    cyntest::gCountAllocs = false;
+    CHECK(cyntest::gAllocs.load() == 0u);
+    CHECK(calls == std::vector<std::size_t>({2, 1, 1, 1})); // one call per emitter and step
+    CHECK(received.size() == 5u && world.stats().eventsForwarded == 5u);
+    for (std::size_t i = 0; i < received.size(); ++i) {
+        CHECK(received[i].instance == posted[i].instance && received[i].particleId == posted[i].particleId && received[i].tick == posted[i].tick);
+        CHECK(received[i].worldPosition.x == 1.0e9);
+    }
+    // Only once, then before those the tick makes.
+    received.clear();
+    world.postEvents(std::span(posted).first(1));
+    for (int i = 0; i < 3 && received.size() < 11u; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(received.size() == 11u && received.front().instance == 700u && received.back().instance == dying.value);
+    // From the callback: at the next tick. What is too much is dropped, and said.
+    received.clear();
+    bool again = true;
+    sink.fn = [&](std::span<const VfxEvent> events) {
+        received.insert(received.end(), events.begin(), events.end());
+        if (again) {
+            again = false;
+            world.postEvents(posted);
+            CHECK(world.spawn(makeDyingSystem(1, 16), {}).valid());
+        }
+    };
+    world.postEvents(std::vector<VfxEvent>(20, event(700, 0, 7, 1)));
+    CHECK(world.stats().droppedEvents == 4u);
+    world.tick(kDt);
+    CHECK(received.size() == 16u);
+    world.tick(kDt);
+    CHECK(received.size() >= 21u && received[16].tick == 5u);
+    // Nobody listens: nothing is kept.
+    VfxWorld deaf;
+    deaf.postEvents(posted);
+    deaf.tick(kDt);
+    CHECK(deaf.stats().eventsForwarded == 0u && deaf.stats().droppedEvents == 0u);
+}
+
 // ---------------------------------------------------------------------------------------------
 // B3: the events of a parent are placed in the space of the parent, not of the child.
 namespace {

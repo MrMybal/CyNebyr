@@ -5,7 +5,7 @@ description: Assembler les modules typés, diagnostiquer un graphe et distinguer
 section: Référence
 parent: overview
 order: 30
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Construire un graphe {#modules}
@@ -28,6 +28,11 @@ Chaque module déclare les attributs qu'il lit et écrit. Le stockage SoA minima
 contient toujours Position, Velocity, Age, Lifetime et ParticleId, puis les
 attributs supplémentaires écrits par le graphe. La réflexion pilote aussi la
 sérialisation des assets, les liaisons de paramètres et le rangement des données GPU.
+
+`BindSprite::blend` et `BindRibbon::blend` valent `kBlendAdditive` (ajoute sa lumière) ou
+`kBlendAlpha` (cache ce qui est derrière). `materialId` et `meshId` sont des numéros pour
+lesquels le moteur de rendu a une texture et des triangles : voir
+l'[intégration](doc:integration#renderer).
 
 ## Valider avant l'exécution {#validation}
 

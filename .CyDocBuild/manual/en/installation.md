@@ -5,7 +5,7 @@ description: Configure CMake, select optional backends and consume the installed
 section: Manual
 parent: overview
 order: 10
-revision: 3
+revision: 4
 ---
 
 ## Requirements {#requirements}
@@ -62,7 +62,7 @@ ADB. The separate `android-arm64` CMake preset targets API 29.
 | `CYNEBYR_BUILD_GPU_TESTS` | OFF | Headless Vulkan runner and GPU parity suite |
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Measurement executable |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Example programs |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl extension, requiring Cyveyl 2.3 |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Cyveyl extension, requiring Cyveyl 2.7 |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | AddressSanitizer; UBSan also on supported non-MSVC compilers |
 
 The `windows-x64-gpu` preset adds GPU tests and measurements. Set

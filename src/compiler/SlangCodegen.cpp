@@ -173,7 +173,12 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
                 ft.sprite = ft.render = ft.depth = true;
             }
             break;
-        case ModuleType::BindRibbon: ft.ribbons = true; break;
+        case ModuleType::BindRibbon:
+            ft.ribbons = true;
+            if (options_.emitRenderEntryPoints) {
+                ft.render = ft.depth = true;
+            }
+            break;
         case ModuleType::BindMesh:
             ft.mesh = true;
             ft.render = true; // MeshParticleRender helpers reference gRender
@@ -710,22 +715,35 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("uint r = tid.x / ms;");
             s.line("uint k = tid.x % ms;");
             s.line("if (r >= " + rc + ") return;");
-            s.line("uint slot = cynRibbonPointSlot(r, k, ms);");
-            s.line("uint prevSlot = k > 0u ? cynRibbonPointSlot(r, k - 1u, ms) : 0xFFFFFFFFu;");
-            s.line("uint nextSlot = k + 1u < ms ? cynRibbonPointSlot(r, k + 1u, ms) : 0xFFFFFFFFu;");
+            s.line("uint at;");
+            s.line("uint slot = cynRibbonPointBefore(r, k, ms, at);");
             s.line("uint vertexBase = (r * ms + k) * 2u;");
             s.open("if (slot == 0xFFFFFFFFu)");
-            s.line("cynRibbonWritePair(vertexBase, float3(0.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), 0.0, float(k) * " +
-                   P.f("uvTiling") + ", float4(0.0, 0.0, 0.0, 0.0), r, false);");
+            s.line("cynRibbonWritePair(vertexBase, float3(0.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), 0.0, 0.0, float4(0.0, 0.0, 0.0, 0.0), r, false);");
             s.line("return;");
             s.close();
+            s.line("uint unused;");
+            s.line("uint prevSlot = at > 0u ? cynRibbonPointBefore(r, at - 1u, ms, unused) : 0xFFFFFFFFu;");
+            s.line("uint nextSlot = cynRibbonPointAfter(r, k, ms);");
             s.line("Particle p = cynLoadParticle(slot);");
             s.line("float3 prev = prevSlot != 0xFFFFFFFFu ? cynLoad3(CYN_STREAM_POSITION, prevSlot) : p.position;");
             s.line("float3 next = nextSlot != 0xFFFFFFFFu ? cynLoad3(CYN_STREAM_POSITION, nextSlot) : p.position;");
             s.line("float halfWidth = " + P.f("width") + " * " + sizeExpr + " * 0.5;");
-            s.line("cynRibbonWritePair(vertexBase, p.position + gFrame.simToCamera.xyz, cynNormalizeSafe(next - prev), halfWidth, float(k) * " +
-                   P.f("uvTiling") + ", " + colorExpr + ", r, true);");
+            s.line("cynRibbonWritePair(vertexBase, p.position + gFrame.simToCamera.xyz, cynNormalizeSafe(next - prev), halfWidth, cynRibbonU(r, at, ms, " +
+                   P.f("uvTiling") + "), " + colorExpr + ", r, true);");
             s.close();
+            if (options_.emitRenderEntryPoints) {
+                s.line("[shader(\"vertex\")]");
+                s.open("CynRibbonVaryings vsRibbon(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)");
+                s.line("return cynRibbonVertex(vertexId, instanceId, " + rc + ", " + ms + ");");
+                s.close();
+                s.line("[shader(\"fragment\")]");
+                s.open("float4 fsRibbon(CynRibbonVaryings v) : SV_Target0");
+                s.line("return cynShadeRibbon(v);");
+                s.close();
+                entry("vsRibbon", ShaderStage::Vertex, 0);
+                entry("fsRibbon", ShaderStage::Fragment, 0);
+            }
             entry("csRibbonClear", ShaderStage::Compute, 64);
             entry("csRibbonScatter", ShaderStage::Compute, 64);
             entry("csRibbonBuild", ShaderStage::Compute, 64);
@@ -742,7 +760,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
                 s.close();
                 s.line("[shader(\"fragment\")]");
                 s.open("float4 fsMesh(CynMeshVaryings v) : SV_Target0");
-                s.line("return float4(v.color.rgb * (0.35 + 0.65 * saturate(v.normal.y * 0.5 + 0.5)), v.color.a);");
+                s.line("return cynShadeMesh(v);");
                 s.close();
                 entry("vsMesh", ShaderStage::Vertex, 0);
                 entry("fsMesh", ShaderStage::Fragment, 0);

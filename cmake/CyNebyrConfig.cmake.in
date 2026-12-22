@@ -27,7 +27,7 @@ if(CyNebyr_HAS_TRACE)
     endif()
 endif()
 if(CyNebyr_HAS_CYVEYL_EXTENSION)
-    find_dependency(Cyveyl 2.3 CONFIG)
+    find_dependency(Cyveyl 2.7 CONFIG)
 endif()
 
 include("${_cyn_config_dir}/CyNebyrTargets.cmake")

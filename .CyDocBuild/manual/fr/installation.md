@@ -5,7 +5,7 @@ description: Configurer CMake, sélectionner les backends optionnels et utiliser
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Prérequis {#requirements}
@@ -66,7 +66,7 @@ exécute les suites sur un appareil connecté par ADB. Le preset CMake distinct
 | `CYNEBYR_BUILD_GPU_TESTS` | OFF | Exécuteur Vulkan sans fenêtre et suite de parité GPU |
 | `CYNEBYR_BUILD_MEASUREMENTS` | OFF | Exécutable de mesure |
 | `CYNEBYR_BUILD_EXAMPLES` | OFF | Programmes d'exemple |
-| `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl nécessitant Cyveyl 2.3 |
+| `CYNEBYR_ENABLE_CYVEYL` | OFF | Extension Cyveyl nécessitant Cyveyl 2.7 |
 | `CYNEBYR_SANITIZE_ADDRESS` | OFF | AddressSanitizer ; également UBSan avec les compilateurs compatibles hors MSVC |
 
 Le preset `windows-x64-gpu` ajoute les tests GPU et les mesures. Définir

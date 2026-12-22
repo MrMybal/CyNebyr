@@ -9,8 +9,9 @@ separate Alpha/Beta/Stable designation. The current issue list is maintained in 
 [project tracker](https://github.com/MrMybal/CyNebyr/issues); these notes do not contain
 a bug-by-bug inventory.
 
-- The Cyveyl extension renders sprites and volumes. Ribbon and mesh drawing, consumption of
-  exported light lists/TLAS records and previous-frame depth/Hi-Z integration need host work.
+- The Cyveyl extension renders sprites, ribbons, meshes and volumes. Consumption of exported light
+  lists/TLAS records and previous-frame depth/Hi-Z integration need host work. Sprites are not lit,
+  mesh particles have no shadow nor motion vectors, and stereo frames show no effect.
 - GPU and hybrid emitters need a GPU backend; `VfxWorld::tick()` alone does not submit GPU work.
 - `.cynebyr` format 1 is rejected; re-export old scenes using format 2, centimetres and +Z up.
 - The bilingual local manual uses CyDoc 0.2.0; this is the reader/tooling version, not CyNebyr's.
@@ -208,6 +209,28 @@ a bug-by-bug inventory.
   effect. The same shader compiled again is left in place. If a program keeps the output open while
   another shader is to replace it, on Windows, the call reports an error; it used to succeed with
   the former shader.
+- The drawing in Cyveyl is complete (A3). `BindSprite::blend` and `BindRibbon::blend`: additive as
+  before (`kBlendAdditive`, the default) or opaque smoke (`kBlendAlpha`), sorted back to front on the
+  GPU. Ribbons are drawn, in one piece over the particles that died before older ones, and so are the
+  mesh particles, opaque, lit by the sun of the scene. `CyveylVfxExtension::setMaterial()` gives the
+  texture of a `materialId`, `setMesh()` the triangles of a `meshId`; new `BindMesh::materialId`. The
+  events of the Hybrid emitters reach `VfxWorldConfig::events` a few frames later, as those of a CPU
+  emitter; for a step, at most `maxEventsPerStep`, the strongest impacts. New: `VfxWorld::postEvents()`,
+  `VfxWorldConfig::maxPostedEvents`, `VfxWorldStats::droppedEvents`,
+  `CyveylVfxExtensionConfig::renderRibbons`, `renderMeshes`, `maxEventsPerStep` and `depthFormat`,
+  statistics `ribbonDraws`, `meshDraws`, `sortedEmitters`, `readEvents`, `droppedEvents`, validator
+  error `blend`.
+- **Behaviour changes (A3)**: the sprites are hidden by the surfaces in front of them, and fade near
+  them (`softness`), in Cyveyl; they were seen through walls. The effects are drawn from the farthest
+  to the nearest, no longer in the order they were made. Nothing is drawn in stereo frames, whose
+  two-layer images the extension has never handled. The existing `BindRibbon` and `BindMesh` appear; `renderRibbons` and
+  `renderMeshes` turn them off.
+- The Cyveyl extension requires Cyveyl 2.7 (CySkalyr 0.12.1, CySokl 0.4), whose layouts changed (A3):
+  an extension built against an earlier one must be rebuilt.
+- File format (A3): unchanged version. The new fields are saved by name: the former files give the
+  look they had, and an earlier CyNebyr reads the new files without these fields. The generated
+  shaders change (done again by the extension). `GpuRenderConstants` keeps its size, its `params` and
+  `reserved` fields have a use; new `CYN_TABLE_SORT_*`, `CYN_RENDER_FLAG_*`.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

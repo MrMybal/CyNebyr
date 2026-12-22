@@ -5,7 +5,7 @@ description: Assemble typed modules, diagnose a graph and distinguish value edit
 section: Reference
 parent: overview
 order: 30
-revision: 1
+revision: 2
 ---
 
 ## Author a graph {#modules}
@@ -28,6 +28,10 @@ Each module declares the attributes it reads and writes. The resulting minimal
 SoA layout always includes Position, Velocity, Age, Lifetime and ParticleId, plus
 the additional attributes written by the graph. Reflection also drives asset
 serialization, parameter bindings and GPU packing.
+
+`BindSprite::blend` and `BindRibbon::blend` are `kBlendAdditive` (adds its light) or
+`kBlendAlpha` (hides what is behind it). `materialId` and `meshId` are numbers the
+renderer has a texture and triangles for: see [integration](doc:integration#renderer).
 
 ## Validate before execution {#validation}
 

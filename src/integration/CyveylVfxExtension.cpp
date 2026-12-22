@@ -7,10 +7,10 @@
 #include "cynebyr/fluid/CpuFluidSim.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <functional>
-#include <mutex>
 #include <span>
 #include <sstream>
 #include <thread>
@@ -46,6 +46,35 @@ rhi::BufferUsage storageUsage(bool indirect) {
         u = u | rhi::BufferUsage::Indirect;
     }
     return u;
+}
+
+constexpr u32 kDispatchArgs = gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u;
+constexpr u32 kMaxReadEvents = 4096; // of a step: more would be read for nothing
+
+constexpr std::array<const char*, 3> kVertexEntries = {"vsSprite", "vsRibbon", "vsMesh"}; // by CyveylVfxExtension::Draw
+constexpr std::array<const char*, 3> kFragmentEntries = {"fsSprite", "fsRibbon", "fsMesh"};
+
+// Sampled by the shaders of `stage`. Cyveyl's descriptor of a depth image expects this layout.
+void readDepth(rg::PassBuilder& b, rg::RgTextureHandle depth, rhi::Format format, rhi::PipelineStage stage) {
+    b.readTexture(depth, stage, rhi::AccessFlags::ShaderRead,
+                  rhi::isDepthFormat(format) ? rhi::TextureLayout::DepthStencilReadOnly : rhi::TextureLayout::ShaderReadOnly);
+}
+
+rhi::RenderingInfo renderingInto(rhi::TextureHandle color, const cy::Extent2D& extent) {
+    rhi::RenderingInfo ri;
+    ri.renderArea = {{0, 0}, extent};
+    rhi::RenderingAttachment a;
+    a.texture = color;
+    a.layout = rhi::TextureLayout::ColorAttachment;
+    a.loadOp = rhi::LoadOp::Load;
+    a.storeOp = rhi::StoreOp::Store;
+    ri.colorAttachments.push_back(a);
+    return ri;
+}
+
+void setWholeView(rhi::CommandList& cmd, const cy::Extent2D& extent) {
+    cmd.setViewport({0.0f, 0.0f, static_cast<f32>(extent.width), static_cast<f32>(extent.height), 0.0f, 1.0f});
+    cmd.setScissor({{0, 0}, extent});
 }
 
 void setTable(gpu::GpuBindlessTable& t, u32 slot, u32 index) {
@@ -112,13 +141,17 @@ struct CyveylVfxExtension::EmitterState {
     Program* program = nullptr;
     std::vector<Owned> buffers;
     u32 frame = 0;
-    u32 render[kMaxFrames]{};
+    u32 render[kDraws][kMaxFrames]{}; // of what it draws
     std::vector<gpu::float4> paramValues; // last sent to the params buffer
     std::shared_ptr<LargeArrays> large;   // null without any
     std::vector<LargeArrays::Array> arrays; // of the emitter when `large` was chosen
     u32 attributes = 0, counters = 0, alive[2]{}, dead = 0, params = 0, indirect = 0;
     u32 events = kNoBuffer, lights = kNoBuffer, tlas = kNoBuffer, ribbonTable = kNoBuffer, ribbonHeads = kNoBuffer,
         ribbonVertices = kNoBuffer;
+    u32 sortPairs = kNoBuffer, sortArgs = kNoBuffer, sorted = kNoBuffer; // once its sprites hide what is behind (kBlendAlpha)
+    u32 meshArgs = kNoBuffer;
+    bool drawSorted = false;  // in this frame
+    bool sortRefused = false; // no second try before retryFailedEffects()
     bool initialized = false; // its buffers have their first contents
     bool committedInitialized = false;
     bool hasLights = false;
@@ -130,14 +163,44 @@ struct CyveylVfxExtension::EmitterState {
 struct CyveylVfxExtension::Program {
     std::string stem;
     std::map<std::string, rhi::PipelineHandle, std::less<>> kernels; // by entry point
-    bool hasSprite = false;
-    std::mutex spriteMutex; // passes may be recorded by several threads
-    std::vector<std::pair<rhi::Format, rhi::PipelineHandle>> sprites; // one per target format
+    std::array<bool, kDraws> draws{};
+    struct Variant { // a refused pipeline is kept too: trying again at every frame would not help
+        Draw kind = Draw::Sprite;
+        u32 blend = 0;
+        rhi::Format color = rhi::Format::Undefined;
+        rhi::Format depth = rhi::Format::Undefined;
+        rhi::PipelineHandle pipeline{};
+    };
+    std::vector<Variant> variants;
+
+    [[nodiscard]] bool has(Draw kind) const { return draws[static_cast<std::size_t>(kind)]; }
 
     [[nodiscard]] rhi::PipelineHandle kernel(std::string_view entry) const {
         const auto it = kernels.find(entry);
         return it != kernels.end() ? it->second : rhi::PipelineHandle{};
     }
+};
+
+struct CyveylVfxExtension::Mesh {
+    std::vector<Owned> buffer; // one: position + u, normal + v of each corner
+    u32 corners = 0;
+};
+
+// The counters and events of a step, copied where the host reads them once the frame ran.
+struct CyveylVfxExtension::EventReadback {
+    std::vector<Owned> buffer; // one
+    u32 capacity = 0;          // events it has room for
+    u64 instance = 0;
+    SystemId system{};
+    WorldPos simOrigin{};
+};
+
+struct CyveylVfxExtension::ParticleDraw {
+    Draw kind = Draw::Sprite;
+    u32 materialId = 0;
+    u32 blend = kBlendAdditive;
+    u32 vertices = 0;  // ribbons: per instance
+    u32 instances = 0;
 };
 
 struct CyveylVfxExtension::FluidState {
@@ -470,7 +533,7 @@ CyveylVfxExtension::CyveylVfxExtension(VfxWorld& world, CyveylVfxExtensionConfig
 CyveylVfxExtension::~CyveylVfxExtension() { onUnregister(); }
 
 rr::RenderStageMask CyveylVfxExtension::getSupportedStages() const noexcept {
-    return rr::RenderStageMask::PreCullCompute | rr::RenderStageMask::PreRayTrace |
+    return rr::RenderStageMask::PreCullCompute | rr::RenderStageMask::PreRayTrace | rr::RenderStageMask::OpaqueLighting |
            rr::RenderStageMask::TransparentAndVolumetric;
 }
 
@@ -492,6 +555,18 @@ CyStatus CyveylVfxExtension::onRegister(rr::ExtensionContext& ctx) {
     memory_->framesInFlight = framesInFlight_;
     stats_.createdBuffers = 0;
     stats_.spareBytes = 0;
+    stats_.droppedEvents = 0;
+    for (std::size_t i = 0; i < kDraws; ++i) {
+        rhi::SamplerDesc sd;
+        sd.addressU = static_cast<Draw>(i) != Draw::Sprite ? rhi::SamplerAddressMode::Repeat : rhi::SamplerAddressMode::ClampToEdge;
+        sd.addressV = static_cast<Draw>(i) == Draw::Mesh ? rhi::SamplerAddressMode::Repeat : rhi::SamplerAddressMode::ClampToEdge;
+        sd.debugName = "CyNebyr.Sampler" + std::to_string(i);
+        auto sampler = device_->createSampler(sd);
+        if (!sampler) {
+            return sampler.status();
+        }
+        samplers_[i] = sampler.value();
+    }
     return CyStatus::ok();
 }
 
@@ -501,6 +576,22 @@ void CyveylVfxExtension::onUnregister() {
         return;
     }
     (void)device_->waitIdle();
+    for (u32 i = 1; i <= framesInFlight_; ++i) { // the oldest frame first
+        collectEvents((recordedSlot_ + i) % framesInFlight_);
+    }
+    for (rhi::SamplerHandle& sampler : samplers_) {
+        if (sampler.valid()) {
+            device_->destroySampler(sampler);
+        }
+        sampler = {};
+    }
+    for (auto& [id, mesh] : meshes_) {
+        for (const Owned& o : mesh->buffer) {
+            device_->destroyBuffer(o.handle);
+        }
+    }
+    meshes_.clear();
+    materials_.clear();
     for (auto& [key, e] : emitters_) {
         for (Owned& o : e->buffers) {
             device_->destroyBuffer(o.handle);
@@ -526,8 +617,10 @@ void CyveylVfxExtension::onUnregister() {
         for (const auto& [entry, pipeline] : program->kernels) {
             device_->destroyPipeline(pipeline);
         }
-        for (const auto& [format, pipeline] : program->sprites) {
-            device_->destroyPipeline(pipeline);
+        for (const Program::Variant& v : program->variants) {
+            if (v.pipeline.valid()) {
+                device_->destroyPipeline(v.pipeline);
+            }
         }
     }
     emitters_.clear();
@@ -541,6 +634,14 @@ void CyveylVfxExtension::onUnregister() {
 
 // ---- shader compilation ------------------------------------------------------------------------
 namespace {
+
+std::vector<ShaderEntryPoint> computeEntries(std::initializer_list<const char*> names) {
+    std::vector<ShaderEntryPoint> out;
+    for (const char* name : names) {
+        out.push_back({name, ShaderStage::Compute, 64u});
+    }
+    return out;
+}
 
 struct ShaderJob {
     std::string entry;
@@ -629,7 +730,7 @@ CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxEx
 } // namespace
 
 CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& kind, const std::string& source,
-                                                         const std::vector<std::string>& entries, bool sprite,
+                                                         const std::vector<ShaderEntryPoint>& entries,
                                                          const std::vector<std::string>& capabilities, CyStatus& status) {
     // Named by what it is made of, the source and the shader library: never by the name of an effect.
     const std::string stem =
@@ -642,12 +743,13 @@ CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& kind
         return nullptr;
     }
     std::vector<ShaderJob> jobs;
-    for (const std::string& e : entries) {
-        jobs.push_back({e, rhi::ShaderStage::Compute, {}, {}});
-    }
-    if (sprite) {
-        jobs.push_back({"vsSprite", rhi::ShaderStage::Vertex, {}, {}});
-        jobs.push_back({"fsSprite", rhi::ShaderStage::Fragment, {}, {}});
+    for (const ShaderEntryPoint& e : entries) {
+        jobs.push_back({e.name,
+                        e.stage == ShaderStage::Vertex     ? rhi::ShaderStage::Vertex
+                        : e.stage == ShaderStage::Fragment ? rhi::ShaderStage::Fragment
+                                                           : rhi::ShaderStage::Compute,
+                        {},
+                        {}});
     }
     status = compileAndRegister(*shaders_, config_, stem, source, jobs, capabilities, stats_.compiledShaders);
     if (!status) {
@@ -656,9 +758,14 @@ CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& kind
     }
     auto p = std::make_unique<Program>();
     p->stem = stem;
-    p->hasSprite = sprite;
-    for (const std::string& e : entries) {
-        auto pipeline = device_->createComputePipeline({shaders_->getShader(shaderKey(stem, e)), shaderKey(stem, e)});
+    for (const ShaderEntryPoint& e : entries) {
+        if (e.stage != ShaderStage::Compute) {
+            for (std::size_t i = 0; i < kDraws; ++i) {
+                p->draws[i] = p->draws[i] || e.name == kVertexEntries[i];
+            }
+            continue;
+        }
+        auto pipeline = device_->createComputePipeline({shaders_->getShader(shaderKey(stem, e.name)), shaderKey(stem, e.name)});
         if (!pipeline) {
             status = pipeline.status();
             for (const auto& [entry, created] : p->kernels) {
@@ -667,31 +774,36 @@ CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& kind
             refusedPrograms_.emplace(stem, status);
             return nullptr;
         }
-        p->kernels.emplace(e, pipeline.value());
+        p->kernels.emplace(e.name, pipeline.value());
     }
     return programs_.emplace(stem, std::move(p)).first->second.get();
 }
 
-rhi::PipelineHandle CyveylVfxExtension::spritePipeline(Program& p, rhi::Format format) {
-    const std::lock_guard<std::mutex> lock(p.spriteMutex);
-    for (const auto& [f, pipeline] : p.sprites) {
-        if (f == format) {
-            return pipeline;
+rhi::PipelineHandle CyveylVfxExtension::drawPipeline(Program& p, Draw kind, u32 blend, rhi::Format color, rhi::Format depth) {
+    for (const Program::Variant& v : p.variants) {
+        if (v.kind == kind && v.blend == blend && v.color == color && v.depth == depth) {
+            return v.pipeline;
         }
     }
     rhi::GraphicsPipelineDesc gd;
-    gd.vertexShader = shaders_->getShader(shaderKey(p.stem, "vsSprite"));
-    gd.fragmentShader = shaders_->getShader(shaderKey(p.stem, "fsSprite"));
-    gd.colorFormats = {format};
-    gd.blendMode = rhi::BlendMode::Additive;
-    gd.debugName = "CyNebyr.Sprite." + p.stem;
-    auto created = device_->createGraphicsPipeline(gd);
-    // A refusal is kept too: trying again at every frame would not help.
-    p.sprites.emplace_back(format, created ? created.value() : rhi::PipelineHandle{});
-    if (!created) {
-        CYN_TRACE_LOG(Error, "CyNebyr.Cyveyl", "Sprite pipeline refused");
+    gd.vertexShader = shaders_->getShader(shaderKey(p.stem, kVertexEntries[static_cast<std::size_t>(kind)]));
+    gd.fragmentShader = shaders_->getShader(shaderKey(p.stem, kFragmentEntries[static_cast<std::size_t>(kind)]));
+    gd.colorFormats = {color};
+    if (kind == Draw::Mesh) {
+        gd.depthFormat = depth;
+        gd.depthTestEnable = true;
+        gd.depthWriteEnable = true;
+        gd.blendMode = rhi::BlendMode::Opaque;
+    } else {
+        gd.blendMode = blend == kBlendAlpha ? rhi::BlendMode::AlphaBlend : rhi::BlendMode::Additive;
     }
-    return p.sprites.back().second;
+    gd.debugName = "CyNebyr." + p.stem + "." + kVertexEntries[static_cast<std::size_t>(kind)];
+    auto created = device_->createGraphicsPipeline(gd);
+    p.variants.push_back({kind, blend, color, depth, created ? created.value() : rhi::PipelineHandle{}});
+    if (!created) {
+        CYN_TRACE_LOG(Error, "CyNebyr.Cyveyl", "Drawing pipeline refused");
+    }
+    return p.variants.back().pipeline;
 }
 
 void CyveylVfxExtension::reportFailure(std::string_view name, const CyStatus& why) {
@@ -702,6 +814,9 @@ void CyveylVfxExtension::reportFailure(std::string_view name, const CyStatus& wh
 void CyveylVfxExtension::retryFailedEffects() {
     refusedPrograms_.clear();
     std::erase_if(emitters_, [](const auto& entry) { return entry.second->failed; });
+    for (auto& [key, state] : emitters_) {
+        state->sortRefused = false;
+    }
     std::erase_if(fluids_, [](const auto& entry) { return entry.second->failed; });
 }
 
@@ -760,7 +875,7 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
     SlangCodegenOptions options;
     options.limits = world_.config().limits;
     options.bindingModel = ShaderBindingModel::CyveylBindless;
-    options.emitRenderEntryPoints = config_.renderSprites;
+    options.emitRenderEntryPoints = config_.renderSprites || config_.renderRibbons || config_.renderMeshes;
     options.spriteMotionVectors = false;
     const Status gs = SlangCodegen(options).generate(emitter, &system, static_cast<i32>(st->emitterIndex), st->shader);
     if (!gs) {
@@ -776,8 +891,15 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
     const u32 padded = AttributeLayout::paddedCapacity(st->capacity);
     const std::string base = "CyNebyr." + emitter.name + ".";
     CyStatus s = d.prepareCommon(st->capacity);
-    for (u32 i = 0; i < kMaxFrames && s; ++i) {
-        s = d.allocate(st->buffers, sizeof(gpu::GpuRenderConstants), true, false, base + "render" + std::to_string(i), st->render[i]);
+    const BindSprite* sprite = config_.renderSprites ? emitter.graph.find<BindSprite>() : nullptr;
+    const BindRibbon* ribbon = config_.renderRibbons ? emitter.graph.find<BindRibbon>() : nullptr;
+    const BindMesh* mesh = config_.renderMeshes ? emitter.graph.find<BindMesh>() : nullptr;
+    const std::array<bool, kDraws> draws = {sprite != nullptr, ribbon != nullptr, mesh != nullptr};
+    for (u32 i = 0; i < kDraws * kMaxFrames && s; ++i) {
+        if (draws[i / kMaxFrames]) {
+            s = d.allocate(st->buffers, sizeof(gpu::GpuRenderConstants), true, false, base + "render" + std::to_string(i),
+                           st->render[i / kMaxFrames][i % kMaxFrames]);
+        }
     }
     if (s) s = d.allocate(st->buffers, sizeof(gpu::GpuFrameConstants), false, false, base + "frame", st->frame);
     if (s) s = d.allocate(st->buffers, static_cast<u64>(st->shader.layout.streamCount()) * padded * 4u, false, false, base + "attributes", st->attributes);
@@ -799,12 +921,18 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
         st->hasTlasExport = true;
         s = d.allocate(st->buffers, static_cast<u64>(st->capacity) * sizeof(gpu::GpuTlasInstance), false, false, base + "tlasInstances", st->tlas);
     }
-    if (emitter.graph.find<BindRibbon>() != nullptr) {
+    if (ribbon != nullptr) {
         const u64 ribbons = std::max(st->shader.ribbonCount, 1u);
         const u64 cells = ribbons * std::max(st->shader.ribbonMaxSegments, 1u);
         if (s) s = d.allocate(st->buffers, cells * 8u, false, false, base + "ribbonTable", st->ribbonTable);
         if (s) s = d.allocate(st->buffers, ribbons * 4u, false, false, base + "ribbonHeads", st->ribbonHeads);
         if (s) s = d.allocate(st->buffers, cells * 2u * 48u, false, false, base + "ribbonVertices", st->ribbonVertices);
+    }
+    if (s && mesh != nullptr) {
+        s = d.allocate(st->buffers, 16u, false, true, base + "meshArgs", st->meshArgs);
+    }
+    if (s && sprite != nullptr && sprite->blend == kBlendAlpha) {
+        s = prepareSort(*st);
     }
     if (s) s = bindLargeArrays(*st, emitter);
     if (!s) {
@@ -815,16 +943,39 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem&
     std::memcpy(st->buffers[st->counters].mapped, counters.data(), sizeof(counters));
 
     // ---- shaders / pipelines ----
-    std::vector<std::string> entries;
-    u32 spriteEntries = 0;
+    std::vector<ShaderEntryPoint> entries;
     for (const ShaderEntryPoint& ep : st->shader.entryPoints) {
-        if (ep.stage == ShaderStage::Compute) {
-            entries.push_back(ep.name); // the ribbon ones are not dispatched yet (future work)
-        } else if (config_.renderSprites && (ep.name == "vsSprite" || ep.name == "fsSprite")) {
-            ++spriteEntries;
+        bool wanted = ep.stage == ShaderStage::Compute;
+        for (std::size_t i = 0; i < kDraws; ++i) {
+            wanted = wanted || (draws[i] && (ep.name == kVertexEntries[i] || ep.name == kFragmentEntries[i]));
+        }
+        if (wanted) {
+            entries.push_back(ep);
         }
     }
-    st->program = program("Emitter", st->shader.source, entries, spriteEntries == 2, st->shader.capabilities, s);
+    st->program = program("Emitter", st->shader.source, entries, st->shader.capabilities, s);
+    return s;
+}
+
+// The shaders and the memory that put the particles of an emitter in order.
+CyStatus CyveylVfxExtension::prepareSort(EmitterState& es) {
+    CyStatus s = CyStatus::ok();
+    static const std::vector<ShaderEntryPoint> kEntries = computeEntries(
+        {"csSortBegin", "csSortKeys", "csSortBlocks", "csSortFlip", "csSortDisperse", "csSortMergeBlocks", "csSortWrite"});
+    if (program("ParticleSort", "#define CYN_BINDLESS 1\n#include \"cynebyr/ParticleSort.slang\"\n", kEntries, {}, s) == nullptr) {
+        return s;
+    }
+    const std::string base = "CyNebyr." + es.name + ".";
+    const u64 capacity = es.capacity;
+    u32 pairs = kNoBuffer, args = kNoBuffer, sorted = kNoBuffer;
+    s = memory_->allocate(es.buffers, capacity * 8u, false, false, base + "sortPairs", pairs);
+    if (s) s = memory_->allocate(es.buffers, static_cast<u64>(gpu::CYN_SORT_ARGS_COUNT) * 16u, false, true, base + "sortArgs", args);
+    if (s) s = memory_->allocate(es.buffers, capacity * 4u, false, false, base + "sorted", sorted);
+    if (s) {
+        es.sortPairs = pairs;
+        es.sortArgs = args;
+        es.sorted = sorted;
+    }
     return s;
 }
 
@@ -883,21 +1034,20 @@ CyStatus CyveylVfxExtension::createFluid(FluidState& state, const VfxSystem& sys
     if (!s) {
         return s;
     }
-    static const std::vector<std::string> kEntries = {"csFluidInject",     "csFluidAdvectVelocity", "csFluidAdvectScalars",
-                                       "csFluidCombustion", "csFluidCurl",           "csFluidVorticity",
-                                       "csFluidDivergence", "csFluidJacobiEven",     "csFluidJacobiOdd",
-                                       "csFluidProject"};
+    static const std::vector<ShaderEntryPoint> kEntries = computeEntries(
+        {"csFluidInject", "csFluidAdvectVelocity", "csFluidAdvectScalars", "csFluidCombustion", "csFluidCurl",
+         "csFluidVorticity", "csFluidDivergence", "csFluidJacobiEven", "csFluidJacobiOdd", "csFluidProject"});
     const Program* solver = program("FluidGrid2D3D", "#define CYN_BINDLESS 1\n#include \"cynebyr/FluidGrid2D3D.slang\"\n",
-                                    kEntries, false, {}, s);
+                                    kEntries, {}, s);
     if (solver == nullptr) {
         return s;
     }
     for (std::size_t i = 0; i < st->kernels.size(); ++i) {
-        st->kernels[i] = solver->kernel(kEntries[i]);
+        st->kernels[i] = solver->kernel(kEntries[i].name);
     }
     if (config_.renderVolumes && st->hasVolume) {
         const Program* volume = program("VolumeRaymarch", "#define CYN_BINDLESS 1\n#include \"cynebyr/VolumeRaymarch.slang\"\n",
-                                        {"csVolumeRaymarch"}, false, {}, s);
+                                        computeEntries({"csVolumeRaymarch"}), {}, s);
         if (volume == nullptr) {
             return s;
         }
@@ -972,6 +1122,91 @@ CyStatus CyveylVfxExtension::bindLargeArrays(EmitterState& es, const VfxEmitter&
     return CyStatus::ok();
 }
 
+void CyveylVfxExtension::setMaterial(u32 materialId, const CyveylVfxMaterial& material) { materials_[materialId] = material; }
+
+void CyveylVfxExtension::removeMaterial(u32 materialId) { materials_.erase(materialId); }
+
+Status CyveylVfxExtension::setMesh(u32 meshId, const CyveylVfxMesh& mesh) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.setMesh");
+    if (device_ == nullptr) {
+        return Status::error(StatusCode::InvalidArgument, "extension not registered");
+    }
+    const std::size_t points = mesh.positions.size();
+    const std::size_t corners = mesh.indices.empty() ? points : mesh.indices.size();
+    if (corners == 0 || corners % 3 != 0 || corners > 0xFFFFFFFFu || (!mesh.normals.empty() && mesh.normals.size() != points) ||
+        (!mesh.uvs.empty() && mesh.uvs.size() != points) ||
+        std::any_of(mesh.indices.begin(), mesh.indices.end(), [points](u32 i) { return i >= points; })) {
+        return Status::error(StatusCode::InvalidArgument, "a mesh needs triangles, and normals and uvs for every position or none");
+    }
+    const auto at = [&mesh](std::size_t corner) { return mesh.indices.empty() ? corner : mesh.indices[corner]; };
+    std::vector<gpu::float4> vertices;
+    vertices.reserve(corners * 2);
+    for (std::size_t c = 0; c < corners; ++c) {
+        const std::size_t first = c / 3 * 3;
+        const Vec3 p = mesh.positions[at(c)];
+        const Vec3 a = mesh.positions[at(first)];
+        const Vec3 face = cyskalyr::cross(mesh.positions[at(first + 1)] - a, mesh.positions[at(first + 2)] - a);
+        const Vec3 n = mesh.normals.empty() ? cyskalyr::normalizeOr(face, Vec3::up()) : mesh.normals[at(c)];
+        const cyskalyr::Vec2 uv = mesh.uvs.empty() ? cyskalyr::Vec2{} : mesh.uvs[at(c)];
+        vertices.push_back({p.x, p.y, p.z, uv.x});
+        vertices.push_back({n.x, n.y, n.z, uv.y});
+    }
+    auto created = std::make_unique<Mesh>();
+    created->corners = static_cast<u32>(corners);
+    u32 index = 0;
+    CyStatus s = memory_->allocate(created->buffer, vertices.size() * sizeof(gpu::float4), false, false, "CyNebyr.Mesh", index);
+    if (s) s = device_->uploadBuffer(created->buffer[index].handle, vertices.data(), vertices.size() * sizeof(gpu::float4));
+    if (!s) {
+        memory_->retire(created->buffer);
+        return Status::error(StatusCode::GpuError, s.message);
+    }
+    removeMesh(meshId);
+    meshes_[meshId] = std::move(created);
+    return Status::ok();
+}
+
+void CyveylVfxExtension::removeMesh(u32 meshId) {
+    if (const auto it = meshes_.find(meshId); it != meshes_.end()) {
+        memory_->retire(it->second->buffer); // once the frames in flight are done with it
+        meshes_.erase(it);
+    }
+}
+
+void CyveylVfxExtension::collectEvents(u32 slot) {
+    std::vector<VfxEvent> events;
+    for (EventReadback& r : readbacks_[slot]) {
+        const u8* data = static_cast<const u8*>(r.buffer.front().mapped);
+        std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+        std::memcpy(counters.data(), data, sizeof(counters));
+        const u32 made = counters[gpu::CYN_COUNTER_EVENTS];
+        const u32 count = std::min(made, r.capacity);
+        stats_.droppedEvents += counters[gpu::CYN_COUNTER_EVENTS_DROPPED];
+        std::vector<gpu::GpuVfxEvent> read(count);
+        std::memcpy(read.data(), data + sizeof(counters), count * sizeof(gpu::GpuVfxEvent));
+        if (read.size() > config_.maxEventsPerStep) { // as EventReadbackRing
+            std::nth_element(read.begin(), read.begin() + config_.maxEventsPerStep, read.end(), [](const auto& a, const auto& b) {
+                return a.velocitySpeed.w != b.velocitySpeed.w ? a.velocitySpeed.w > b.velocitySpeed.w : a.particleId < b.particleId;
+            });
+            stats_.droppedEvents += read.size() - config_.maxEventsPerStep;
+            read.resize(config_.maxEventsPerStep);
+        }
+        // The GPU writes them in no order.
+        std::sort(read.begin(), read.end(), [](const auto& a, const auto& b) {
+            return a.particleId != b.particleId ? a.particleId < b.particleId : a.type < b.type;
+        });
+        for (const gpu::GpuVfxEvent& e : read) {
+            VfxEvent& out = events.emplace_back(fromGpuEvent(e));
+            out.instance = r.instance;
+            out.system = r.system;
+            out.worldPosition = cyskalyr::toWorld(out.position, r.simOrigin);
+        }
+        memory_->recycle(r.buffer, true);
+    }
+    readbacks_[slot].clear();
+    stats_.readEvents = static_cast<u32>(events.size());
+    world_.postEvents(events);
+}
+
 Status CyveylVfxExtension::prepare(const VfxSystem& system, u32 instances) {
     CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.prepare");
     if (device_ == nullptr) {
@@ -991,8 +1226,17 @@ Status CyveylVfxExtension::prepare(const VfxSystem& system, u32 instances) {
             EmitterState& st = *emitters.emplace_back(std::make_unique<EmitterState>());
             st.emitterIndex = i;
             s = createEmitter(st, system);
-            if (s && st.program->hasSprite) {
-                (void)spritePipeline(*st.program, config_.hdrFormat);
+            if (s) {
+                const auto& graph = system.emitters()[i].graph;
+                if (st.program->has(Draw::Sprite)) {
+                    (void)drawPipeline(*st.program, Draw::Sprite, graph.find<BindSprite>()->blend, config_.hdrFormat, rhi::Format::Undefined);
+                }
+                if (st.program->has(Draw::Ribbon)) {
+                    (void)drawPipeline(*st.program, Draw::Ribbon, graph.find<BindRibbon>()->blend, config_.hdrFormat, rhi::Format::Undefined);
+                }
+                if (st.program->has(Draw::Mesh)) {
+                    (void)drawPipeline(*st.program, Draw::Mesh, 0u, config_.hdrFormat, config_.depthFormat);
+                }
             }
             if (s && st.large != nullptr && !st.large->sent) {
                 std::vector<gpu::float4> params, aux;
@@ -1059,10 +1303,17 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
     stats_.simulatedEmitters = 0;
     stats_.simulatedFluids = 0;
     stats_.valueUploads = 0;
+    stats_.sortedEmitters = 0;
+    stats_.spriteDraws = 0; // here: some modes of Cyveyl draw without one of the stages below
+    stats_.ribbonDraws = 0;
+    stats_.meshDraws = 0;
+    stats_.volumeDraws = 0;
     onFrameCommitted(slot); // the previous frame, unless it was reported lost
     memory_->frame += memory_->discarded ? 0u : 1u;
     memory_->discarded = false;
     beginUploads(slot);
+    collectEvents(slot);
+    recordedSlot_ = slot;
     releaseFinished();
 
     // The ticks since the previous frame (none, or several), in order; in each, fluids before particles.
@@ -1130,6 +1381,10 @@ void CyveylVfxExtension::onFrameDiscarded(u32) noexcept {
     }
     if (memory_ != nullptr) {
         memory_->discarded = true;
+        for (EventReadback& r : readbacks_[recordedSlot_]) {
+            memory_->recycle(r.buffer, true);
+        }
+        readbacks_[recordedSlot_].clear();
     }
     recordedTick_ = committedTick_;
 }
@@ -1312,8 +1567,7 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
         auxSent = sendAux;
     }
     if (!es->initialized) {
-        for (const u32 b : {es->attributes, es->alive[0], es->alive[1], es->indirect, es->events, es->lights, es->tlas,
-                            es->ribbonTable, es->ribbonHeads, es->ribbonVertices}) {
+        for (const u32 b : {es->attributes, es->alive[0], es->alive[1], es->indirect, es->events, es->lights, es->tlas}) {
             if (b != kNoBuffer) {
                 uploads.push_back({{}, 0u, es->buffers[b].desc.size, es->buffers[b].handle, 0u});
             }
@@ -1350,7 +1604,7 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
         setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, none);
     }
     setTable(t, gpu::CYN_TABLE_LIGHTS_OUT, idx(es->lights));
-    setTable(t, gpu::CYN_TABLE_RENDER, idx(es->render[slot]));
+    setTable(t, gpu::CYN_TABLE_RENDER, none); // what draws has its own
     setTable(t, gpu::CYN_TABLE_RIBBON_TABLE, idx(es->ribbonTable));
     setTable(t, gpu::CYN_TABLE_RIBBON_HEADS, idx(es->ribbonHeads));
     setTable(t, gpu::CYN_TABLE_RIBBON_VERTICES, idx(es->ribbonVertices));
@@ -1383,6 +1637,29 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
         }
     }
     const bool readsAux = es->large != nullptr && !auxSent;
+    // Hybrid: the game hears of the events, a few frames later.
+    rhi::BufferHandle readback{};
+    u64 readBytes = 0;
+    if ((c.emitter.z & gpu::CYN_FRAME_FLAG_EVENTS_TO_CPU) != 0u && es->events != kNoBuffer && world_.config().events != nullptr) {
+        EventReadback r;
+        r.capacity = std::min(es->eventCapacity, kMaxReadEvents);
+        r.instance = frame.instance.value;
+        r.system = system.id();
+        r.simOrigin = frame.simOrigin;
+        readBytes = static_cast<u64>(r.capacity) * sizeof(gpu::GpuVfxEvent);
+        u32 index = 0;
+        const CyStatus s = memory_->allocate(r.buffer, gpu::CYN_COUNTER_COUNT * 4u + readBytes, true, false, "CyNebyr.EventReadback",
+                                             index, rhi::MemoryUsage::GpuToCpu);
+        if (s) {
+            readback = r.buffer[index].handle;
+            readbacks_[slot].push_back(std::move(r));
+        } else { // the effect goes on without them
+            memory_->retire(r.buffer);
+            reportFailure(es->name, s);
+        }
+    }
+    const rhi::BufferHandle countersBuffer = es->buffers[es->counters].handle;
+    const rhi::BufferHandle eventsBuffer = readback.valid() ? es->buffers[es->events].handle : rhi::BufferHandle{};
     graph.addPass(
         "CyNebyr.Simulate." + es->name, rhi::QueueType::Graphics,
         [handles, indirect, aux, readsAux](rg::PassBuilder& b) {
@@ -1401,10 +1678,11 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
             }
             b.setSideEffect(true);
         },
-        [es, t, indirectBuffer, uploads](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
+        [es, t, indirectBuffer, uploads, readback, readBytes, countersBuffer,
+         eventsBuffer](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
             recordUploads(cmd, uploads);
             const Program& p = *es->program;
-            constexpr u64 kDispatch = gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u;
+            constexpr u64 kDispatch = kDispatchArgs;
             auto bind = [&](rhi::PipelineHandle pipeline) {
                 cmd.bindComputePipeline(pipeline);
                 cmd.pushConstants(t);
@@ -1424,6 +1702,19 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
             bind(p.kernel("csEndFrame"));
             cmd.dispatch(1u, 1u, 1u);
             barrier(cmd);
+            if (readback.valid()) {
+                constexpr u64 kCounters = gpu::CYN_COUNTER_COUNT * 4u;
+                rhi::BarrierBatch before;
+                before.memoryBarriers.push_back({rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderWrite,
+                                                 rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferRead});
+                cmd.pipelineBarrier(before);
+                cmd.copyBuffer(countersBuffer, readback, kCounters);
+                cmd.copyBuffer(eventsBuffer, readback, readBytes, 0u, kCounters);
+                rhi::BarrierBatch after;
+                after.memoryBarriers.push_back({rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite,
+                                                rhi::PipelineStage::Host, rhi::AccessFlags::HostRead});
+                cmd.pipelineBarrier(after);
+            }
         });
     es->parity ^= 1u;
     es->lastTick = frame.worldTick;
@@ -1432,21 +1723,89 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
     ++stats_.simulatedEmitters;
 }
 
-// Lights and TLAS instances are relative to the camera: written at every frame, even without a new step.
+// All of this depends on the camera: written at every frame, even without a new step.
 void CyveylVfxExtension::recordExports(rg::RenderGraph& graph, const rr::FrameBlackboard& bb, u32 slot, EmitterState& es) {
-    if (!drawable(es)) {
+    es.drawSorted = false;
+    const VfxEmitter* emitter = drawable(es) ? liveEmitter(es) : nullptr;
+    if (emitter == nullptr) {
         return;
     }
-    std::vector<rhi::PipelineHandle> kernels;
+    struct Dispatch {
+        rhi::PipelineHandle pipeline{};
+        gpu::GpuBindlessTable table{};
+        rhi::BufferHandle args{}; // none: `groups`
+        u64 offset = 0;
+        u32 groups = 0;
+    };
+    std::vector<Dispatch> work;
+    const Vec3 simToCamera = cyskalyr::toCameraRelative(drawOrigin(es), bb.cameraUniforms.worldPosition);
+    const rhi::BufferHandle indirectBuffer = es.buffers[es.indirect].handle;
+    gpu::GpuBindlessTable t = es.table;
+    setTable(t, gpu::CYN_TABLE_ALIVE_OUT, es.buffers[es.alive[es.parity]].bindless); // the last one written
     for (const char* entry : {"csExportLights", "csExportTlasInstances"}) {
         if (const rhi::PipelineHandle k = es.program->kernel(entry); k.valid()) {
-            kernels.push_back(k);
+            work.push_back({k, t, indirectBuffer, kDispatchArgs, 0u});
         }
     }
-    if (kernels.empty()) {
+    if (es.program->has(Draw::Ribbon)) {
+        const u32 groups = (std::max(es.shader.ribbonCount, 1u) * std::max(es.shader.ribbonMaxSegments, 1u) + 63u) / 64u;
+        work.push_back({es.program->kernel("csRibbonClear"), t, {}, 0u, groups});
+        work.push_back({es.program->kernel("csRibbonScatter"), t, indirectBuffer, kDispatchArgs, 0u});
+        work.push_back({es.program->kernel("csRibbonBuild"), t, {}, 0u, groups});
+    }
+    const BindSprite* sprite = es.program->has(Draw::Sprite) ? emitter->graph.find<BindSprite>() : nullptr;
+    if (sprite != nullptr && sprite->blend == kBlendAlpha) {
+        CyStatus s = CyStatus::ok();
+        if (es.sorted == kNoBuffer && !es.sortRefused) { // it was additive until now
+            s = prepareSort(es);
+            es.sortRefused = !s;
+        }
+        if (!s) {
+            reportFailure(es.name, s);
+        }
+        if (es.sorted != kNoBuffer) { // else drawn in the order it has
+            const auto sorter = std::find_if(programs_.begin(), programs_.end(), [](const auto& p) { return p.first.starts_with("ParticleSort_"); });
+            const Program& p = *sorter->second;
+            const rhi::BufferHandle args = es.buffers[es.sortArgs].handle;
+            gpu::GpuBindlessTable st{};
+            setTable(st, gpu::CYN_TABLE_SORT_ALIVE, es.buffers[es.alive[es.parity]].bindless);
+            setTable(st, gpu::CYN_TABLE_SORT_ATTRIBUTES, es.buffers[es.attributes].bindless);
+            setTable(st, gpu::CYN_TABLE_SORT_COUNTERS, es.buffers[es.counters].bindless);
+            setTable(st, gpu::CYN_TABLE_SORT_PAIRS, es.buffers[es.sortPairs].bindless);
+            setTable(st, gpu::CYN_TABLE_SORT_SORTED, es.buffers[es.sorted].bindless);
+            setTable(st, gpu::CYN_TABLE_SORT_ARGS, es.buffers[es.sortArgs].bindless);
+            setTable(st, gpu::CYN_TABLE_SORT_STREAM, es.shader.layout.stream(AttributeId::Position));
+            setTable(st, gpu::CYN_TABLE_SORT_PADDED_CAPACITY, AttributeLayout::paddedCapacity(es.capacity));
+            // The fourth row of the matrix gives the depth of a place relative to the camera.
+            const cyskalyr::Mat4& m = bb.cameraUniforms.viewProj;
+            const std::array<f32, 4> toDepth = {m.at(3, 0), m.at(3, 1), m.at(3, 2),
+                                                m.at(3, 0) * simToCamera.x + m.at(3, 1) * simToCamera.y + m.at(3, 2) * simToCamera.z + m.at(3, 3)};
+            for (u32 i = 0; i < 4; ++i) {
+                setTable(st, gpu::CYN_TABLE_SORT_DEPTH + i, std::bit_cast<u32>(toDepth[i]));
+            }
+            const auto pass = [&](const char* entry, u32 index, u32 block = 0u) {
+                setTable(st, gpu::CYN_TABLE_SORT_BLOCK, block);
+                work.push_back({p.kernel(entry), st, args, index * 16ull, 0u});
+            };
+            work.push_back({p.kernel("csSortBegin"), st, {}, 0u, 1u});
+            pass("csSortKeys", 0u);
+            pass("csSortBlocks", 1u);
+            u32 level = 1u;
+            for (u64 half = gpu::CYN_SORT_LOCAL_BLOCK; half < es.capacity; half *= 2u, ++level) {
+                pass("csSortFlip", level * 2u, static_cast<u32>(half * 2u));
+                for (u64 part = half; part > gpu::CYN_SORT_LOCAL_BLOCK; part /= 2u) {
+                    pass("csSortDisperse", level * 2u, static_cast<u32>(part));
+                }
+                pass("csSortMergeBlocks", level * 2u + 1u);
+            }
+            pass("csSortWrite", 0u);
+            es.drawSorted = true;
+            ++stats_.sortedEmitters;
+        }
+    }
+    if (work.empty()) {
         return;
     }
-    const Vec3 simToCamera = cyskalyr::toCameraRelative(drawOrigin(es), bb.cameraUniforms.worldPosition);
     es.constants.simToCamera = {simToCamera.x, simToCamera.y, simToCamera.z, 0.0f};
     std::vector<Upload> uploads;
     CyStatus s = stageUpload(slot, &es.constants, sizeof(es.constants), es.buffers[es.frame].handle, uploads);
@@ -1456,15 +1815,13 @@ void CyveylVfxExtension::recordExports(rg::RenderGraph& graph, const rr::FrameBl
     }
     if (!s) {
         reportFailure(es.name, s);
+        es.drawSorted = false;
         return;
     }
-    gpu::GpuBindlessTable t = es.table;
-    setTable(t, gpu::CYN_TABLE_ALIVE_OUT, es.buffers[es.alive[es.parity]].bindless); // the last one written
     std::vector<rg::RgBufferHandle> handles;
     for (const Owned& o : es.buffers) {
         handles.push_back(importOnce(graph, &o));
     }
-    const rhi::BufferHandle indirectBuffer = es.buffers[es.indirect].handle;
     graph.addPass(
         "CyNebyr.Export." + es.name, rhi::QueueType::Graphics,
         [handles](rg::PassBuilder& b) {
@@ -1475,15 +1832,25 @@ void CyveylVfxExtension::recordExports(rg::RenderGraph& graph, const rr::FrameBl
             }
             b.setSideEffect(true);
         },
-        [kernels, t, indirectBuffer, uploads](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
+        [work, uploads](const rg::RenderGraphContext&, rhi::CommandList& cmd) {
             recordUploads(cmd, uploads);
-            for (const rhi::PipelineHandle k : kernels) {
-                cmd.bindComputePipeline(k);
-                cmd.pushConstants(t);
-                cmd.dispatchIndirect(indirectBuffer, gpu::CYN_INDIRECT_DISPATCH_OFFSET_UINTS * 4u);
+            for (const Dispatch& d : work) {
+                cmd.bindComputePipeline(d.pipeline);
+                cmd.pushConstants(d.table);
+                if (d.args.valid()) {
+                    cmd.dispatchIndirect(d.args, d.offset);
+                } else {
+                    cmd.dispatch(d.groups, 1u, 1u);
+                }
                 barrier(cmd);
             }
         });
+}
+
+// The emitter as the game has it now.
+const VfxEmitter* CyveylVfxExtension::liveEmitter(const EmitterState& es) const {
+    const VfxSystem* system = std::as_const(world_).system(es.instance);
+    return system != nullptr && es.emitterIndex < system->emitters().size() ? &system->emitters()[es.emitterIndex] : nullptr;
 }
 
 // Has particles to show: simulated at least once, and not paused by its distance or the frustum.
@@ -1498,173 +1865,287 @@ WorldPos CyveylVfxExtension::drawOrigin(const EmitterState& es) const {
                                                                                              : es.simOrigin;
 }
 
-// ---- TransparentAndVolumetric: sprites + volumes into HDR --------------------------------------
-CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
-    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.recordTransparent");
-    stats_.spriteDraws = 0;
-    stats_.volumeDraws = 0;
-    if (!bb.hdrColorTarget.valid()) {
-        return CyStatus::ok();
+// ---- OpaqueLighting: meshes. TransparentAndVolumetric: sprites, ribbons, volumes ----------------
+void CyveylVfxExtension::recordDraw(rg::RenderGraph& graph, const rr::FrameBlackboard& bb, EmitterState& es, const ParticleDraw& draw) {
+    const u32 slot = bb.frameSlot % framesInFlight_;
+    const std::size_t kind = static_cast<std::size_t>(draw.kind);
+    const bool isMesh = draw.kind == Draw::Mesh;
+    const Mesh* mesh = nullptr;
+    if (isMesh) {
+        const auto known = meshes_.find(liveEmitter(es)->graph.find<BindMesh>()->meshId);
+        if (known == meshes_.end()) {
+            return;
+        }
+        mesh = known->second.get();
     }
+    const rg::RgTextureHandle hdr = bb.hdrColorTarget;
+    const rg::RgTextureHandle depth = bb.depthBuffer;
+    const rhi::Format depthFormat = graph.textureFormat(depth);
+    const rhi::PipelineHandle pipeline =
+        drawPipeline(*es.program, draw.kind, draw.blend, graph.textureFormat(hdr), isMesh ? depthFormat : rhi::Format::Undefined);
+    if (!pipeline.valid()) {
+        return;
+    }
+    const cy::Extent2D extent{bb.renderExtent.width, bb.renderExtent.height};
+
+    gpu::GpuRenderConstants rc{};
+    for (u32 k = 0; k < 4; ++k) {
+        rc.viewProj[k] = column(bb.cameraUniforms.viewProj, k);
+        rc.prevViewProj[k] = column(bb.cameraUniforms.prevViewProj, k);
+    }
+    // Cyveyl's view matrix has the rows (forward, right, up) of the camera: rows 1 and 2.
+    const cyskalyr::Mat4& v = bb.cameraUniforms.view;
+    rc.cameraRight = {v.at(1, 0), v.at(1, 1), v.at(1, 2), 0.0f};
+    rc.cameraUp = {v.at(2, 0), v.at(2, 1), v.at(2, 2), bb.cameraUniforms.deltaTime};
+    const WorldPos simOrigin = drawOrigin(es);
+    const Vec3 s2c = cyskalyr::toCameraRelative(simOrigin, bb.cameraUniforms.worldPosition);
+    const Vec3 ps2c = cyskalyr::toCameraRelative(simOrigin, bb.cameraUniforms.prevWorldPosition);
+    rc.simToCamera = {s2c.x, s2c.y, s2c.z, 0.0f};
+    rc.prevSimToCamera = {ps2c.x, ps2c.y, ps2c.z, 0.0f};
+    rc.viewport = {static_cast<f32>(extent.width), static_cast<f32>(extent.height), bb.cameraUniforms.nearPlane, 0.0f};
+    rc.params = {bb.cameraUniforms.frameIndex, draw.blend == kBlendAlpha ? gpu::CYN_RENDER_FLAG_STRAIGHT_ALPHA : 0u, 0u, 0u};
+    if (const auto m = materials_.find(draw.materialId); m != materials_.end()) {
+        const auto info = device_->textureInfo(m->second.texture);
+        const u32 sampler = device_->getSamplerBindlessIndex(m->second.sampler.valid() ? m->second.sampler : samplers_[kind]);
+        if (info && info.value().bindlessSampledIndex != cy::kInvalidBindlessIndex && sampler != cy::kInvalidBindlessIndex) {
+            rc.params.z = info.value().bindlessSampledIndex + 1u;
+            rc.params.w = sampler;
+        }
+    }
+    if (isMesh) {
+        Vec3 direction = config_.volumeLightDir;
+        Vec3 light = config_.volumeLightColor;
+        if (bb.scene != nullptr) {
+            const std::vector<cy::scene::LightDesc>& lights = bb.scene->lights();
+            const auto sun = std::find_if(lights.begin(), lights.end(), [](const cy::scene::LightDesc& l) {
+                return l.type == cy::scene::LightType::Directional;
+            });
+            light = sun != lights.end() ? sun->color * (sun->intensity / bb.scene->luminanceUnit()) : Vec3{};
+            direction = sun != lights.end() ? sun->direction : direction;
+        }
+        const Vec3 d = cyskalyr::normalizeOr(direction, Vec3::up());
+        rc.params.y |= gpu::CYN_RENDER_FLAG_SUN;
+        rc.sunDirection = {d.x, d.y, d.z, config_.volumeAmbient};
+        rc.sunColor = {light.x, light.y, light.z, 0.0f};
+    }
+
+    const Owned& constants = es.buffers[es.render[kind][slot]];
+    gpu::GpuBindlessTable t = es.table;
+    // After the simulation pass the freshly written alive list is the one the renderer reads.
+    setTable(t, gpu::CYN_TABLE_ALIVE_OUT, es.buffers[draw.kind == Draw::Sprite && es.drawSorted ? es.sorted : es.alive[es.parity]].bindless);
+    setTable(t, gpu::CYN_TABLE_RENDER, constants.bindless);
+    std::vector<rg::RgBufferHandle> handles;
+    for (const Owned& o : es.buffers) {
+        handles.push_back(importOnce(graph, &o));
+    }
+    if (mesh != nullptr) {
+        setTable(t, gpu::CYN_TABLE_MESH_VERTICES, mesh->buffer.front().bindless);
+        handles.push_back(importOnce(graph, &mesh->buffer.front()));
+    }
+    const u32 indirect = handles[es.indirect].index;
+    const u32 meshArgs = es.meshArgs != kNoBuffer ? handles[es.meshArgs].index : kNoBuffer;
+    const rhi::BufferHandle indirectBuffer = es.buffers[es.indirect].handle;
+    const rhi::BufferHandle meshArgsBuffer = isMesh ? es.buffers[es.meshArgs].handle : rhi::BufferHandle{};
+    const u32 corners = mesh != nullptr ? mesh->corners : 0u;
+    rhi::Device* device = device_;
+    constexpr std::array<const char*, kDraws> kNames = {"CyNebyr.Sprites.", "CyNebyr.Ribbons.", "CyNebyr.Meshes."};
+    graph.addPass(
+        kNames[kind] + es.name, rhi::QueueType::Graphics,
+        [handles, indirect, meshArgs, hdr, depth, depthFormat, isMesh](rg::PassBuilder& b) {
+            b.readWriteColorAttachment(hdr);
+            if (isMesh) {
+                b.writeDepthAttachment(depth);
+            } else if (depth.valid()) {
+                readDepth(b, depth, depthFormat, rhi::PipelineStage::FragmentShader);
+            }
+            for (const rg::RgBufferHandle h : handles) {
+                if (h.index == meshArgs && isMesh) {
+                    b.writeBuffer(h, rhi::PipelineStage::Transfer | rhi::PipelineStage::DrawIndirect,
+                                  rhi::AccessFlags::TransferWrite | rhi::AccessFlags::IndirectCommandRead);
+                } else if (h.index == indirect) {
+                    b.readBuffer(h, rhi::PipelineStage::DrawIndirect | rhi::PipelineStage::Transfer,
+                                 rhi::AccessFlags::IndirectCommandRead | rhi::AccessFlags::TransferRead);
+                } else {
+                    b.readBuffer(h, rhi::PipelineStage::VertexShader | rhi::PipelineStage::FragmentShader, rhi::AccessFlags::ShaderRead);
+                }
+            }
+            b.setSideEffect(true);
+        },
+        [=, mapped = constants.mapped](const rg::RenderGraphContext& ctx, rhi::CommandList& cmd) {
+            gpu::GpuBindlessTable table = t;
+            gpu::GpuRenderConstants values = rc;
+            rhi::RenderingInfo ri = renderingInto(ctx.texture(hdr), extent);
+            if (isMesh) {
+                ri.hasDepthAttachment = true;
+                ri.depthAttachment.texture = ctx.texture(depth);
+                ri.depthAttachment.layout = rhi::TextureLayout::DepthStencilAttachment;
+                ri.depthAttachment.loadOp = rhi::LoadOp::Load;
+                ri.depthAttachment.storeOp = rhi::StoreOp::Store;
+                // Its own arguments: the corners of the mesh, for each living particle.
+                cmd.fillBuffer(meshArgsBuffer, 0u, 4u, corners);
+                cmd.copyBuffer(indirectBuffer, meshArgsBuffer, 4u, 4u, 4u);
+                cmd.fillBuffer(meshArgsBuffer, 8u, 8u, 0u);
+                rhi::BarrierBatch ready;
+                ready.memoryBarriers.push_back({rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite,
+                                                rhi::PipelineStage::DrawIndirect, rhi::AccessFlags::IndirectCommandRead});
+                cmd.pipelineBarrier(ready);
+            } else if (depth.valid()) {
+                const auto info = device->textureInfo(ctx.texture(depth));
+                if (info && info.value().bindlessSampledIndex != cy::kInvalidBindlessIndex) {
+                    setTable(table, gpu::CYN_TABLE_DEPTH_TEXTURE, info.value().bindlessSampledIndex);
+                    values.viewport.w = 1.0f;
+                }
+            }
+            std::memcpy(mapped, &values, sizeof(values));
+            cmd.beginRendering(ri);
+            setWholeView(cmd, extent);
+            cmd.bindGraphicsPipeline(pipeline);
+            cmd.pushConstants(table);
+            if (draw.instances != 0u) {
+                cmd.draw(draw.vertices, draw.instances);
+            } else if (isMesh) {
+                cmd.drawIndirect(meshArgsBuffer, 0u, 1u, 16u);
+            } else {
+                cmd.drawIndirect(indirectBuffer, gpu::CYN_INDIRECT_DRAW_OFFSET_UINTS * 4u, 1u, 16u);
+            }
+            cmd.endRendering();
+        });
+    ++(draw.kind == Draw::Sprite ? stats_.spriteDraws : isMesh ? stats_.meshDraws : stats_.ribbonDraws);
+}
+
+void CyveylVfxExtension::recordMeshes(rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
+    if (bb.isStereo || !bb.hdrColorTarget.valid() || !rhi::isDepthFormat(graph.textureFormat(bb.depthBuffer))) {
+        return;
+    }
+    for (auto& [key, state] : emitters_) {
+        const VfxEmitter* emitter = drawable(*state) && state->program->has(Draw::Mesh) ? liveEmitter(*state) : nullptr;
+        if (const BindMesh* mesh = emitter != nullptr ? emitter->graph.find<BindMesh>() : nullptr; mesh != nullptr) {
+            recordDraw(graph, bb, *state, {Draw::Mesh, mesh->materialId});
+        }
+    }
+}
+
+void CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.recordTransparent");
+    if (bb.isStereo || !bb.hdrColorTarget.valid()) { // two layers: nothing rather than an effect in one eye
+        return;
+    }
+    // What hides is drawn over what is behind it: the farthest effect first, and all of an effect together.
+    struct Item {
+        f64 distance = 0.0;
+        StateKey key{};
+        EmitterState* emitter = nullptr; // one or the other
+        FluidState* fluid = nullptr;
+    };
+    std::vector<Item> items;
+    const auto distanceOf = [&](VfxInstanceHandle h) { return cyskalyr::distance(bb.cameraUniforms.worldPosition, world_.instancePosition(h)); };
+    for (auto& [key, state] : emitters_) {
+        if (drawable(*state) && (state->program->has(Draw::Sprite) || state->program->has(Draw::Ribbon))) {
+            items.push_back({distanceOf(state->instance), key, state.get(), nullptr});
+        }
+    }
+    for (auto& [key, state] : fluids_) {
+        // An active fluid is stepped at every tick.
+        if (config_.renderVolumes && !state->failed && state->lastTick != 0 && state->lastTick == world_.tickCount() && state->volume.valid()) {
+            items.push_back({distanceOf(state->instance), key, nullptr, state.get()});
+        }
+    }
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        if (a.distance != b.distance) {
+            return a.distance > b.distance;
+        }
+        if (a.key.first != b.key.first) {
+            return a.key.first < b.key.first;
+        }
+        return (a.fluid == nullptr) != (b.fluid == nullptr) ? a.fluid == nullptr : a.key.second < b.key.second;
+    });
+    for (const Item& item : items) {
+        if (item.fluid != nullptr) {
+            recordVolume(graph, bb, *item.fluid);
+            continue;
+        }
+        EmitterState& es = *item.emitter;
+        const auto& modules = liveEmitter(es)->graph;
+        if (const BindRibbon* r = es.program->has(Draw::Ribbon) ? modules.find<BindRibbon>() : nullptr; r != nullptr) {
+            const u32 segments = std::max(es.shader.ribbonMaxSegments, 2u) - 1u;
+            recordDraw(graph, bb, es, {Draw::Ribbon, r->materialId, r->blend == kBlendAlpha ? kBlendAlpha : kBlendAdditive, segments * 6u, std::max(es.shader.ribbonCount, 1u)});
+        }
+        if (const BindSprite* s = es.program->has(Draw::Sprite) ? modules.find<BindSprite>() : nullptr; s != nullptr) {
+            recordDraw(graph, bb, es, {Draw::Sprite, s->materialId, s->blend == kBlendAlpha ? kBlendAlpha : kBlendAdditive});
+        }
+    }
+}
+
+void CyveylVfxExtension::recordVolume(rg::RenderGraph& graph, const rr::FrameBlackboard& bb, FluidState& fs) {
     const u32 slot = bb.frameSlot % framesInFlight_;
     const WorldPos camera = bb.cameraUniforms.worldPosition;
-    const WorldPos prevCamera = bb.cameraUniforms.prevWorldPosition;
     const rg::RgTextureHandle hdr = bb.hdrColorTarget;
     const rg::RgTextureHandle depth = bb.depthBuffer;
     const cy::Extent2D extent{bb.renderExtent.width, bb.renderExtent.height};
-
-    if (config_.renderSprites) {
-        for (auto& [key, state] : emitters_) {
-            EmitterState* es = state.get();
-            if (!drawable(*es) || !es->program->hasSprite) {
-                continue;
-            }
-            gpu::GpuRenderConstants rc{};
-            for (u32 k = 0; k < 4; ++k) {
-                rc.viewProj[k] = column(bb.cameraUniforms.viewProj, k);
-                rc.prevViewProj[k] = column(bb.cameraUniforms.prevViewProj, k);
-            }
-            // Cyveyl's view matrix has the rows (forward, right, up) of the camera: rows 1 and 2.
-            const cyskalyr::Mat4& v = bb.cameraUniforms.view;
-            rc.cameraRight = {v.at(1, 0), v.at(1, 1), v.at(1, 2), 0.0f};
-            rc.cameraUp = {v.at(2, 0), v.at(2, 1), v.at(2, 2), bb.cameraUniforms.deltaTime};
-            const WorldPos simOrigin = drawOrigin(*es);
-            const Vec3 s2c = cyskalyr::toCameraRelative(simOrigin, camera);
-            const Vec3 ps2c = cyskalyr::toCameraRelative(simOrigin, prevCamera);
-            rc.simToCamera = {s2c.x, s2c.y, s2c.z, 0.0f};
-            rc.prevSimToCamera = {ps2c.x, ps2c.y, ps2c.z, 0.0f};
-            rc.viewport = {static_cast<f32>(extent.width), static_cast<f32>(extent.height), bb.cameraUniforms.nearPlane, 0.0f};
-            rc.params = {bb.cameraUniforms.frameIndex, 0u, 0u, 0u};
-            std::memcpy(es->buffers[es->render[slot]].mapped, &rc, sizeof(rc));
-            gpu::GpuBindlessTable t = es->table;
-            // After the simulation pass the freshly written alive list is the one the renderer reads.
-            setTable(t, gpu::CYN_TABLE_ALIVE_OUT, es->buffers[es->alive[es->parity]].bindless);
-            setTable(t, gpu::CYN_TABLE_RENDER, es->buffers[es->render[slot]].bindless);
-            std::vector<rg::RgBufferHandle> handles;
-            for (const Owned& o : es->buffers) {
-                handles.push_back(importOnce(graph, &o));
-            }
-            const rg::RgBufferHandle indirect = handles[es->indirect];
-            const rhi::BufferHandle indirectBuffer = es->buffers[es->indirect].handle;
-            rhi::Device* device = device_;
-            graph.addPass(
-                "CyNebyr.Sprites." + es->name, rhi::QueueType::Graphics,
-                [handles, indirect, hdr](rg::PassBuilder& b) {
-                    b.readWriteColorAttachment(hdr);
-                    for (const rg::RgBufferHandle h : handles) {
-                        if (h.index == indirect.index) {
-                            b.readBuffer(h, rhi::PipelineStage::DrawIndirect, rhi::AccessFlags::IndirectCommandRead);
-                        } else {
-                            b.readBuffer(h, rhi::PipelineStage::VertexShader | rhi::PipelineStage::FragmentShader,
-                                         rhi::AccessFlags::ShaderRead);
-                        }
-                    }
-                    b.setSideEffect(true);
-                },
-                [this, es, t, indirectBuffer, hdr, extent, device](const rg::RenderGraphContext& ctx, rhi::CommandList& cmd) {
-                    const rhi::TextureHandle target = ctx.texture(hdr);
-                    auto info = device->textureInfo(target);
-                    if (!info) {
-                        return;
-                    }
-                    const rhi::PipelineHandle pipeline = spritePipeline(*es->program, info.value().format);
-                    if (!pipeline.valid()) {
-                        return;
-                    }
-                    rhi::RenderingInfo ri;
-                    ri.renderArea = {{0, 0}, extent};
-                    rhi::RenderingAttachment a;
-                    a.texture = target;
-                    a.layout = rhi::TextureLayout::ColorAttachment;
-                    a.loadOp = rhi::LoadOp::Load;
-                    a.storeOp = rhi::StoreOp::Store;
-                    ri.colorAttachments.push_back(a);
-                    cmd.beginRendering(ri);
-                    cmd.setViewport({0.0f, 0.0f, static_cast<f32>(extent.width), static_cast<f32>(extent.height), 0.0f, 1.0f});
-                    cmd.setScissor({{0, 0}, extent});
-                    cmd.bindGraphicsPipeline(pipeline);
-                    cmd.pushConstants(t);
-                    cmd.drawIndirect(indirectBuffer, gpu::CYN_INDIRECT_DRAW_OFFSET_UINTS * 4u, 1u, 16u);
-                    cmd.endRendering();
-                });
-            ++stats_.spriteDraws;
-        }
+    // The rays are brought to the axes and units of the effect, where the grid is straight.
+    const VfxPlacement placement = world_.instancePlacement(fs.instance);
+    const Vec3 gridMin = placement.toEffect(cyskalyr::toCameraRelative(world_.instancePosition(fs.instance), camera)) + fs.desc.origin;
+    gpu::GpuVolumeRenderDesc vd{};
+    const Vec3 ext = fs.desc.extent();
+    vd.gridMinCamRel = {gridMin.x, gridMin.y, gridMin.z, fs.desc.cellSize};
+    vd.gridMaxCamRel = {gridMin.x + ext.x, gridMin.y + ext.y, gridMin.z + ext.z,
+                        fs.desc.cellSize * 0.75f};
+    vd.extinction = {fs.volumeParams.extinction, fs.volumeParams.albedo, fs.volumeParams.emissionScale, 0.001f};
+    const Vec3 l = placement.turnBack(cyskalyr::normalizeOr(config_.volumeLightDir, cyskalyr::Vec3::up()));
+    vd.lightDir = {l.x, l.y, l.z, 4.0f};
+    vd.lightColor = {config_.volumeLightColor.x, config_.volumeLightColor.y, config_.volumeLightColor.z,
+                     config_.volumeAmbient};
+    for (u32 k = 0; k < 4; ++k) {
+        const gpu::float4 c = column(bb.cameraUniforms.invViewProj, k);
+        const Vec3 xyz = placement.toEffect({c.x, c.y, c.z});
+        vd.invViewProj[k] = {xyz.x, xyz.y, xyz.z, c.w};
     }
-
-    if (config_.renderVolumes) {
-        for (auto& [key, state] : fluids_) {
-            FluidState* fs = state.get();
-            // An active fluid is stepped at every tick.
-            if (fs->failed || fs->lastTick == 0 || fs->lastTick != world_.tickCount() || !fs->volume.valid()) {
-                continue;
+    vd.params = {extent.width, extent.height, 256u, 1u};
+    std::memcpy(fs.buffers[fs.volumeRing[slot]].mapped, &vd, sizeof(vd));
+    const rg::RgBufferHandle volH = importOnce(graph, &fs.buffers[fs.volumeRing[slot]]);
+    const rg::RgBufferHandle scalH = importOnce(graph, &fs.buffers[fs.scal]);
+    const rg::RgBufferHandle gridH = importOnce(graph, &fs.buffers[fs.descriptor]);
+    gpu::GpuBindlessTable t{};
+    setTable(t, gpu::CYN_TABLE_VOLUME_DESC, fs.buffers[fs.volumeRing[slot]].bindless);
+    setTable(t, gpu::CYN_TABLE_VOLUME_SCALARS, fs.buffers[fs.scal].bindless);
+    setTable(t, gpu::CYN_TABLE_VOLUME_GRID, fs.buffers[fs.descriptor].bindless);
+    rhi::Device* device = device_;
+    const bool hasDepth = depth.valid();
+    graph.addPass(
+        "CyNebyr.Volume." + fs.desc.name, rhi::QueueType::Graphics,
+        [hdr, depth, depthFormat = graph.textureFormat(depth), hasDepth, volH, scalH, gridH](rg::PassBuilder& b) {
+            b.writeStorageTexture(hdr, rhi::PipelineStage::ComputeShader);
+            if (hasDepth) {
+                readDepth(b, depth, depthFormat, rhi::PipelineStage::ComputeShader);
             }
-            // The rays are brought to the axes and units of the effect, where the grid is straight.
-            const VfxPlacement placement = world_.instancePlacement(fs->instance);
-            const Vec3 gridMin = placement.toEffect(cyskalyr::toCameraRelative(world_.instancePosition(fs->instance), camera)) + fs->desc.origin;
-            gpu::GpuVolumeRenderDesc vd{};
-            const Vec3 ext = fs->desc.extent();
-            vd.gridMinCamRel = {gridMin.x, gridMin.y, gridMin.z, fs->desc.cellSize};
-            vd.gridMaxCamRel = {gridMin.x + ext.x, gridMin.y + ext.y, gridMin.z + ext.z,
-                                fs->desc.cellSize * 0.75f};
-            vd.extinction = {fs->volumeParams.extinction, fs->volumeParams.albedo, fs->volumeParams.emissionScale, 0.001f};
-            const Vec3 l = placement.turnBack(cyskalyr::normalizeOr(config_.volumeLightDir, cyskalyr::Vec3::up()));
-            vd.lightDir = {l.x, l.y, l.z, 4.0f};
-            vd.lightColor = {config_.volumeLightColor.x, config_.volumeLightColor.y, config_.volumeLightColor.z,
-                             config_.volumeAmbient};
-            for (u32 k = 0; k < 4; ++k) {
-                const gpu::float4 c = column(bb.cameraUniforms.invViewProj, k);
-                const Vec3 xyz = placement.toEffect({c.x, c.y, c.z});
-                vd.invViewProj[k] = {xyz.x, xyz.y, xyz.z, c.w};
+            b.readBuffer(volH, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
+            b.readBuffer(scalH, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
+            b.readBuffer(gridH, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
+            b.setSideEffect(true);
+        },
+        [pipeline = fs.volume, t, hdr, depth, hasDepth, extent, device](const rg::RenderGraphContext& ctx, rhi::CommandList& cmd) {
+            gpu::GpuBindlessTable table = t;
+            auto hi = device->textureInfo(ctx.texture(hdr));
+            if (!hi || hi.value().bindlessStorageIndex == cy::kInvalidBindlessIndex) {
+                return;
             }
-            vd.params = {extent.width, extent.height, 256u, 1u};
-            std::memcpy(fs->buffers[fs->volumeRing[slot]].mapped, &vd, sizeof(vd));
-            const rg::RgBufferHandle volH = importOnce(graph, &fs->buffers[fs->volumeRing[slot]]);
-            const rg::RgBufferHandle scalH = importOnce(graph, &fs->buffers[fs->scal]);
-            const rg::RgBufferHandle gridH = importOnce(graph, &fs->buffers[fs->descriptor]);
-            gpu::GpuBindlessTable t{};
-            setTable(t, gpu::CYN_TABLE_VOLUME_DESC, fs->buffers[fs->volumeRing[slot]].bindless);
-            setTable(t, gpu::CYN_TABLE_VOLUME_SCALARS, fs->buffers[fs->scal].bindless);
-            setTable(t, gpu::CYN_TABLE_VOLUME_GRID, fs->buffers[fs->descriptor].bindless);
-            rhi::Device* device = device_;
-            const bool hasDepth = depth.valid();
-            graph.addPass(
-                "CyNebyr.Volume." + fs->desc.name, rhi::QueueType::Graphics,
-                [hdr, depth, hasDepth, volH, scalH, gridH](rg::PassBuilder& b) {
-                    b.writeStorageTexture(hdr, rhi::PipelineStage::ComputeShader);
-                    if (hasDepth) {
-                        b.readSampledTexture(depth, rhi::PipelineStage::ComputeShader);
-                    }
-                    b.readBuffer(volH, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
-                    b.readBuffer(scalH, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
-                    b.readBuffer(gridH, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
-                    b.setSideEffect(true);
-                },
-                [fs, t, hdr, depth, hasDepth, extent, device](const rg::RenderGraphContext& ctx, rhi::CommandList& cmd) {
-                    gpu::GpuBindlessTable table = t;
-                    auto hi = device->textureInfo(ctx.texture(hdr));
-                    if (!hi || hi.value().bindlessStorageIndex == cy::kInvalidBindlessIndex) {
-                        return;
-                    }
-                    setTable(table, gpu::CYN_TABLE_VOLUME_HDR, hi.value().bindlessStorageIndex);
-                    u32 depthIndex = cy::kInvalidBindlessIndex;
-                    if (hasDepth) {
-                        auto di = device->textureInfo(ctx.texture(depth));
-                        if (di) {
-                            depthIndex = di.value().bindlessSampledIndex;
-                        }
-                    }
-                    if (depthIndex == cy::kInvalidBindlessIndex) {
-                        return; // the ray-march always tests opaque occlusion
-                    }
-                    setTable(table, gpu::CYN_TABLE_VOLUME_DEPTH, depthIndex);
-                    cmd.bindComputePipeline(fs->volume);
-                    cmd.pushConstants(table);
-                    cmd.dispatch((extent.width + 7u) / 8u, (extent.height + 7u) / 8u, 1u);
-                });
-            ++stats_.volumeDraws;
-        }
-    }
-    return CyStatus::ok();
+            setTable(table, gpu::CYN_TABLE_VOLUME_HDR, hi.value().bindlessStorageIndex);
+            u32 depthIndex = cy::kInvalidBindlessIndex;
+            if (hasDepth) {
+                auto di = device->textureInfo(ctx.texture(depth));
+                if (di) {
+                    depthIndex = di.value().bindlessSampledIndex;
+                }
+            }
+            if (depthIndex == cy::kInvalidBindlessIndex) {
+                return; // the ray-march always tests opaque occlusion
+            }
+            setTable(table, gpu::CYN_TABLE_VOLUME_DEPTH, depthIndex);
+            cmd.bindComputePipeline(pipeline);
+            cmd.pushConstants(table);
+            cmd.dispatch((extent.width + 7u) / 8u, (extent.height + 7u) / 8u, 1u);
+        });
+    ++stats_.volumeDraws;
 }
 
 CyStatus CyveylVfxExtension::recordPasses(rr::RenderStage stage, rg::RenderGraph& graph, const rr::FrameBlackboard& bb) {
@@ -1683,7 +2164,8 @@ CyStatus CyveylVfxExtension::recordPasses(rr::RenderStage stage, rg::RenderGraph
         // Light particles (ReSTIR DI) and TLAS instance records were written by the simulation
         // pass; they are published through lightBuffer() / tlasInstanceBuffer().
         return CyStatus::ok();
-    case rr::RenderStage::TransparentAndVolumetric: return recordTransparent(graph, bb);
+    case rr::RenderStage::OpaqueLighting: recordMeshes(graph, bb); return CyStatus::ok();
+    case rr::RenderStage::TransparentAndVolumetric: recordTransparent(graph, bb); return CyStatus::ok();
     default: return CyStatus::ok();
     }
 }

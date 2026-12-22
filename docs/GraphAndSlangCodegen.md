@@ -25,7 +25,7 @@ the code generator — there is no hand-written per-module glue elsewhere.
 `dead-write` (an Init write fully overwritten before any read), `default-read` (an attribute read
 but never written), `unused-attribute`, `event-cycle` (SpawnFromEvents cycles across emitters),
 `unknown-event-source`, `missing-parent-event`, `event-target-mismatch`, `gpu-event-filter`,
-`unknown-fluid`, `curve-keys`, `lifetime`, `axis-not-unit`, `bad-binding`, `capacity`, `size-limit` …
+`unknown-fluid`, `curve-keys`, `lifetime`, `axis-not-unit`, `blend`, `bad-binding`, `capacity`, `size-limit` …
 `VfxLimits` holds the largest sizes of an effect (particles, fluid / vector field cells, events, ribbon
 segments, lights): `loadVfxSystem()` refuses a file above them, `VfxWorld::spawn()` refuses any effect
 with an error. The defaults are generous; a game sets its own (`VfxWorldConfig::limits`).
@@ -46,8 +46,8 @@ rotation or ribbons never allocates `Rotation` / `RibbonId` streams.
 5. `cynUpdateParticle()` — floating-origin shift, age, Update modules, integration, collisions,
    death test, KillBox.
 6. Entry points `csBeginFrame`, `csUpdate`, `csPrepareSpawn`, `csSpawn`, `csEndFrame`, plus per
-   renderer `vsSprite`/`fsSprite`, `csRibbonClear`/`csRibbonScatter`/`csRibbonBuild`,
-   `vsMesh`/`fsMesh`/`csExportTlasInstances`, `csExportLights`.
+   renderer `vsSprite`/`fsSprite`, `csRibbonClear`/`csRibbonScatter`/`csRibbonBuild` and
+   `vsRibbon`/`fsRibbon`, `vsMesh`/`fsMesh`/`csExportTlasInstances`, `csExportLights`.
 
 There is no interpreter and no per-module branching on the GPU: only the modules of that emitter
 are compiled in. Module **values** live in `gParams` (float4 slots described by `ParamLayout`, packed

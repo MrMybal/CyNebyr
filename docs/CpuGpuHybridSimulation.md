@@ -53,7 +53,9 @@ and particle ids are assigned from the CPU timeline, so particles are comparable
 CPU: timelines, bursts, LWC / floating origin, LOD, budgets (`VfxWorld`). GPU: simulation.
 GPU → CPU: the backend copies each frame's event buffer into one of N host-visible slots;
 `EventReadbackRing::drain()` delivers a slot `N-1` frames later (no stall) and keeps only the
-`maxEventsPerFrame` strongest impacts (e.g. 16–32 per frame for CyPhonyr).
+`maxEventsPerFrame` strongest impacts (e.g. 16–32 per frame for CyPhonyr). The Cyveyl extension does all of it
+and gives the events to `VfxWorld::postEvents()`: the next `tick()` delivers them to `VfxWorldConfig::events`,
+before those of the CPU emitters, at most `VfxWorldConfig::maxPostedEvents` between two ticks.
 
 ## LWC, floating origin, LOD
 

@@ -135,6 +135,8 @@ set(CYNEBYR_SHADER_LIBRARY
     shaders/cynebyr/ForcesAndNoise.slang
     shaders/cynebyr/GpuCollisions.slang
     shaders/cynebyr/GpuEvents.slang
+    shaders/cynebyr/RenderCommon.slang
+    shaders/cynebyr/ParticleSort.slang
     shaders/cynebyr/RibbonBuilder.slang
     shaders/cynebyr/SpriteRender.slang
     shaders/cynebyr/MeshParticleRender.slang
@@ -175,6 +177,7 @@ if(CYNEBYR_HAS_SLANGC)
     foreach(_pair
             "csValidateSimulation:compute" "csValidateRibbons:compute"
             "vsValidateSprite:vertex" "fsValidateSprite:fragment"
+            "vsValidateRibbon:vertex" "fsValidateRibbon:fragment"
             "vsValidateMesh:vertex" "fsValidateMesh:fragment")
         string(REPLACE ":" ";" _p "${_pair}")
         list(GET _p 0 _entry)
@@ -198,7 +201,8 @@ if(CYNEBYR_HAS_SLANGC)
     endif()
     # Same library in the Cyveyl bindless binding model (CYN_BINDLESS=1).
     foreach(_pair "csValidateSimulation:compute" "csValidateRibbons:compute" "vsValidateSprite:vertex"
-                  "fsValidateSprite:fragment" "vsValidateMesh:vertex" "fsValidateMesh:fragment")
+                  "fsValidateSprite:fragment" "vsValidateRibbon:vertex" "fsValidateRibbon:fragment"
+                  "vsValidateMesh:vertex" "fsValidateMesh:fragment")
         string(REPLACE ":" ";" _p "${_pair}")
         list(GET _p 0 _entry)
         list(GET _p 1 _stage)
@@ -217,6 +221,12 @@ if(CYNEBYR_HAS_SLANGC)
             ENTRY ${_entry} STAGE compute OUTPUT "${_cyn_spv_dir}/bindless/FluidGrid2D3D.${_entry}.spv"
             INCLUDE_DIRS ${_cyn_shader_includes} DEFINES CYN_BINDLESS=1 DEPENDS ${_cyn_shader_deps})
         list(APPEND _cyn_spv_outputs "${_cyn_spv_dir}/bindless/FluidGrid2D3D.${_entry}.spv")
+    endforeach()
+    foreach(_entry csSortBegin csSortKeys csSortBlocks csSortFlip csSortDisperse csSortMergeBlocks csSortWrite)
+        cynebyr_compile_slang(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cynebyr/ParticleSort.slang"
+            ENTRY ${_entry} STAGE compute OUTPUT "${_cyn_spv_dir}/bindless/ParticleSort.${_entry}.spv"
+            INCLUDE_DIRS ${_cyn_shader_includes} DEFINES CYN_BINDLESS=1 DEPENDS ${_cyn_shader_deps})
+        list(APPEND _cyn_spv_outputs "${_cyn_spv_dir}/bindless/ParticleSort.${_entry}.spv")
     endforeach()
     add_custom_target(CyNebyrShaderValidation ALL DEPENDS ${_cyn_spv_outputs})
 endif()
@@ -280,9 +290,9 @@ if(CYNEBYR_ENABLE_CYVEYL)
             list(APPEND CMAKE_PREFIX_PATH "${_cyn_cyprisme_hint}")
         endif()
     endif()
-    # 2.3.0: Renderer, GpuScene and TextureManager changed layout; an extension built against an earlier Cyveyl
-    # does not match a 2.3 library (SameMinorVersion). Cyveyl finds Cyprisme 0.8, CySkalyr 0.12 and CySokl 0.3.1 itself.
-    find_package(Cyveyl 2.3 CONFIG REQUIRED)
+    # 2.7.0: Renderer, GpuScene and Device changed layout; an extension built against an earlier Cyveyl
+    # does not match a 2.7 library (SameMinorVersion). Cyveyl finds Cyprisme 0.8, CySkalyr 0.12.1 and CySokl 0.4 itself.
+    find_package(Cyveyl 2.7 CONFIG REQUIRED)
     message(STATUS "CyNebyr: building CyNebyr::CyveylExtension against Cyveyl ${Cyveyl_VERSION} (${Cyveyl_DIR})")
     add_library(CyNebyrCyveylExtension STATIC src/integration/CyveylVfxExtension.cpp)
     add_library(CyNebyr::CyveylExtension ALIAS CyNebyrCyveylExtension)

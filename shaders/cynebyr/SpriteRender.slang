@@ -1,9 +1,9 @@
 // CyNebyr sprite / billboard renderer helpers: camera-facing or velocity-stretched quads,
-// flipbook animation, rotation, soft particles (scene depth fade) and motion vectors.
+// flipbook animation, rotation, texture, soft particles (scene depth fade) and motion vectors.
 // The generated emitter shader defines vsSprite / fsSprite (it knows the SoA stream layout).
 #pragma once
 
-#include "cynebyr/ParticleRuntime.slang"
+#include "cynebyr/RenderCommon.slang"
 
 struct CynSpriteVaryings
 {
@@ -18,7 +18,7 @@ struct CynSpriteVaryings
 
 struct CynSpriteTargets
 {
-    float4 color : SV_Target0;  // premultiplied HDR colour
+    float4 color : SV_Target0;  // HDR colour (cynFragment)
     float2 motion : SV_Target1; // screen-space velocity (NDC delta * 0.5)
 };
 
@@ -80,29 +80,13 @@ CynSpriteVaryings cynBuildSprite(float3 simPos, float3 velocity, float size, flo
     return o;
 }
 
-// Soft particles: fade near opaque geometry (reversed-Z infinite depth buffer).
-float cynSoftParticleFade(float4 svPosition, float viewDepth, float softness)
-{
-#if CYN_USE_DEPTH
-    // viewport.w = 0 disables soft particles (no depth bound): never touch gDepth then.
-    float k = softness * gRender.viewport.w;
-    if (k <= 0.0)
-        return 1.0;
-    float scene = gDepth.Load(int3(int2(svPosition.xy), 0));
-    float sceneW = scene > 0.0 ? gRender.viewport.z / scene : 1e30;
-    return cynClamp01((sceneW - viewDepth) / k);
-#else
-    return 1.0;
-#endif
-}
-
 CynSpriteTargets cynShadeSprite(CynSpriteVaryings v, float softness)
 {
-    float r2 = dot(v.local, v.local);
-    float disc = cynClamp01(1.0 - r2);
-    float alpha = v.color.a * disc * disc * cynSoftParticleFade(v.position, v.viewDepth, softness);
+    float disc = cynClamp01(1.0 - dot(v.local, v.local));
+    float4 base = cynMaterial(v.uv, float4(1.0, 1.0, 1.0, disc * disc));
+    float alpha = v.color.a * base.a * cynSoftParticleFade(v.position, v.viewDepth, softness);
     CynSpriteTargets t;
-    t.color = float4(v.color.rgb * alpha, alpha);
+    t.color = cynFragment(v.color.rgb * base.rgb, alpha);
     float2 curr = v.currClip.xy / max(v.currClip.w, 1e-6);
     float2 prev = v.prevClip.xy / max(v.prevClip.w, 1e-6);
     t.motion = (curr - prev) * 0.5;

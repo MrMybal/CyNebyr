@@ -4,7 +4,7 @@ title: CyNebyr
 description: Créer des particules, de la fumée et du feu avec un graphe exécuté sur CPU, GPU ou en mode hybride.
 section: Manuel
 order: 0
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Pour commencer {#start}
@@ -28,7 +28,7 @@ les intégrations physiques, audio ou ECS.
 | `CyNebyr::GpuShaders` | Bibliothèque Slang et chemins d'inclusion des shaders | Core |
 | `CyNebyr::CyNebyr` | Core et GpuShaders réunis | Dépendances de Core |
 | `CyNebyr::VulkanRunner` | Exécuteur GPU optionnel sans fenêtre | Vulkan 1.3, volk et Vulkan-Headers inclus |
-| `CyNebyr::CyveylExtension` | Extension optionnelle pour le rendu Cyveyl | Cyveyl 2.3 et ses dépendances |
+| `CyNebyr::CyveylExtension` | Extension optionnelle pour le rendu Cyveyl | Cyveyl 2.7 et ses dépendances |
 
 La configuration CMake par défaut ne télécharge rien. `Core` ne dépend ni de Vulkan ni de
 Cyveyl. Les cibles GPU et hybrides nécessitent un backend consommant les données
@@ -44,8 +44,8 @@ gauche, des centimètres, des secondes et des radians. Les vecteurs et types
 scalaires publics proviennent de CySkalyr et CySokl. Lire le chapitre
 [repère et unités](doc:frame-units) avant d'importer un effet existant.
 
-L'extension Cyveyl dessine les sprites et les volumes. Le dessin des rubans et
-meshes, l'intégration des listes de lumières, du TLAS et des collisions de profondeur
+L'extension Cyveyl dessine les sprites, les rubans, les meshes et les volumes.
+L'intégration des listes de lumières, du TLAS et des collisions de profondeur
 en production demandent du travail côté moteur hôte ; le chapitre
 [intégration](doc:integration#renderer) précise ces limites. Le
 [dépannage](doc:troubleshooting) couvre les erreurs de configuration courantes.

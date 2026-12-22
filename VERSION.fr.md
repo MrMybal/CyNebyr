@@ -9,9 +9,10 @@ n'établit pas de désignation Alpha/Beta/Stable distincte. La liste actuelle de
 problèmes est tenue dans le [suivi du projet](https://github.com/MrMybal/CyNebyr/issues) ;
 ces notes ne constituent pas un inventaire de chaque bug.
 
-- L'extension Cyveyl dessine les sprites et volumes. Les rubans et meshes, la consommation
+- L'extension Cyveyl dessine les sprites, les rubans, les meshes et les volumes. La consommation
   des listes de lumières et données TLAS exportées, et l'accès à la profondeur/Hi-Z de l'image
-  précédente demandent une intégration côté hôte.
+  précédente demandent une intégration côté hôte. Les sprites ne sont pas éclairés, les particules
+  mesh n'ont ni ombre ni vecteurs de mouvement, et les images stéréo ne montrent aucun effet.
 - Les émetteurs GPU et hybrides nécessitent un backend GPU ; `VfxWorld::tick()` seul ne soumet
   aucun travail au GPU.
 - Le format `.cynebyr` 1 est refusé ; réexporter les anciennes scènes au format 2, en centimètres
@@ -228,6 +229,31 @@ ces notes ne constituent pas un inventaire de chaque bug.
   compiler, puis l'effet. Le même shader compilé à nouveau est laissé en place. Si un programme
   garde le résultat ouvert alors qu'un autre shader doit le remplacer, sous Windows, l'appel signale
   une erreur ; il réussissait avec l'ancien shader.
+- Le dessin dans Cyveyl est complet (A3). `BindSprite::blend` et `BindRibbon::blend` : additif comme
+  avant (`kBlendAdditive`, la valeur par défaut) ou fumée opaque (`kBlendAlpha`), triée de l'arrière
+  vers l'avant sur la carte. Les rubans sont dessinés, d'un seul tenant par-dessus les particules
+  mortes avant de plus anciennes, de même que les particules mesh, opaques, éclairées par le soleil
+  de la scène. `CyveylVfxExtension::setMaterial()` donne la texture d'un `materialId`, `setMesh()`
+  les triangles d'un `meshId` ; nouveau `BindMesh::materialId`. Les événements des émetteurs Hybrid
+  arrivent à `VfxWorldConfig::events` quelques images plus tard, comme ceux d'un émetteur du
+  processeur ; par pas, au plus `maxEventsPerStep`, les impacts les plus forts. Nouveautés :
+  `VfxWorld::postEvents()`,
+  `VfxWorldConfig::maxPostedEvents`, `VfxWorldStats::droppedEvents`,
+  `CyveylVfxExtensionConfig::renderRibbons`, `renderMeshes`, `maxEventsPerStep` et `depthFormat`,
+  statistiques `ribbonDraws`, `meshDraws`, `sortedEmitters`, `readEvents`, `droppedEvents`, erreur
+  `blend` du validateur.
+- **Changements de comportement (A3)** : dans Cyveyl, les sprites sont cachés par les surfaces placées
+  devant eux et s'estompent à leur contact (`softness`) ; on les voyait à travers les murs. Les effets
+  sont dessinés du plus lointain au plus proche, et non plus dans l'ordre où ils ont été créés. Rien
+  n'est dessiné dans les images stéréo, dont l'extension n'a jamais géré les deux couches. Les
+  `BindRibbon` et
+  `BindMesh` existants apparaissent ; `renderRibbons` et `renderMeshes` les coupent.
+- L'extension Cyveyl demande Cyveyl 2.7 (CySkalyr 0.12.1, CySokl 0.4), dont les structures ont changé
+  (A3) : une extension compilée contre un Cyveyl antérieur doit être recompilée.
+- Format de fichier (A3) : version inchangée. Les nouveaux champs sont enregistrés par leur nom : les
+  anciens fichiers donnent le même aspect qu'avant, et un CyNebyr antérieur lit les nouveaux sans ces
+  champs. Les shaders générés changent (l'extension les refait). `GpuRenderConstants` garde sa taille,
+  ses champs `params` et `reserved` servent ; nouveaux `CYN_TABLE_SORT_*`, `CYN_RENDER_FLAG_*`.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

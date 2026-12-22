@@ -1,11 +1,12 @@
 // CyNebyr::CyveylExtension driven frame by frame on a real (headless) Cyveyl device, without the rest of
-// the renderer: a RenderGraph with one HDR target, the camera and the three stages the extension records.
+// the renderer: a RenderGraph with one HDR target, a depth buffer, the camera and the stages the extension records.
 // Each case names the defect it guards against (B5, B6...).
 
 #include "TestHarness.h"
 #include "TestScenes.h"
 #include "../src/core/Prelude.h"
 
+#include "cynebyr/cpu/CpuRibbonBuilder.h"
 #include "cynebyr/integration/CyveylVfxExtension.h"
 
 #include <cyveyl/Cyveyl.h>
@@ -14,6 +15,7 @@
 #include <bit>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 
 using namespace cynebyr;
 namespace cv = ::cyveyl;
@@ -24,6 +26,7 @@ namespace {
 
 constexpr u32 kSize = 128; // pixels of the square HDR target
 constexpr f32 kDt = 1.0f / 60.0f;
+constexpr f32 kNear = 10.0f; // of the camera (cm)
 
 std::filesystem::path cacheDir() {
 #if defined(_MSC_VER)
@@ -75,6 +78,18 @@ public:
     }
 
     bool openSky = false; // a depth buffer with nothing in it, that the volumes ask for
+    f32 wall = 0.0f;      // the same with a wall across the view, this far (0: none),
+    u32 wallColumn = 0;   // from this column on
+    f32 backdrop = 0.0f;  // red, green and blue of the image before the effects
+    cv::scene::GpuScene* scene = nullptr;
+
+    void clearView() {
+        openSky = false;
+        wall = 0.0f;
+        wallColumn = 0;
+        backdrop = 0.0f;
+        scene = nullptr;
+    }
 
     // One frame seen from `eye` towards +X, waited for. Returns the status of the extension.
     // `lost`: the frame is recorded, then given up before it runs.
@@ -86,26 +101,44 @@ public:
             graph.importTexture("hdr", hdr_, hdrDesc_, rhi::TextureLayout::Undefined, rhi::TextureLayout::TransferSrc);
         graph.addPass(
             "clear", rhi::QueueType::Graphics, [&](cv::graph::PassBuilder& b) { b.writeTransferTexture(hdr); },
-            [hdr](const cv::graph::RenderGraphContext& ctx, rhi::CommandList& cmd) {
-                cmd.clearColorTexture(ctx.texture(hdr), rhi::TextureLayout::TransferDst, {{0.0f, 0.0f, 0.0f, 0.0f}});
+            [hdr, grey = backdrop](const cv::graph::RenderGraphContext& ctx, rhi::CommandList& cmd) {
+                cmd.clearColorTexture(ctx.texture(hdr), rhi::TextureLayout::TransferDst, {{grey, grey, grey, 0.0f}});
             });
         cv::graph::RgTextureHandle depth{};
-        if (openSky) {
-            depth = graph.importTexture("depth", depth_, depthDesc_, rhi::TextureLayout::Undefined, rhi::TextureLayout::TransferDst);
+        const bool hasDepth = openSky || wall > 0.0f;
+        if (hasDepth) {
+            depth = graph.importTexture("depth", depth_, depthDesc_, rhi::TextureLayout::Undefined,
+                                        rhi::TextureLayout::DepthStencilReadOnly);
             graph.addPass(
-                "clearDepth", rhi::QueueType::Graphics, [&](cv::graph::PassBuilder& b) { b.writeTransferTexture(depth); },
-                [depth](const cv::graph::RenderGraphContext& ctx, rhi::CommandList& cmd) {
-                    cmd.clearColorTexture(ctx.texture(depth), rhi::TextureLayout::TransferDst, {{0.0f, 0.0f, 0.0f, 0.0f}});
+                "clearDepth", rhi::QueueType::Graphics, [&](cv::graph::PassBuilder& b) { b.writeDepthAttachment(depth); },
+                [depth, w = wall, column = wallColumn](const cv::graph::RenderGraphContext& ctx, rhi::CommandList& cmd) {
+                    const auto fill = [&](u32 first, f32 value) {
+                        rhi::RenderingInfo ri{};
+                        ri.renderArea = {{static_cast<i32>(first), 0}, {kSize - first, kSize}};
+                        ri.hasDepthAttachment = true;
+                        ri.depthAttachment.texture = ctx.texture(depth);
+                        ri.depthAttachment.layout = rhi::TextureLayout::DepthStencilAttachment;
+                        ri.depthAttachment.loadOp = rhi::LoadOp::Clear;
+                        ri.depthAttachment.storeOp = rhi::StoreOp::Store;
+                        ri.depthAttachment.clearDepthStencil = {value, 0u};
+                        cmd.beginRendering(ri);
+                        cmd.endRendering();
+                    };
+                    fill(0u, w > 0.0f && column == 0u ? kNear / w : 0.0f);
+                    if (w > 0.0f && column != 0u) {
+                        fill(column, kNear / w);
+                    }
                 });
         }
         cv::scene::Camera camera;
-        camera.setPerspective(1.04719755f, kSize, kSize, 10.0f);
+        camera.setPerspective(1.04719755f, kSize, kSize, kNear);
         camera.lookAt(eye, eye + WorldPos{100.0, 0.0, 0.0});
         cv::renderer::FrameBlackboard bb{};
         bb.hdrColorTarget = hdr;
-        if (openSky) {
+        if (hasDepth) {
             bb.depthBuffer = depth;
         }
+        bb.scene = scene;
         bb.renderExtent = {kSize, kSize};
         bb.displayExtent = {kSize, kSize};
         bb.frameSlot = frame_ % kFramesInFlight;
@@ -121,13 +154,14 @@ public:
         cu.viewProj = cu.proj * cu.view;
         cu.invViewProj = cyskalyr::inverse(cu.viewProj);
         cu.prevViewProj = cu.viewProj;
-        cu.nearPlane = 10.0f;
+        cu.nearPlane = kNear;
+        cu.deltaTime = kDt;
         cu.frameIndex = frame_;
         ++frame_;
         cv::Status s = cv::Status::ok();
         for (const cv::renderer::RenderStage stage :
              {cv::renderer::RenderStage::PreRayTrace, cv::renderer::RenderStage::PreCullCompute,
-              cv::renderer::RenderStage::TransparentAndVolumetric}) {
+              cv::renderer::RenderStage::OpaqueLighting, cv::renderer::RenderStage::TransparentAndVolumetric}) {
             if (const cv::Status st = ext.recordPasses(stage, graph, bb); !st.isOk() && s.isOk()) {
                 s = st;
             }
@@ -148,8 +182,8 @@ public:
         return s;
     }
 
-    // Light received by a column range of the last frame (columns go along +Y).
-    f32 light(u32 firstColumn = 0, u32 lastColumn = kSize) {
+    // The last frame, row by row from the top; columns go along +Y.
+    std::vector<Vec4> image() {
         cv::rhi::BufferDesc bd{};
         bd.size = static_cast<u64>(kSize) * kSize * 8u;
         bd.usage = cv::rhi::BufferUsage::TransferDst;
@@ -164,10 +198,23 @@ public:
         std::vector<u16> texels(static_cast<std::size_t>(kSize) * kSize * 4u);
         CHECK(device_->readBuffer(rb, texels.data(), bd.size).isOk());
         device_->destroyBuffer(rb);
+        std::vector<Vec4> out(static_cast<std::size_t>(kSize) * kSize);
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const u16* t = &texels[i * 4u];
+            out[i] = {halfToFloat(t[0]), halfToFloat(t[1]), halfToFloat(t[2]), halfToFloat(t[3])};
+        }
+        return out;
+    }
+
+    Vec4 pixel(u32 column, u32 row) { return image()[static_cast<std::size_t>(row) * kSize + column]; }
+
+    // Light received by a column range of the last frame.
+    f32 light(u32 firstColumn = 0, u32 lastColumn = kSize) {
+        const std::vector<Vec4> all = image();
         f32 sum = 0.0f;
         for (u32 y = 0; y < kSize; ++y) {
             for (u32 x = firstColumn; x < lastColumn; ++x) {
-                sum += halfToFloat(texels[(static_cast<std::size_t>(y) * kSize + x) * 4u]);
+                sum += all[static_cast<std::size_t>(y) * kSize + x].x;
             }
         }
         return sum;
@@ -256,8 +303,8 @@ private:
         hdrDesc_.debugName = "hdr";
         hdr_ = device_->createTexture(hdrDesc_).takeValue();
         depthDesc_.extent = hdrDesc_.extent;
-        depthDesc_.format = cv::rhi::Format::R32_FLOAT;
-        depthDesc_.usage = cv::rhi::TextureUsage::Sampled | cv::rhi::TextureUsage::TransferDst;
+        depthDesc_.format = cv::rhi::Format::D32_FLOAT;
+        depthDesc_.usage = cv::rhi::TextureUsage::Sampled | cv::rhi::TextureUsage::DepthStencilAttachment;
         depthDesc_.debugName = "depth";
         depth_ = device_->createTexture(depthDesc_).takeValue();
     }
@@ -1276,6 +1323,760 @@ TEST_CASE("A2: sprites and smoke are drawn turned and scaled") {
         CHECK(lightOf({}, {Quat::fromAxisAngle(Vec3::up(), cyskalyr::kPi * 0.75f), 1.0f}) < 0.01f * plain);
     }
     host.openSky = false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A3: only additive sprites were drawn, through the walls; no ribbon, no mesh, no texture, no event of the GPU.
+namespace {
+
+// Columns or rows of a view of 60 degrees per cm, `distance` cm away.
+f32 pixelsPerCm(f32 distance) { return static_cast<f32>(kSize) / (2.0f * distance * 0.57735027f); }
+
+// One motionless sprite of `size` cm in the middle of the view, 300 cm away.
+VfxSystem makeSprite(f32 size, const Vec4& color, const BindSprite& sprite) {
+    VfxEmitter e;
+    e.name = "Sprite";
+    e.target = SimTarget::Gpu;
+    e.capacity = 16;
+    e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
+    e.add(InitSphere{{}, 0.0f, 0u, 0.0f, 0.0f});
+    e.add(InitLifetime{100.0f, 100.0f});
+    e.add(InitSize{size, size});
+    e.add(InitColor{color, color});
+    e.add(sprite);
+    VfxSystem sys("Sprite");
+    sys.addEmitter(e);
+    return sys;
+}
+
+// A flat trail that goes to the right (+Y) at 100 cm/s across the middle of the view, from 60 cm on its left.
+VfxSystem makeTrail(const Vec4& color, const BindRibbon& ribbon) {
+    VfxEmitter e;
+    e.name = "Trail";
+    e.target = SimTarget::Gpu;
+    e.capacity = 256;
+    e.localOffset = {0.0f, -60.0f, 0.0f};
+    e.add(SpawnRate{60.0f});
+    e.add(InitCone{{}, {0.0f, 1.0f, 0.0f}, 0.0f, 100.0f, 100.0f});
+    e.add(InitLifetime{10.0f, 10.0f});
+    e.add(InitSize{100.0f, 100.0f});
+    e.add(InitColor{color, color});
+    e.add(InitRibbon{1u});
+    e.add(ribbon);
+    VfxSystem sys("Trail");
+    sys.addEmitter(e);
+    return sys;
+}
+
+} // namespace
+
+TEST_CASE("A3: a wall hides the sprites behind it") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    for (const f32 softness : {0.0f, 50.0f}) {
+        BindSprite sprite;
+        sprite.softness = softness;
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        world.spawn(makeSprite(100.0f, {1.0f, 1.0f, 1.0f, 1.0f}, sprite), {});
+        world.tick(kDt);
+        const auto lightWith = [&](f32 distance, u32 column, u32 first, u32 last) {
+            host.wall = distance;
+            host.wallColumn = column;
+            CHECK(host.frame(ext, kEye).isOk());
+            return host.light(first, last);
+        };
+        host.openSky = true;
+        const f32 half = lightWith(0.0f, 0u, 64u, 128u);
+        CHECK_MSG(half > 100.0f, std::to_string(half));
+        CHECK(std::abs(lightWith(1000.0f, 0u, 64u, 128u) - half) < 0.001f * half); // far behind
+        CHECK_MSG(lightWith(200.0f, 64u, 64u, 128u) == 0.0f, std::to_string(softness)); // in front, on the right only
+        CHECK(std::abs(host.light(0u, 64u) - half) < 0.01f * half);
+        const f32 close = lightWith(325.0f, 0u, 64u, 128u);
+        CHECK_MSG(std::abs(close / half - (softness > 0.0f ? 0.5f : 1.0f)) < 0.01f, std::to_string(close / half));
+    }
+    host.clearView();
+}
+
+TEST_CASE("A3: a ribbon is drawn along the way of its particles") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    world.spawn(makeTrail({1.0f, 1.0f, 1.0f, 1.0f}, BindRibbon{0u, 0.2f, 1.0f, 128u}), {});
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    // From -60 to +38 cm or so, 20 cm high.
+    const std::vector<Vec4> image = host.image();
+    const f32 scale = pixelsPerCm(300.0f);
+    const auto columnOf = [scale](f32 y) { return static_cast<u32>(64.0f + y * scale); };
+    u32 empty = 0;
+    for (u32 x = columnOf(-58.0f); x <= columnOf(35.0f); ++x) {
+        u32 rows = 0;
+        for (u32 y = 0; y < kSize; ++y) {
+            rows += image[static_cast<std::size_t>(y) * kSize + x].x > 0.0f ? 1u : 0u;
+        }
+        CHECK_MSG(rows == 0u || (rows >= 6u && rows <= 9u), std::to_string(rows));
+        empty += rows == 0u ? 1u : 0u;
+    }
+    CHECK_MSG(empty == 0u, std::to_string(empty) + " columns without the ribbon");
+    CHECK(host.light(0u, columnOf(-63.0f)) == 0.0f && host.light(columnOf(43.0f), kSize) == 0.0f);
+}
+
+TEST_CASE("A3: the ribbon goes on over the particles that died before older ones") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxSystem sys = makeTrail({1.0f, 1.0f, 1.0f, 1.0f}, BindRibbon{0u, 0.2f, 1.0f, 128u});
+    *sys.emitters()[0].graph.find<InitLifetime>() = InitLifetime{0.1f, 1.2f};
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    VfxSystem onCpu = sys;
+    onCpu.emitters()[0].target = SimTarget::Cpu;
+    VfxWorld cpu;
+    const VfxInstanceHandle reference = cpu.spawn(onCpu, {});
+    world.spawn(sys, {});
+    for (int i = 0; i < 100; ++i) {
+        world.tick(kDt);
+        cpu.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    // One piece, from the oldest particle to the youngest, as CpuRibbonBuilder.
+    const CpuParticleSim& sim = *cpu.cpuSimulator(reference, 0);
+    CpuRibbonBuilder builder;
+    builder.reserve(sim.capacity());
+    std::vector<RibbonVertex> vertices(2u * sim.capacity());
+    const u32 written = builder.build(sim, *sys.emitters()[0].graph.find<BindRibbon>(), {-300.0f, 0.0f, 0.0f}, vertices, {}, nullptr);
+    CHECK_MSG(written >= 40u && written < 2u * 70u, std::to_string(written)); // some are dead
+    f32 left = 1.0e9f, right = -1.0e9f;
+    for (u32 i = 0; i < written; ++i) {
+        left = std::min(left, vertices[i].position.y);
+        right = std::max(right, vertices[i].position.y);
+    }
+    const f32 scale = pixelsPerCm(300.0f);
+    const u32 first = static_cast<u32>(64.0f + left * scale) + 1u;
+    const u32 last = static_cast<u32>(64.0f + right * scale);
+    CHECK_MSG(last > first + 20u, std::to_string(first) + " to " + std::to_string(last));
+    for (u32 x = first; x < last; ++x) {
+        CHECK_MSG(host.light(x, x + 1u) > 0.0f, "column " + std::to_string(x) + " between " + std::to_string(first) + " and " + std::to_string(last));
+    }
+    CHECK(host.light(0u, first - 1u) == 0.0f && host.light(last + 1u, kSize) == 0.0f);
+    host.wall = 200.0f;
+    CHECK(host.frame(ext, kEye).isOk());
+    CHECK(host.light() == 0.0f);
+    host.clearView();
+}
+
+TEST_CASE("A3: smoke hides what is behind it, sparks add their light to it") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    for (const u32 blend : {kBlendAdditive, kBlendAlpha}) {
+        BindSprite sprite;
+        sprite.blend = blend;
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle h = world.spawn(makeSprite(100.0f, {0.25f, 0.25f, 0.25f, 1.0f}, sprite), {});
+        world.tick(kDt);
+        host.backdrop = 4.0f;
+        CHECK(host.frame(ext, kEye).isOk());
+        CHECK(ext.stats().spriteDraws == 1u && ext.stats().sortedEmitters == blend);
+        CHECK_MSG(std::abs(host.pixel(64u, 64u).x - (blend == kBlendAlpha ? 0.25f : 4.25f)) < 0.02f, std::to_string(host.pixel(64u, 64u).x));
+        CHECK(host.pixel(4u, 4u).x == 4.0f);
+        // Changed while it plays.
+        world.system(h)->emitters()[0].graph.find<BindSprite>()->blend = 1u - blend;
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+        CHECK_MSG(std::abs(host.pixel(64u, 64u).x - (blend == kBlendAlpha ? 4.25f : 0.25f)) < 0.02f, std::to_string(host.pixel(64u, 64u).x));
+        CHECK(ext.stats().sortedEmitters == 1u - blend && ext.stats().failedEffects == 0u);
+    }
+    host.clearView();
+    // Half opaque: half of each. The same for a ribbon.
+    BindRibbon ribbon{0u, 0.4f, 1.0f, 128u};
+    ribbon.blend = kBlendAlpha;
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    world.spawn(makeTrail({1.0f, 1.0f, 1.0f, 0.5f}, ribbon), {});
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+        host.backdrop = 4.0f;
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    const f32 middle = host.pixel(60u, 64u).x;
+    CHECK_MSG(std::abs(middle - 2.5f) < 0.05f, std::to_string(middle));
+    CHECK(ext.stats().ribbonDraws == 1u);
+    host.clearView();
+}
+
+namespace {
+
+// A texture of 8-bit texels, row by row from the top.
+struct TestTexture {
+    cv::rhi::TextureHandle handle{};
+    TestTexture(u32 width, u32 height, const std::vector<std::array<u8, 4>>& texels) {
+        cv::rhi::TextureDesc td{};
+        td.extent = {width, height, 1u};
+        td.format = cv::rhi::Format::RGBA8_UNORM;
+        td.usage = cv::rhi::TextureUsage::Sampled | cv::rhi::TextureUsage::TransferDst;
+        td.debugName = "TestTexture";
+        cv::rhi::Device& device = Host::get().device();
+        handle = device.createTexture(td).takeValue();
+        cv::rhi::TextureMipUpload mip{};
+        mip.data = {texels.data()->data(), texels.size() * 4u};
+        CHECK(device.uploadTextureMips(handle, {&mip, 1}).isOk());
+    }
+    ~TestTexture() {
+        (void)Host::get().device().waitIdle();
+        Host::get().device().destroyTexture(handle);
+    }
+    TestTexture(const TestTexture&) = delete;
+    TestTexture& operator=(const TestTexture&) = delete;
+};
+
+constexpr std::array<u8, 4> kRed = {255, 0, 0, 255}, kGreen = {0, 255, 0, 255}, kBlue = {0, 0, 255, 255}, kWhite = {255, 255, 255, 255},
+                            kHole = {255, 255, 255, 0};
+
+bool isColor(const Vec4& v, const Vec4& expected) {
+    return std::abs(v.x - expected.x) < 0.02f && std::abs(v.y - expected.y) < 0.02f && std::abs(v.z - expected.z) < 0.02f;
+}
+
+std::string text(const Vec4& v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); }
+
+} // namespace
+
+TEST_CASE("A3: the smoke is drawn back to front, whatever the number and the way of its particles") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    const TestTexture plain(1, 1, {kWhite});
+    // On the axis of the view, their colour follows their age, hence their depth. Up to the third size of blocks that
+    // one group cannot sort.
+    for (const auto& [count, away] : {std::pair{1u, true}, {2u, false}, {60u, true}, {60u, false}, {1500u, true}, {3000u, false}, {5000u, true}}) {
+        VfxEmitter e;
+        e.name = "Puffs";
+        e.target = SimTarget::Gpu;
+        e.capacity = count + 100u;
+        e.localOffset = {away ? 0.0f : 400.0f, 0.0f, 0.0f};
+        const f32 opacity = count > 100u ? 0.02f : 0.2f;
+        e.add(SpawnRate{static_cast<f32>(count)}); // one second of them
+        e.add(InitCone{{}, {away ? 1.0f : -1.0f, 0.0f, 0.0f}, 0.0f, 400.0f, 400.0f});
+        e.add(InitLifetime{1.0f, 1.0f});
+        e.add(InitSize{400.0f, 400.0f});
+        ColorGradient gradient;
+        gradient.keyCount = 2;
+        gradient.times[0] = 0.0f;
+        gradient.times[1] = 1.0f;
+        gradient.colors[0] = {1.0f, 0.0f, 0.5f, opacity};
+        gradient.colors[1] = {0.0f, 1.0f, 0.5f, opacity};
+        e.add(InitColor{});
+        e.add(GradientColorOverLife{gradient});
+        BindSprite sprite;
+        sprite.blend = kBlendAlpha;
+        sprite.materialId = 3u;
+        e.add(sprite);
+        VfxSystem sys("Puffs");
+        sys.addEmitter(e);
+        VfxSystem onCpu = sys;
+        onCpu.emitters()[0].target = SimTarget::Cpu;
+        VfxWorld world, cpu;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        ext.setMaterial(3u, {plain.handle, {}});
+        world.spawn(sys, {});
+        const VfxInstanceHandle reference = cpu.spawn(onCpu, {});
+        for (int i = 0; i < 90; ++i) {
+            world.tick(kDt);
+            cpu.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        const CpuParticleSim& sim = *cpu.cpuSimulator(reference, 0);
+        std::vector<std::pair<f32, Vec4>> puffs;
+        for (u32 i = 0; i < sim.aliveCount(); ++i) {
+            puffs.push_back({sim.position(i).x, {sim.stream(AttributeId::Color, 0)[i], sim.stream(AttributeId::Color, 1)[i],
+                                                 sim.stream(AttributeId::Color, 2)[i], sim.stream(AttributeId::Color, 3)[i]}});
+        }
+        CHECK_MSG(puffs.size() + 3u > count * 9u / 10u && !puffs.empty(), std::to_string(puffs.size()));
+        std::sort(puffs.begin(), puffs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        Vec4 expected{};
+        for (const auto& [x, c] : puffs) {
+            expected = {expected.x * (1.0f - c.w) + c.x * c.w, expected.y * (1.0f - c.w) + c.y * c.w, expected.z * (1.0f - c.w) + c.z * c.w, 0.0f};
+        }
+        const Vec4 seen = host.pixel(64u, 64u);
+        CHECK_MSG(isColor(seen, expected), std::to_string(count) + (away ? " away: " : " closer: ") + text(seen) + " for " + text(expected));
+        CHECK(ext.stats().sortedEmitters == 1u);
+        CHECK_MSG(ext.lastError().empty(), ext.lastError());
+    }
+}
+
+TEST_CASE("A3: the effects cover each other by their distance, not by their age") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    BindSprite smoke;
+    smoke.blend = kBlendAlpha;
+    const VfxSystem dark = makeSprite(200.0f, {0.0f, 0.0f, 0.0f, 1.0f}, smoke);
+    const VfxSystem bright = makeSprite(100.0f, {1.0f, 1.0f, 1.0f, 1.0f}, smoke);
+    for (const bool brightFirst : {true, false}) {
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        const VfxInstanceHandle first = world.spawn(brightFirst ? bright : dark, {});
+        const VfxInstanceHandle second = world.spawn(brightFirst ? dark : bright, {});
+        const VfxInstanceHandle b = brightFirst ? first : second;
+        const VfxInstanceHandle d = brightFirst ? second : first;
+        for (const f64 brightX : {-50.0, 50.0}) {
+            CHECK(world.setPosition(b, {brightX, 0.0, 0.0}) && world.setPosition(d, {0.0, 0.0, 0.0}));
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+            const f32 seen = host.pixel(64u, 64u).x;
+            CHECK_MSG(brightX < 0.0 ? seen > 0.95f : seen < 0.05f, std::to_string(brightX) + ": " + std::to_string(seen));
+        }
+    }
+}
+
+TEST_CASE("A3: a sprite, a ribbon and a mesh show the texture of their material") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    const TestTexture four(2, 2, {kRed, kGreen, kBlue, kHole});
+    cv::rhi::SamplerDesc sd{};
+    sd.minFilter = sd.magFilter = cv::rhi::FilterMode::Nearest;
+    sd.addressU = cv::rhi::SamplerAddressMode::Repeat;
+    const cv::rhi::SamplerHandle sharp = host.device().createSampler(sd).takeValue();
+    {
+        BindSprite sprite;
+        sprite.materialId = 7u;
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        VfxSystem sys = makeSprite(100.0f, {0.5f, 0.5f, 0.5f, 1.0f}, sprite);
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        world.tick(kDt);
+        const auto draw = [&] { CHECK(host.frame(ext, kEye).isOk()); };
+        draw();
+        CHECK(host.pixel(50u, 50u).x == 0.0f); // no such material yet: a disc
+        CHECK(host.pixel(64u, 64u).x > 0.45f && host.pixel(64u, 64u).y == host.pixel(64u, 64u).x);
+        ext.setMaterial(7u, {four.handle, sharp});
+        draw();
+        CHECK_MSG(isColor(host.pixel(50u, 50u), {0.5f, 0.0f, 0.0f, 0.0f}), text(host.pixel(50u, 50u)));
+        CHECK_MSG(isColor(host.pixel(78u, 50u), {0.0f, 0.5f, 0.0f, 0.0f}), text(host.pixel(78u, 50u)));
+        CHECK_MSG(isColor(host.pixel(50u, 78u), {0.0f, 0.0f, 0.5f, 0.0f}), text(host.pixel(50u, 78u)));
+        CHECK_MSG(isColor(host.pixel(78u, 78u), {}), text(host.pixel(78u, 78u)));
+        // Its four texels as the four images of a flipbook: one, then the next.
+        BindSprite& live = *world.system(h)->emitters()[0].graph.find<BindSprite>();
+        live.flipbookColumns = live.flipbookRows = 2u;
+        live.flipbookFps = 10.0f;
+        world.tick(kDt);
+        draw();
+        CHECK_MSG(isColor(host.pixel(50u, 50u), {0.5f, 0.0f, 0.0f, 0.0f}) && isColor(host.pixel(78u, 78u), {0.5f, 0.0f, 0.0f, 0.0f}), text(host.pixel(78u, 78u)));
+        for (int i = 0; i < 6; ++i) {
+            world.tick(kDt);
+        }
+        draw();
+        CHECK_MSG(isColor(host.pixel(50u, 50u), {0.0f, 0.5f, 0.0f, 0.0f}), text(host.pixel(50u, 50u)));
+        ext.removeMaterial(7u);
+        draw();
+        CHECK(host.pixel(50u, 50u).x == 0.0f && host.pixel(64u, 64u).x > 0.45f);
+        ext.setMaterial(7u, {four.handle, {}}); // smooth: no sampler given
+        live.flipbookColumns = live.flipbookRows = 1u;
+        world.tick(kDt);
+        draw();
+        const Vec4 between = host.pixel(64u, 48u);
+        CHECK_MSG(between.x > 0.1f && between.y > 0.1f, text(between));
+        world.destroy(h);
+    }
+    {
+        // Red then green along the trail, blue then nothing on its other side; the texture goes with the particles.
+        BindRibbon ribbon{8u, 0.4f, 1.0f / 16.0f, 128u};
+        VfxWorld world;
+        CyveylVfxExtension ext(world, Host::config());
+        host.attach(ext);
+        ext.setMaterial(8u, {four.handle, sharp});
+        VfxSystem sys = makeTrail({1.0f, 1.0f, 1.0f, 1.0f}, ribbon);
+        world.spawn(sys, {});
+        for (int i = 0; i < 60; ++i) {
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        // 16 particles, 26.7 cm, 9.85 pixels for the two colours.
+        const auto greenStarts = [&host] {
+            const std::vector<Vec4> image = host.image();
+            const Vec4* row = &image[static_cast<std::size_t>(61u) * kSize];
+            const Vec4* other = &image[static_cast<std::size_t>(66u) * kSize];
+            const Vec4* side = row[60].z + row[55].z > 0.5f ? other : row; // which one is up depends on the way it goes
+            std::vector<u32> out;
+            for (u32 x = 45; x < 75; ++x) {
+                if (side[x].x > 0.9f && side[x + 1u].y > 0.9f) {
+                    out.push_back(x);
+                }
+            }
+            return out;
+        };
+        const std::vector<u32> before = greenStarts();
+        CHECK_MSG(before.size() == 3u, std::to_string(before.size()));
+        for (int i = 0; i < 6; ++i) { // 10 cm further, 3.7 pixels
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        const std::vector<u32> after = greenStarts();
+        CHECK(!after.empty());
+        for (const u32 x : before) {
+            CHECK_MSG(x + 4u >= 75u || std::any_of(after.begin(), after.end(), [x](u32 y) { return y == x + 3u || y == x + 4u; }), std::to_string(x));
+        }
+    }
+    host.device().destroySampler(sharp);
+}
+
+namespace {
+
+// One mesh particle that goes up slowly, 300 cm away: its axes are those of the world, turned around +Z only.
+VfxSystem makeDebris(const Vec4& color, u32 materialId = 99u) {
+    VfxEmitter e;
+    e.name = "Debris";
+    e.target = SimTarget::Gpu;
+    e.capacity = 16;
+    e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
+    e.add(InitCone{{}, {0.0f, 0.0f, 1.0f}, 0.0f, 0.01f, 0.01f});
+    e.add(InitLifetime{100.0f, 100.0f});
+    e.add(InitSize{100.0f, 100.0f});
+    e.add(InitColor{color, color});
+    BindMesh mesh{5u, 0.01f, 0u, 0u, 0u};
+    mesh.materialId = materialId;
+    e.add(mesh);
+    VfxSystem sys("Debris");
+    sys.addEmitter(e);
+    return sys;
+}
+
+// A box of half sizes `h`, clockwise seen from outside.
+struct Box {
+    std::vector<Vec3> positions;
+    std::vector<cyskalyr::Vec2> uvs;
+    std::vector<u32> indices;
+    explicit Box(const Vec3& h) {
+        for (const Vec3& n : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}}) {
+            const Vec3 u = std::abs(n.z) > 0.5f ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
+            const Vec3 v = cyskalyr::cross(n, u);
+            const u32 first = static_cast<u32>(positions.size());
+            for (const Vec3& p : {n - u - v, n + u - v, n + u + v, n - u + v}) {
+                positions.push_back({p.x * h.x, p.y * h.y, p.z * h.z});
+                uvs.push_back({0.25f, 0.25f});
+            }
+            for (const u32 k : {0u, 1u, 2u, 0u, 2u, 3u}) {
+                indices.push_back(first + k);
+            }
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("A3: a mesh particle is opaque, lit by the sun of the scene, hidden by it and hides the sprites") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    const Box box({20.0f, 20.0f, 20.0f});
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    CHECK(!ext.setMesh(5u, {box.positions, {}, {}, box.indices}).isOk()); // not registered yet
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(makeDebris({1.0f, 0.5f, 0.25f, 1.0f}), {});
+    world.tick(kDt);
+    host.openSky = true;
+    const auto draw = [&] { CHECK(host.frame(ext, kEye).isOk()); };
+    draw();
+    CHECK(ext.stats().meshDraws == 0u && host.light() == 0.0f); // no triangles yet
+    const std::vector<u32> outside = {0u, 1u, 24u};
+    CHECK(!ext.setMesh(5u, {box.positions, {}, {}, outside}).isOk());
+    CHECK(!ext.setMesh(5u, {box.positions, {}, {}, std::span(box.indices).first(4)}).isOk());
+    CHECK(!ext.setMesh(5u, {box.positions, std::span(box.positions).first(3), {}, box.indices}).isOk());
+    CHECK(!ext.setMesh(5u, {}).isOk());
+    CHECK(ext.setMesh(5u, {box.positions, {}, {}, box.indices}).isOk());
+    cv::scene::GpuScene scene(host.device());
+    cv::scene::LightDesc sun{};
+    sun.type = cv::scene::LightType::Directional;
+    sun.direction = {0.0f, 0.0f, 1.0f};
+    sun.color = {1.0f, 1.0f, 1.0f};
+    sun.intensity = 200000.0f;
+    scene.setLuminanceUnit(100000.0f);
+    scene.addLight(sun);
+    host.scene = &scene;
+    const f32 ambient = Host::config().volumeAmbient;
+    // From above at 45 degrees: the top is in the upper half of the view, in full sun, the front one below in the shade.
+    const auto top = [&](const Vec3& towardsSun) {
+        sun.direction = towardsSun;
+        scene.clearLights();
+        scene.addLight(sun);
+        draw();
+        return host.pixel(64u, 64u);
+    };
+    const Vec4 front = top({-1.0f, 0.0f, 0.0f});
+    const f32 lit = 2.0f / cyskalyr::kPi;
+    CHECK(ext.stats().meshDraws == 1u && ext.stats().spriteDraws == 0u);
+    // The box may be turned around +Z: its face towards the camera gets the sun with some angle.
+    CHECK_MSG(front.x > ambient + lit * 0.7f && front.x < ambient + lit * 1.001f, text(front));
+    CHECK_MSG(std::abs(front.y - front.x * 0.5f) < 0.01f && std::abs(front.z - front.x * 0.25f) < 0.01f, text(front));
+    CHECK_MSG(isColor(top({1.0f, 0.0f, 0.0f}), {ambient, ambient * 0.5f, ambient * 0.25f, 0.0f}), text(host.pixel(64u, 64u)));
+    CHECK_MSG(isColor(top({0.0f, 0.0f, 1.0f}), {ambient, ambient * 0.5f, ambient * 0.25f, 0.0f}), text(host.pixel(64u, 64u)));
+    const auto coveredBy = [&] {
+        u32 n = 0;
+        for (const Vec4& p : host.image()) {
+            n += p.x > 0.0f ? 1u : 0u;
+        }
+        return static_cast<f32>(n);
+    };
+    const f32 side = 40.0f * pixelsPerCm(280.0f);
+    CHECK_MSG(coveredBy() > 0.95f * side * side && coveredBy() < 1.6f * side * side, std::to_string(coveredBy()));
+    // A wall in front of its right half, then behind it.
+    host.wall = 200.0f;
+    host.wallColumn = 64u;
+    draw();
+    CHECK(host.light(64u, 128u) == 0.0f && host.light(0u, 64u) > 1.0f);
+    host.wall = 400.0f;
+    draw();
+    CHECK(host.light(64u, 128u) > 1.0f);
+    host.wall = 0.0f;
+    // It hides the sprites behind it, not those in front.
+    BindSprite sprite;
+    sprite.softness = 0.0f;
+    const VfxInstanceHandle spark = world.spawn(makeSprite(100.0f, {8.0f, 8.0f, 8.0f, 1.0f}, sprite), {100.0, 0.0, 0.0});
+    world.tick(kDt);
+    draw();
+    CHECK_MSG(isColor(host.pixel(64u, 64u), {ambient, ambient * 0.5f, ambient * 0.25f, 0.0f}), text(host.pixel(64u, 64u)));
+    CHECK_MSG(host.pixel(64u, 54u).x > 1.0f, text(host.pixel(64u, 54u)));
+    CHECK(world.setPosition(spark, {-100.0, 0.0, 0.0}));
+    world.tick(kDt);
+    draw();
+    CHECK(host.pixel(64u, 64u).x > 7.0f);
+    CHECK(world.destroy(spark));
+    // Textured, replaced, removed.
+    const TestTexture four(2, 2, {kGreen, kRed, kRed, kRed});
+    ext.setMaterial(99u, {four.handle, {}});
+    CHECK(ext.setMesh(5u, {box.positions, {}, box.uvs, box.indices}).isOk());
+    world.tick(kDt);
+    draw();
+    CHECK_MSG(isColor(host.pixel(64u, 64u), {0.0f, ambient * 0.5f, 0.0f, 0.0f}), text(host.pixel(64u, 64u)));
+    ext.removeMesh(5u);
+    draw();
+    CHECK(ext.stats().meshDraws == 0u && host.light() == 0.0f);
+    CHECK(world.destroy(h));
+    host.clearView();
+}
+
+TEST_CASE("A3: a mesh particle has its up along its way, for the light too") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    // A plate seen from above: the particle goes up, the plate is flat and its top is in full light without a sun.
+    const Box plate({40.0f, 40.0f, 1.0f});
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    CHECK(ext.setMesh(5u, {plate.positions, {}, {}, plate.indices}).isOk());
+    world.spawn(makeDebris({1.0f, 1.0f, 1.0f, 1.0f}), {0.0, 0.0, -60.0});
+    world.tick(kDt);
+    host.openSky = true;
+    CHECK(host.frame(ext, kEye).isOk());
+    const Vec3 sun = cyskalyr::normalizeOr(Host::config().volumeLightDir, Vec3::up());
+    const f32 expected = Host::config().volumeAmbient + Host::config().volumeLightColor.x * sun.z / cyskalyr::kPi;
+    const f32 seen = host.pixel(64u, 64u + static_cast<u32>(60.0f * pixelsPerCm(300.0f))).x;
+    CHECK_MSG(std::abs(seen - expected) < 0.01f, std::to_string(seen) + " for " + std::to_string(expected));
+    host.clearView();
+}
+
+TEST_CASE("A3: a prepared effect with smoke, a ribbon and a mesh starts without creating anything") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    BindSprite smoke;
+    smoke.blend = kBlendAlpha;
+    VfxSystem sys("All");
+    sys.addEmitter(makeSprite(50.0f, {1.0f, 1.0f, 1.0f, 1.0f}, smoke).emitters()[0]);
+    sys.addEmitter(makeTrail({1.0f, 1.0f, 1.0f, 1.0f}, BindRibbon{}).emitters()[0]);
+    sys.addEmitter(makeDebris({1.0f, 1.0f, 1.0f, 1.0f}).emitters()[0]);
+    const Box box({10.0f, 10.0f, 10.0f});
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    CHECK(ext.setMesh(5u, {box.positions, {}, {}, box.indices}).isOk());
+    CHECK(ext.prepare(sys, 2u).isOk());
+    host.openSky = true;
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye).isOk()); // the uploads of a frame
+    const u32 buffers = ext.stats().createdBuffers;
+    const u32 shaders = ext.stats().compiledShaders;
+    CHECK(world.spawn(sys, {}).valid() && world.spawn(sys, {50.0, 30.0, 0.0}).valid());
+    for (int i = 0; i < 5; ++i) {
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    CHECK_MSG(ext.stats().createdBuffers <= buffers + 3u, std::to_string(buffers) + " then " + std::to_string(ext.stats().createdBuffers)); // the uploads
+    CHECK(ext.stats().compiledShaders == shaders);
+    CHECK(ext.stats().spriteDraws == 2u && ext.stats().ribbonDraws == 2u && ext.stats().meshDraws == 2u);
+    host.clearView();
+    // Not asked for: nothing of it is made nor drawn.
+    CyveylVfxExtensionConfig none = Host::config();
+    none.renderSprites = none.renderRibbons = none.renderMeshes = false;
+    VfxWorld quiet;
+    CyveylVfxExtension silent(quiet, none);
+    host.attach(silent);
+    quiet.spawn(sys, {});
+    quiet.tick(kDt);
+    CHECK(host.frame(silent, kEye).isOk());
+    CHECK(silent.stats().simulatedEmitters == 3u && silent.stats().failedEffects == 0u && host.light() == 0.0f);
+}
+
+namespace {
+
+// Events of both kinds from particles that live 0.3 to 0.8 s. With `count` of them at once.
+VfxSystem makeImpacts(SimTarget target, u32 count, u32 maxPerFrame) {
+    VfxEmitter e;
+    e.name = "Impacts";
+    e.target = target;
+    e.capacity = 4096;
+    e.add(SpawnBurst{0.0f, count, 0.5f, 2u});
+    e.add(InitSphere{{}, 10.0f, 0u, 100.0f, 500.0f});
+    e.add(InitLifetime{0.3f, 0.8f});
+    e.add(Gravity{});
+    e.add(PlaneCollision{{0.0f, 0.0f, 1.0f}, -20.0f, 0.5f, 0.1f});
+    e.add(EmitEventOnCollision{100.0f, maxPerFrame});
+    e.add(EmitEventOnDeath{maxPerFrame});
+    VfxSystem sys("Impacts");
+    sys.addEmitter(e);
+    return sys;
+}
+
+struct Heard {
+    u64 instance;
+    u32 particle, type, tick;
+    auto operator<=>(const Heard&) const = default;
+};
+
+std::vector<std::pair<Heard, VfxEvent>> sorted(const std::vector<VfxEvent>& events, u64 instance) {
+    std::vector<std::pair<Heard, VfxEvent>> out;
+    for (const VfxEvent& e : events) {
+        out.push_back({{instance, e.particleId, static_cast<u32>(e.type), e.tick}, e});
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A3: the events of a Hybrid emitter reach the game, as those of a CPU one") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxEventRecorder heard, expected;
+    VfxWorldConfig config;
+    config.autoDestroy = true; // the effect is over before its last events come back
+    config.events = &heard;
+    VfxWorld world(config);
+    config.events = &expected;
+    VfxWorld cpu(config);
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const WorldPos at{5000000.0, 0.0, 100.0};
+    VfxCamera camera;
+    camera.position = at + kEye;
+    world.setCamera(camera);
+    cpu.setCamera(camera);
+    const VfxInstanceHandle h = world.spawn(makeImpacts(SimTarget::Hybrid, 40u, 64u), at);
+    cpu.spawn(makeImpacts(SimTarget::Cpu, 40u, 64u), at);
+    for (int i = 0; i < 120; ++i) {
+        // No tick, or several, between two frames, some of them given up.
+        for (int k = 0; k < i % 3; ++k) {
+            world.tick(kDt);
+            cpu.tick(kDt);
+        }
+        CHECK(host.frame(ext, at + kEye, i % 7 == 5).isOk());
+    }
+    world.tick(kDt);
+    CHECK(cpu.isFinished(h) && std::as_const(world).system(h) == nullptr);
+    const auto a = sorted(expected.events(), h.value);
+    const auto b = sorted(heard.events(), h.value);
+    CHECK_MSG(a.size() > 100u && a.size() == b.size(), std::to_string(b.size()) + " of " + std::to_string(a.size()));
+    f64 farthest = 0.0;
+    f32 speed = 0.0f;
+    bool same = a.size() == b.size();
+    for (std::size_t i = 0; same && i < a.size(); ++i) {
+        same = a[i].first == b[i].first && b[i].second.instance == h.value && b[i].second.system == makeSystemId("Impacts") && b[i].second.emitterIndex == 0u;
+        farthest = std::max(farthest, cyskalyr::distance(a[i].second.worldPosition, b[i].second.worldPosition));
+        speed = std::max(speed, std::abs(a[i].second.impactSpeed - b[i].second.impactSpeed));
+    }
+    CHECK(same);
+    CHECK_MSG(farthest < 0.1 && speed < 0.5f, std::to_string(farthest) + " cm, " + std::to_string(speed) + " cm/s");
+    CHECK(ext.stats().droppedEvents == 0u && world.stats().droppedEvents == 0u);
+    CHECK_MSG(ext.lastError().empty(), ext.lastError());
+}
+
+TEST_CASE("A3: too many events are held to the strongest impacts, a Gpu emitter gives none") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    for (const SimTarget target : {SimTarget::Hybrid, SimTarget::Gpu}) {
+        VfxEventRecorder heard, all;
+        VfxWorldConfig config;
+        config.events = &heard;
+        VfxWorld world(config);
+        config.events = &all;
+        VfxWorld cpu(config);
+        CyveylVfxExtensionConfig cfg = Host::config();
+        cfg.maxEventsPerStep = 8u;
+        CyveylVfxExtension ext(world, cfg);
+        host.attach(ext);
+        world.spawn(makeImpacts(target, 1500u, 4096u), {});
+        cpu.spawn(makeImpacts(SimTarget::Cpu, 1500u, 4096u), {});
+        u32 mostAtOnce = 0;
+        for (int i = 0; i < 70; ++i) {
+            world.tick(kDt);
+            cpu.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+            mostAtOnce = std::max(mostAtOnce, ext.stats().readEvents);
+        }
+        if (target == SimTarget::Gpu) {
+            CHECK(heard.events().empty() && mostAtOnce == 0u);
+            continue;
+        }
+        CHECK(mostAtOnce == 8u && ext.stats().droppedEvents > 100u);
+        // Of the step that had the most, the 8 first by strength.
+        std::map<u32, std::vector<f32>> strengths, kept;
+        for (const VfxEvent& e : all.events()) {
+            strengths[e.tick].push_back(e.impactSpeed);
+        }
+        for (const VfxEvent& e : heard.events()) {
+            kept[e.tick].push_back(e.impactSpeed);
+        }
+        CHECK(kept.size() > 10u);
+        for (auto& [tick, k] : kept) {
+            std::vector<f32>& s = strengths[tick];
+            std::sort(s.begin(), s.end(), std::greater<>{});
+            std::sort(k.begin(), k.end(), std::greater<>{});
+            CHECK(k.size() == std::min<std::size_t>(s.size(), 8u));
+            CHECK_MSG(!k.empty() && std::abs(k.back() - s[k.size() - 1u]) < 1.0f, std::to_string(tick));
+        }
+    }
 }
 
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }

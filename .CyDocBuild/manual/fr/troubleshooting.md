@@ -5,7 +5,7 @@ description: Résoudre les paquets absents, effets invisibles, erreurs de shader
 section: Manuel
 parent: overview
 order: 90
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## CMake ne trouve pas les dépendances {#packages}
@@ -16,7 +16,7 @@ leurs deux préfixes à `CMAKE_PREFIX_PATH`, ou fournir leurs dossiers de paquet
 deux dépendances statiques ou deux partagées. Relancer la configuration après
 correction ; CMake doit afficher les versions et types sélectionnés.
 
-Si l'extension Cyveyl est activée, fournir également Cyveyl 2.3 et ses dépendances.
+Si l'extension Cyveyl est activée, fournir également Cyveyl 2.7 et ses dépendances.
 Une application utilisant seulement Core peut laisser l'extension désactivée.
 
 ## La simulation fonctionne mais rien n'apparaît {#invisible}

@@ -98,7 +98,10 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
 
     // ---- CyNebyr worlds: GPU (rendered by Cyveyl) and CPU reference ----
     using namespace cynebyr;
-    VfxWorld gpuWorld;
+    VfxEventRecorder heard;
+    VfxWorldConfig worldConfig;
+    worldConfig.events = &heard;
+    VfxWorld gpuWorld(worldConfig);
     VfxWorld cpuWorld;
     VfxSystem sparksGpu("Sparks");
     sparksGpu.addEmitter(cyntest::makeSparksEmitter(20000, SimTarget::Gpu));
@@ -198,6 +201,97 @@ TEST_CASE("CyveylExtension: GPU particles + GPU->GPU events + fluids + sprites/v
     CHECK(renderer.captureLdrTextureToFile(targetTex, {kW, kH}, cv::rhi::TextureLayout::TransferSrc, bmp).isOk());
     CHECK(std::filesystem::exists(bmp) && std::filesystem::file_size(bmp) > 54);
     std::printf("    frame captured to %s\n", bmp.string().c_str());
+
+    // ---- A3: smoke, ribbons, meshes and the events of the Hybrid emitters in each mode of Cyveyl ----
+    CHECK(heard.events().empty());
+    for (const VfxInstanceHandle h : {hSparks, hFirework, hSmoke}) {
+        CHECK(gpuWorld.destroy(h));
+    }
+    const cyprisme::RawMesh box = makeCube(20.0f);
+    CHECK(ext.setMesh(5u, {box.positions, box.normals, box.uv0, box.indices}).isOk());
+    const auto still = [](const char* name) {
+        VfxEmitter e;
+        e.name = name;
+        e.target = SimTarget::Gpu;
+        e.capacity = 2048;
+        e.add(SpawnBurst{0.0f, 1u, 0.0f, 1u});
+        e.add(InitCone{{}, {0.0f, 0.0f, 1.0f}, 0.0f, 0.01f, 0.01f});
+        e.add(InitLifetime{100.0f, 100.0f});
+        return e;
+    };
+    VfxEmitter debris = still("Debris");
+    debris.add(InitSize{100.0f, 100.0f});
+    debris.add(InitColor{{1.0f, 0.02f, 0.02f, 1.0f}, {1.0f, 0.02f, 0.02f, 1.0f}});
+    debris.add(BindMesh{5u, 0.01f, 1u, 0u, 0u});
+    VfxEmitter smoke = still("Smoke");
+    smoke.add(InitSize{40.0f, 40.0f});
+    smoke.add(InitColor{{0.0f, 0.6f, 0.0f, 1.0f}, {0.0f, 0.6f, 0.0f, 1.0f}});
+    BindSprite hiding;
+    hiding.blend = kBlendAlpha;
+    smoke.add(hiding);
+    VfxEmitter impacts = cyntest::makeSparksEmitter(20000, SimTarget::Hybrid);
+    impacts.name = "Impacts";
+    VfxSystem all("All");
+    all.addEmitter(cyntest::makeTrailEmitter(SimTarget::Gpu));
+    all.addEmitter(impacts);
+    // 1.5 m in front of the camera, 0.5 m to the left and to the right.
+    const cyskalyr::Vec3 forward = cyskalyr::normalizeOr({420.0f, -140.0f, -90.0f}, cyskalyr::Vec3::up());
+    const cyskalyr::Vec3 right = cyskalyr::normalizeOr(cyskalyr::cross(cyskalyr::Vec3::up(), forward), cyskalyr::Vec3::up());
+    VfxSystem debrisSystem("Debris"), smokeSystem("Smoke");
+    debrisSystem.addEmitter(debris);
+    smokeSystem.addEmitter(smoke);
+    const auto place = [&](f32 aside) {
+        const cyskalyr::Vec3 p = forward * 150.0f + right * aside;
+        return WorldPos{camPos.x + p.x, camPos.y + p.y, camPos.z + p.z};
+    };
+    gpuWorld.spawn(debrisSystem, place(-50.0f));
+    gpuWorld.spawn(smokeSystem, place(50.0f));
+    gpuWorld.spawn(all, at);
+    const auto pixel = [&](u32 column, u32 row) {
+        cv::rhi::BufferDesc bd{};
+        bd.size = static_cast<u64>(kW) * kH * 4u;
+        bd.usage = cv::rhi::BufferUsage::TransferDst;
+        bd.memory = cv::rhi::MemoryUsage::GpuToCpu;
+        bd.registerBindless = false;
+        auto rb = device->createBuffer(bd).takeValue();
+        auto cmd = device->beginCommandList().takeValue();
+        cv::rhi::BufferTextureCopyRegion region{};
+        region.textureExtent = {kW, kH, 1u};
+        cmd->copyTextureToBuffer(targetTex, cv::rhi::TextureLayout::TransferSrc, rb, region);
+        CHECK(device->submitAndWait(std::move(cmd)).isOk());
+        std::vector<std::array<u8, 4>> texels(static_cast<std::size_t>(kW) * kH);
+        CHECK(device->readBuffer(rb, texels.data(), bd.size).isOk());
+        device->destroyBuffer(rb);
+        return texels[static_cast<std::size_t>(row) * kW + column];
+    };
+    using cv::renderer::RenderMode;
+    for (const auto& [mode, name] : {std::pair{RenderMode::RasterPure, "raster"}, {RenderMode::RasterForward, "forward"},
+                                     {RenderMode::Hybrid, "hybrid"}, {RenderMode::PathTraceRealtime, "pathtraced"}}) {
+        const bool traced = mode == RenderMode::PathTraceRealtime;
+        if ((traced && !device->capabilities().hasRayTracingPipeline) || (mode == RenderMode::Hybrid && !device->capabilities().hasRayQuery)) {
+            std::printf("    %s: not on this device\n", name);
+            continue;
+        }
+        settings.mode = mode;
+        heard.clear();
+        for (int f = 0; f < 15; ++f) {
+            gpuWorld.tick(1.0f / 60.0f);
+            const cv::Status st = renderer.renderFrame(scene, cam, rt, settings);
+            CHECK_MSG(st.isOk(), std::string(name) + ": " + st.message);
+        }
+        CHECK(device->waitIdle().isOk());
+        const auto red = pixel(160u - 52u, 90u), green = pixel(160u + 52u, 90u);
+        std::printf("    %s: mesh %u %u %u, smoke %u %u %u, sprites %u, ribbons %u, meshes %u, events %zu\n", name, red[0], red[1], red[2],
+                    green[0], green[1], green[2], s.spriteDraws, s.ribbonDraws, s.meshDraws, heard.events().size());
+        CHECK(s.spriteDraws == 2u && s.sortedEmitters == 1u && s.ribbonDraws == 1u && s.volumeDraws == 0u && s.failedEffects == 0u);
+        CHECK(s.meshDraws == (traced ? 0u : 1u)); // the path tracer has them through their TLAS instances
+        CHECK(traced || (red[0] > 60u && red[0] > 2u * red[1] && red[0] > 2u * red[2]));
+        CHECK(green[1] > 60u && green[1] > 2u * green[0] && green[1] > 2u * green[2]);
+        CHECK(!heard.events().empty());
+        CHECK_MSG(ext.lastError().empty(), ext.lastError());
+        CHECK(renderer.captureLdrTextureToFile(targetTex, {kW, kH}, cv::rhi::TextureLayout::TransferSrc,
+                                               outDir / (std::string("cynebyr_") + name + ".bmp")).isOk());
+    }
 
     renderer.unregisterExtension(&ext);
     device->destroyTexture(targetTex);

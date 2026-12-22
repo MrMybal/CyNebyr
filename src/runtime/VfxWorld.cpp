@@ -579,6 +579,37 @@ void VfxWorld::dropGpuFrames(u64 upToTick) {
     consumeGpuFrames(upToTick);
 }
 
+void VfxWorld::postEvents(std::span<const VfxEvent> events) {
+    if (config_.events == nullptr || events.empty()) {
+        return;
+    }
+    if (posted_.capacity() < config_.maxPostedEvents) { // both at once: tick() never allocates
+        posted_.reserve(config_.maxPostedEvents);
+        delivering_.reserve(config_.maxPostedEvents);
+    }
+    const std::size_t room = config_.maxPostedEvents - std::min<std::size_t>(posted_.size(), config_.maxPostedEvents);
+    const std::size_t taken = std::min(events.size(), room);
+    posted_.insert(posted_.end(), events.begin(), events.begin() + static_cast<std::ptrdiff_t>(taken));
+    stats_.droppedEvents += events.size() - taken;
+}
+
+void VfxWorld::deliverPostedEvents() {
+    delivering_.swap(posted_);
+    posted_.clear();
+    for (std::size_t first = 0; first < delivering_.size();) {
+        const VfxEvent& a = delivering_[first];
+        std::size_t last = first + 1;
+        while (last < delivering_.size() && delivering_[last].instance == a.instance &&
+               delivering_[last].emitterIndex == a.emitterIndex && delivering_[last].tick == a.tick) {
+            ++last;
+        }
+        stats_.eventsForwarded += static_cast<u32>(last - first);
+        config_.events->onVfxEvents({delivering_.data() + first, last - first});
+        first = last;
+    }
+    delivering_.clear();
+}
+
 // After every emitter stepped, so that the sink sees a finished tick and may do anything to the world:
 // spawn() then moves neither the events being read (staged apart) nor the instances being simulated.
 void VfxWorld::deliverEvents() {
@@ -709,6 +740,7 @@ void VfxWorld::tick(f32 dt) {
         }
     }
     if (config_.events != nullptr) {
+        deliverPostedEvents();
         deliverEvents();
     }
     for (const auto& inst : instances_) {
