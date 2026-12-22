@@ -108,6 +108,15 @@ a bug-by-bug inventory.
   0.5 ms with 24. Same results to the last bit, and events still delivered in order on the calling
   thread. `IVfxPhysicsCollision::sweepParticles` may be called by several effects at the same time
   (it already was by the parts of a large emitter). New `CpuFluidSim::setJobSystem`. (O1)
+- Starting an effect no longer copies it whole nor allocates its simulators (O2).
+  `VectorField3D::data` and   `InitMeshSurface::triangles` are now a `SharedArray<Vec3>`
+  (`cynebyr/core/SharedArray.h`): same use as a   `std::vector`, shared by the copies until one of
+  them is changed. `VfxWorld` keeps the simulators of destroyed   effects for the next ones, up to
+  `VfxWorldConfig::spareSimulatorBytes` (64 MB; 0 to keep none). The event buffer   holds at most
+  one event of each kind per particle. Spawn + destroy: 100 000 particles 1 190 -> 3.4 us, 20 000
+  particles 239 -> 3.4 us; copy of a 64^3 vector field 370 -> 0.1 us. Same results, bit for bit.
+  API: code that takes these two fields as a `std::vector` must take a `SharedArray` or a
+  `std::span`.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

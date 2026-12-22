@@ -113,6 +113,49 @@ void VfxWorld::followInstance(Instance& inst) noexcept {
     }
 }
 
+// Large memory is slow to get: every page of it is new. What an effect leaves serves the next one.
+void VfxWorld::keepSimulators(Instance& inst) {
+    const auto keep = [this](Spare spare) {
+        if (spare.bytes != 0 && spare.bytes <= config_.spareSimulatorBytes) {
+            spareBytes_ += spare.bytes;
+            spares_.push_back(std::move(spare));
+        }
+    };
+    for (EmitterRuntime& rt : inst.emitters) {
+        const std::size_t bytes = rt.sim.memoryBytes();
+        keep({std::move(rt.sim), nullptr, bytes});
+    }
+    for (std::unique_ptr<CpuFluidSim>& fluid : inst.fluids) {
+        const std::size_t bytes = fluid != nullptr ? fluid->memoryBytes() : 0u;
+        keep({{}, std::move(fluid), bytes});
+    }
+    std::size_t tooOld = 0;
+    while (spareBytes_ > config_.spareSimulatorBytes) {
+        spareBytes_ -= spares_[tooOld++].bytes;
+    }
+    spares_.erase(spares_.begin(), spares_.begin() + static_cast<std::ptrdiff_t>(tooOld));
+    inst.emitters.clear();
+    inst.fluids.clear();
+}
+
+// The smallest that is enough, unless it is far too large.
+VfxWorld::Spare VfxWorld::takeSpare(bool fluid, std::size_t bytes) {
+    auto best = spares_.end();
+    for (auto it = spares_.begin(); it != spares_.end(); ++it) {
+        if ((it->fluid != nullptr) == fluid && it->bytes >= bytes && it->bytes / 4u <= bytes + 16384u &&
+            (best == spares_.end() || it->bytes < best->bytes)) {
+            best = it;
+        }
+    }
+    if (best == spares_.end()) {
+        return {};
+    }
+    Spare taken = std::move(*best);
+    spares_.erase(best);
+    spareBytes_ -= taken.bytes;
+    return taken;
+}
+
 VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position, Status* status) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.spawn");
     auto refuse = [status](Status why) {
@@ -151,9 +194,13 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     std::size_t gpuFluids = 0;
     for (const FluidGridDesc& fd : inst.system.fluids()) {
         if (fd.target == SimTarget::Cpu) {
-            auto sim = std::make_unique<CpuFluidSim>();
+            std::unique_ptr<CpuFluidSim> sim = takeSpare(true, CpuFluidSim::memoryFor(fd)).fluid;
+            if (sim == nullptr) {
+                sim = std::make_unique<CpuFluidSim>();
+            }
             if (Status s = sim->initialize(fd, config_.jobs); !s) {
                 inst.alive = false;
+                keepSimulators(inst);
                 return refuse(std::move(s));
             }
             inst.fluids.push_back(std::move(sim));
@@ -184,9 +231,11 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
             cfg.physics = config_.physics;
             cfg.events = nullptr; // forwarded (with LWC positions) by the world
             cfg.emitterIndex = i;
+            rt.sim = takeSpare(false, CpuParticleSim::memoryFor(e)).particles;
+            rt.sim.bindVelocityField(nullptr);
             if (Status s = rt.sim.initialize(e, cfg); !s) {
                 inst.alive = false;
-                inst.emitters.clear();
+                keepSimulators(inst);
                 return refuse(std::move(s));
             }
             // Fluid -> particle coupling (system-space grids, CPU path).
@@ -196,15 +245,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
                     rt.sim.bindVelocityField(inst.fluids[static_cast<u32>(fi)].get());
                 }
             }
-            for (const VfxModule& m : e.graph.modules()) {
-                if (const auto* d = std::get_if<EmitEventOnDeath>(&m)) {
-                    extraEvents += d->maxPerFrame;
-                } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
-                    extraEvents += c->maxPerFrame;
-                } else if (const auto* s = std::get_if<EmitEventOnSpawn>(&m)) {
-                    extraEvents += s->maxPerFrame;
-                }
-            }
+            extraEvents += rt.sim.eventCapacity();
         } else {
             ++extraGpu;
         }
@@ -227,7 +268,8 @@ bool VfxWorld::destroy(VfxInstanceHandle h) {
         return false;
     }
     inst->alive = false;
-    inst->emitters.clear();
+    keepSimulators(*inst);
+    inst->system = VfxSystem{}; // its large arrays are those of other copies
     return true;
 }
 

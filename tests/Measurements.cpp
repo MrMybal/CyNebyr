@@ -144,6 +144,59 @@ void cpuManyEffects() {
     }
 }
 
+// An effect played again and again, eight at a time: spawn one, destroy the oldest.
+void cpuSpawn() {
+    std::printf("\n### CPU — starting an effect (spawn, destroy)\n\n");
+    std::printf("| effect | copy of the system, us | validation, us | spawn + destroy, us | and one tick, us |\n|---|---|---|---|---|\n");
+    struct Case {
+        const char* name;
+        VfxSystem system;
+    };
+    std::vector<Case> cases;
+    for (const u32 capacity : {1024u, 20000u, 100000u}) {
+        VfxSystem sys("Sparks");
+        sys.addEmitter(steadyEmitter(capacity, 1000.0f, SimTarget::Cpu));
+        cases.push_back({capacity == 1024u ? "1 024 particles" : capacity == 20000u ? "20 000 particles" : "100 000 particles", sys});
+    }
+    VfxSystem field("Field");
+    VfxEmitter e = cyntest::makePlacedEmitter(3);
+    VectorField3D& f = e.graph.find<VectorField>()->field;
+    f.nx = f.ny = f.nz = 64;
+    f.data.resize(64u * 64u * 64u);
+    field.addEmitter(e);
+    cases.push_back({"512 particles, vector field 64^3", field});
+    cases.push_back({"firework (2 emitters)", cyntest::makeFireworkSystem(SimTarget::Cpu)});
+    VfxSystem events("Events");
+    events.addEmitter(cyntest::makeSparksEmitter(1024));
+    cases.push_back({"1 024 particles, any number of events", events});
+    for (const Case& c : cases) {
+        const auto perCall = [](auto&& body) {
+            const auto t0 = Clock::now();
+            u32 n = 0;
+            while (msSince(t0) < 150.0) {
+                body();
+                ++n;
+            }
+            return msSince(t0) * 1000.0 / n;
+        };
+        VfxWorld world;
+        const f64 copy = perCall([&] { const VfxSystem s = c.system; });
+        const f64 valid = perCall([&] { (void)validateSystem(c.system); });
+        VfxInstanceHandle alive[8]{};
+        u32 next = 0;
+        const auto play = [&] {
+            (void)world.destroy(alive[next % 8u]);
+            alive[next++ % 8u] = world.spawn(c.system, {});
+        };
+        const f64 spawn = perCall(play);
+        const f64 tick = perCall([&] {
+            play();
+            world.tick(1.0f / 60.0f);
+        });
+        std::printf("| %s | %.2f | %.2f | %.2f | %.2f |\n", c.name, copy, valid, spawn, tick);
+    }
+}
+
 #if defined(CYNEBYR_HAS_VULKAN_RUNNER)
 void gpuMeasurements() {
     vkr::VulkanRunner runner;
@@ -230,10 +283,12 @@ int main(int argc, char** argv) {
                 cpuFeatures().logicalCores);
     if (argc > 1 && std::string_view(argv[1]) == "effects") { // only what many effects cost
         cpuManyEffects();
+        cpuSpawn();
         return 0;
     }
     cpuParticles();
     cpuManyEffects();
+    cpuSpawn();
     cpuFluid();
 #if defined(CYNEBYR_HAS_VULKAN_RUNNER)
     gpuMeasurements();

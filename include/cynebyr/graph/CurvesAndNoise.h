@@ -5,6 +5,7 @@
 // (same constants, same evaluation order) so that CPU and GPU simulations agree.
 
 #include "cynebyr/core/Hash.h"
+#include "cynebyr/core/SharedArray.h"
 #include "cynebyr/core/Types.h"
 #include "cynebyr/graph/VfxLimits.h"
 
@@ -176,7 +177,7 @@ struct VectorField3D {
     cysokl::u32 nz = 0;
     cyskalyr::Vec3 boundsMin{-100.0f, -100.0f, -100.0f}; // cm
     cyskalyr::Vec3 boundsMax{100.0f, 100.0f, 100.0f};
-    std::vector<cyskalyr::Vec3> data;
+    SharedArray<cyskalyr::Vec3> data; // nx * ny * nz, x first; shared by the copies until one is changed
 
     [[nodiscard]] bool valid() const noexcept {
         return nx >= 2 && ny >= 2 && nz >= 2 && data.size() == gridCells(nx, ny, nz);

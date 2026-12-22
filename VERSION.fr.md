@@ -121,6 +121,15 @@ ces notes ne constituent pas un inventaire de chaque bug.
   l'ordre sur le fil appelant. `IVfxPhysicsCollision::sweepParticles` peut être appelée par
   plusieurs effets en même temps (elle l'était déjà par les morceaux d'un gros émetteur). Nouveau
   `CpuFluidSim::setJobSystem`. (O1)
+- Lancer un effet ne le copie plus en entier et n'alloue plus ses simulateurs (O2).
+  `VectorField3D::data` et   `InitMeshSurface::triangles` sont maintenant des `SharedArray<Vec3>`
+  (`cynebyr/core/SharedArray.h`) : même usage   qu'un `std::vector`, partagé par les copies tant
+  qu'aucune n'est modifiée. `VfxWorld` garde les simulateurs des   effets détruits pour les
+  suivants, jusqu'à `VfxWorldConfig::spareSimulatorBytes` (64 Mo ; 0 pour ne rien garder).   Le
+  tampon d'événements contient au plus un événement de chaque sorte par particule. Création +
+  destruction :   100 000 particules 1 190 -> 3,4 µs, 20 000 particules 239 -> 3,4 µs ; copie d'un
+  champ de vecteurs 64^3   370 -> 0,1 µs. Résultats identiques, au bit près.   API : le code qui
+  prend ces deux champs comme `std::vector` doit prendre un `SharedArray` ou un `std::span`.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

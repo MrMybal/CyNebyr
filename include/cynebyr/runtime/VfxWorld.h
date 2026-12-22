@@ -43,6 +43,8 @@ struct VfxWorldConfig {
     IVfxEventSink* events = nullptr;
     cysokl::u32 grain = 2048;
     cysokl::u32 maxQueuedGpuTicks = 8; // see VfxWorld::queueGpuFrames()
+    // Memory of the simulators of destroyed effects, kept for the next ones (the oldest is given back first).
+    cysokl::u64 spareSimulatorBytes = 64u * 1024u * 1024u;
     VfxLimits limits{}; // spawn() refuses larger effects
 };
 
@@ -155,6 +157,13 @@ private:
     [[nodiscard]] cyskalyr::DVec3 originNear(const cyskalyr::DVec3& place, const cyskalyr::DVec3& current) const noexcept;
     [[nodiscard]] const cyskalyr::DVec3& worldSpaceOrigin(const Instance& inst) const noexcept;
     void followInstance(Instance& inst) noexcept;
+    struct Spare { // one or the other
+        CpuParticleSim particles;
+        std::unique_ptr<CpuFluidSim> fluid;
+        std::size_t bytes = 0;
+    };
+    void keepSimulators(Instance& inst);
+    [[nodiscard]] Spare takeSpare(bool fluid, std::size_t bytes);
     void deliverEvents();
     void dropGpuFrames(cysokl::u64 upToTick);
     void planEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
@@ -169,6 +178,8 @@ private:
     std::vector<GpuFluidFrame> gpuFluidFrames_;
     std::vector<VfxEvent> eventStaging_;
     std::vector<Instance*> smallInstances_; // of the tick: stepped each on one thread
+    std::vector<Spare> spares_; // the oldest first
+    std::size_t spareBytes_ = 0;
     bool ticking_ = false;
     bool queueGpu_ = false;
     cysokl::u64 tick_ = 0;

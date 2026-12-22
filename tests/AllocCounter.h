@@ -16,12 +16,14 @@
 namespace cyntest {
 inline std::atomic<bool> gCountAllocs{false};
 inline std::atomic<std::uint64_t> gAllocs{0};
+inline std::atomic<std::uint64_t> gAllocBytes{0};
 inline std::atomic<const void*> gWatched{nullptr}; // a block whose release is recorded
 inline std::atomic<bool> gWatchedReleased{false};
 
-inline void noteAlloc() noexcept {
+inline void noteAlloc(std::size_t bytes) noexcept {
     if (gCountAllocs.load(std::memory_order_relaxed)) {
         gAllocs.fetch_add(1, std::memory_order_relaxed);
+        gAllocBytes.fetch_add(bytes, std::memory_order_relaxed);
     }
 }
 // Counts while it lives (nothing is counted otherwise).
@@ -44,7 +46,7 @@ inline void noteRelease(const void* p) noexcept {
 } // namespace cyntest
 
 void* operator new(std::size_t n) {
-    cyntest::noteAlloc();
+    cyntest::noteAlloc(n);
     if (void* p = std::malloc(n == 0 ? 1 : n)) {
         return p;
     }
@@ -52,7 +54,7 @@ void* operator new(std::size_t n) {
 }
 void* operator new[](std::size_t n) { return operator new(n); }
 void* operator new(std::size_t n, std::align_val_t a) {
-    cyntest::noteAlloc();
+    cyntest::noteAlloc(n);
     const std::size_t al = static_cast<std::size_t>(a);
 #if defined(_MSC_VER)
     if (void* p = _aligned_malloc(n == 0 ? al : n, al)) {

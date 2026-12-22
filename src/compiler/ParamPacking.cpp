@@ -32,7 +32,7 @@ void forEachParamField(const VfxModule& m, F&& f) {
             f(name, ParamKind::Curve, 4u);
         } else if constexpr (std::is_same_v<T, ColorGradient>) {
             f(name, ParamKind::Gradient, 10u);
-        } else if constexpr (std::is_same_v<T, std::vector<Vec3>>) {
+        } else if constexpr (std::is_same_v<T, SharedArray<Vec3>>) {
             f(name, ParamKind::MeshTriangles, 1u);
         } else if constexpr (std::is_same_v<T, VectorField3D>) {
             f(name, ParamKind::VectorField, 3u);
@@ -139,7 +139,7 @@ void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxS
                 for (u32 k = 0; k < kMaxCurveKeys; ++k) {
                     p[2 + k] = f4(field.colors[k].x, field.colors[k].y, field.colors[k].z, field.colors[k].w);
                 }
-            } else if constexpr (std::is_same_v<T, std::vector<Vec3>>) {
+            } else if constexpr (std::is_same_v<T, SharedArray<Vec3>>) {
                 const u32 tris = static_cast<u32>(cyskalyr::min<std::size_t>(field.size(), s.auxCount) / 3);
                 p[0] = f4(bits(s.auxOffset), bits(tris));
                 // Area CDF (same computation as CpuParticleSim::initialize).

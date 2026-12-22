@@ -8,6 +8,7 @@
 // Each module exposes its fields through `visitFields(self, visitor)` (static reflection) so that
 // parameter packing (GPU uniforms), hot-reload, gameplay bindings and serialisation are generic.
 
+#include "cynebyr/core/SharedArray.h"
 #include "cynebyr/core/Types.h"
 #include "cynebyr/graph/AttributeLayout.h"
 #include "cynebyr/graph/CurvesAndNoise.h"
@@ -159,7 +160,7 @@ struct InitBox {
 // Uniform-by-area sampling on a triangle soup (Cyprisme meshlet surfaces, CyKine skinned meshes).
 struct InitMeshSurface {
     CYN_MODULE(InitMeshSurface, Init, 0, kAttrPos | kAttrVel)
-    std::vector<cyskalyr::Vec3> triangles; // 3 vertices per triangle, emitter space; normal cross(b - a, c - a) (front clockwise)
+    SharedArray<cyskalyr::Vec3> triangles; // 3 vertices per triangle, emitter space; normal cross(b - a, c - a) (front clockwise)
     cysokl::f32 normalSpeed = 0.0f;
     CYN_FIELDS(CYN_F(triangles); CYN_F(normalSpeed))
 };

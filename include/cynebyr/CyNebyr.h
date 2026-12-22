@@ -6,6 +6,7 @@
 #include "cynebyr/core/FrameAllocator.h"
 #include "cynebyr/core/Hash.h"
 #include "cynebyr/core/JobSystem.h"
+#include "cynebyr/core/SharedArray.h"
 #include "cynebyr/core/Status.h"
 #include "cynebyr/core/Types.h"
 #include "cynebyr/core/Version.h"

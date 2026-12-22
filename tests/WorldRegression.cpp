@@ -928,4 +928,159 @@ TEST_CASE("O1: many small effects are shared between the threads, with the same 
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// O2: starting an effect copied it whole, vector fields included, and allocated and cleared its simulators.
+namespace {
+
+// The most bytes allocated by one start among several, once each effect was played before.
+u64 bytesPerStart(VfxWorld& world, const std::vector<VfxSystem>& effects) {
+    const cyntest::AllocCount counting;
+    std::vector<VfxInstanceHandle> alive;
+    u64 worst = 0;
+    for (u32 round = 0; round < 4; ++round) {
+        for (const VfxSystem& sys : effects) {
+            const u64 before = cyntest::gAllocBytes.load();
+            alive.push_back(world.spawn(sys, {}));
+            CHECK(alive.back().valid());
+            worst = round == 0 ? 0u : std::max(worst, cyntest::gAllocBytes.load() - before);
+        }
+        world.tick(kDt);
+        while (!alive.empty()) {
+            CHECK(world.destroy(alive.back()));
+            alive.pop_back();
+        }
+    }
+    return worst;
+}
+
+VfxSystem makeFieldSystem(u32 side) {
+    VfxSystem sys("Field");
+    VfxEmitter e = cyntest::makePlacedEmitter(3);
+    VectorField3D& f = e.graph.find<VectorField>()->field;
+    f.nx = f.ny = f.nz = side;
+    f.data.resize(static_cast<std::size_t>(side) * side * side);
+    for (std::size_t i = 0; i < f.data.size(); ++i) {
+        f.data[i] = {static_cast<f32>(i % 7) - 3.0f, static_cast<f32>(i % 5) - 2.0f, static_cast<f32>(i % 3)};
+    }
+    sys.addEmitter(e);
+    return sys;
+}
+
+} // namespace
+
+TEST_CASE("O2: an effect played again takes the memory of those that ended") {
+    VfxSystem large("Large");
+    large.addEmitter(makeSparksEmitter(100000));
+    VfxSystem small("Small");
+    small.addEmitter(makeSparksEmitter(1000));
+    const std::vector<VfxSystem> effects{large, small, cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 16), makeFieldSystem(64)};
+    VfxWorld world;
+    const u64 bytes = bytesPerStart(world, effects);
+    CHECK_MSG(bytes < 64u * 1024u, std::to_string(bytes) + " bytes");
+
+    // The game decides how much is kept.
+    VfxWorldConfig cfg;
+    cfg.spareSimulatorBytes = 0;
+    VfxWorld frugal(cfg);
+    CHECK(bytesPerStart(frugal, effects) > 1000000u);
+}
+
+TEST_CASE("O2: the first start of a large effect does not touch all its memory") {
+    // As many events as asked, but never more than one of each kind per particle.
+    VfxEmitter e = makeBurstEmitter("E", 10, 1.0f, 64);
+    e.add(EmitEventOnDeath{1000000u});
+    VfxSystem sys("Events");
+    sys.addEmitter(e);
+    VfxWorld world;
+    const cyntest::AllocCount counting;
+    const u64 before = cyntest::gAllocBytes.load();
+    CHECK(world.spawn(sys, {}).valid());
+    const u64 bytes = cyntest::gAllocBytes.load() - before;
+    CHECK_MSG(bytes < 100000u, std::to_string(bytes) + " bytes");
+}
+
+TEST_CASE("O2: a simulation is the same in the memory of another") {
+    VfxSystem sparks("Sparks");
+    sparks.addEmitter(makeSparksEmitter(3000));
+    VfxSystem other("Other");
+    other.addEmitter(cyntest::makeAuxEmitter(SimTarget::Cpu));
+    const std::vector<VfxSystem> effects{sparks, other, cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 12), makeFieldSystem(8)};
+    VfxWorld used;
+    (void)bytesPerStart(used, effects);
+    for (const VfxSystem& sys : effects) {
+        // Memory left by a longer play of all of them.
+        std::vector<VfxInstanceHandle> before;
+        for (const VfxSystem& s : effects) {
+            before.push_back(used.spawn(s, {}));
+        }
+        for (int i = 0; i < 40; ++i) {
+            used.tick(kDt);
+        }
+        for (const VfxInstanceHandle h : before) {
+            CHECK(used.destroy(h));
+        }
+        VfxWorld fresh;
+        const VfxInstanceHandle a = used.spawn(sys, {});
+        const VfxInstanceHandle b = fresh.spawn(sys, {});
+        for (int i = 0; i < 40; ++i) {
+            used.tick(kDt);
+            fresh.tick(kDt);
+        }
+        for (u32 e = 0; e < sys.emitters().size(); ++e) {
+            CHECK_MSG(worstGap(used, a, fresh, b, e, e) == 0.0, sys.name() + ": " + std::to_string(worstGap(used, a, fresh, b, e, e)));
+        }
+        if (!sys.fluids().empty()) {
+            const std::span<const Vec4> fa = used.cpuFluid(a, 0)->velocity();
+            const std::span<const Vec4> fb = fresh.cpuFluid(b, 0)->velocity();
+            CHECK(std::equal(fa.begin(), fa.end(), fb.begin(), fb.end()));
+        }
+        CHECK(used.destroy(a));
+    }
+}
+
+TEST_CASE("O2: the large arrays are shared by the copies, and separate once one is changed") {
+    VfxSystem sys = makeFieldSystem(8);
+    const VfxSystem before = sys;
+    const auto field = [](const VfxSystem& s) -> const VectorField3D& { return s.emitters()[0].graph.find<VectorField>()->field; };
+    CHECK(field(before).data.sharesWith(field(sys).data) && field(before) == field(sys));
+    VfxWorld world;
+    const VfxInstanceHandle a = world.spawn(sys, {});
+    const VfxInstanceHandle b = world.spawn(sys, {});
+    CHECK(field(*world.system(a)).data.sharesWith(field(sys).data));
+    // In game, in one of the instances only.
+    for (VfxModule& m : world.system(a)->emitters()[0].graph.modules()) {
+        if (auto* vf = std::get_if<VectorField>(&m)) {
+            for (Vec3& v : vf->field.data) {
+                v = {0.0f, 0.0f, 50.0f};
+            }
+        }
+    }
+    CHECK(!field(*world.system(a)).data.sharesWith(field(sys).data));
+    CHECK(field(before) == field(sys) && field(*world.system(b)) == field(sys) && !(field(*world.system(a)) == field(sys)));
+    for (int i = 0; i < 20; ++i) {
+        world.tick(kDt);
+    }
+    const f64 gap = worstGap(world, a, world, b);
+    CHECK_MSG(gap > 10.0, std::to_string(gap)); // read by the simulation
+
+    // A destroyed instance keeps nothing: the effect changed alone is not copied.
+    VfxSystem alone = makeFieldSystem(8);
+    CHECK(world.destroy(world.spawn(alone, {})));
+    SharedArray<Vec3>& data = alone.emitters()[0].graph.find<VectorField>()->field.data;
+    const Vec3* const where = std::as_const(data).data();
+    CHECK(data.data() == where);
+
+    // As the vector it replaces.
+    SharedArray<Vec3> t{{1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}};
+    SharedArray<Vec3> u = t;
+    u.push_back({3.0f, 0.0f, 0.0f});
+    CHECK(t.size() == 2u && u.size() == 3u && u[2].x == 3.0f && t[1] == u[1] && !(t == u));
+    u.resize(2);
+    CHECK(t == u && !t.sharesWith(u));
+    u.clear();
+    CHECK(u.empty() && u.begin() == u.end() && u == SharedArray<Vec3>{});
+    u = std::vector<Vec3>(5, Vec3{1.0f, 1.0f, 1.0f});
+    CHECK(u.size() == 5u && u[4].y == 1.0f);
+}
+
 CYN_TEST_MAIN("cynebyr_world")

@@ -53,12 +53,14 @@ public:
         }
         return *this;
     }
-    AlignedArray(AlignedArray&& o) noexcept : data_(std::exchange(o.data_, nullptr)), size_(std::exchange(o.size_, 0)) {}
+    AlignedArray(AlignedArray&& o) noexcept
+        : data_(std::exchange(o.data_, nullptr)), size_(std::exchange(o.size_, 0)), capacity_(std::exchange(o.capacity_, 0)) {}
     AlignedArray& operator=(AlignedArray&& o) noexcept {
         if (this != &o) {
             alignedFree(data_);
             data_ = std::exchange(o.data_, nullptr);
             size_ = std::exchange(o.size_, 0);
+            capacity_ = std::exchange(o.capacity_, 0);
         }
         return *this;
     }
@@ -67,12 +69,26 @@ public:
     void resize(std::size_t count) {
         alignedFree(data_);
         data_ = nullptr;
-        size_ = count;
+        size_ = 0;
+        capacity_ = 0;
+        reuse(count);
         if (count != 0) {
-            data_ = static_cast<T*>(alignedAlloc(alignUp(count * sizeof(T), kSimdAlignment)));
             std::memset(static_cast<void*>(data_), 0, count * sizeof(T));
         }
     }
+    // The same without filling, in the memory it already has when that is enough: the elements hold anything.
+    void reuse(std::size_t count) {
+        if (count > capacity_) {
+            alignedFree(data_);
+            data_ = nullptr; // (alignedAlloc may throw)
+            size_ = 0;
+            capacity_ = 0;
+            data_ = static_cast<T*>(alignedAlloc(alignUp(count * sizeof(T), kSimdAlignment)));
+            capacity_ = count;
+        }
+        size_ = count;
+    }
+    [[nodiscard]] std::size_t memoryBytes() const noexcept { return capacity_ * sizeof(T); }
     void fill(const T& value) noexcept {
         for (std::size_t i = 0; i < size_; ++i) {
             data_[i] = value;
@@ -92,6 +108,7 @@ public:
 private:
     T* data_ = nullptr;
     std::size_t size_ = 0;
+    std::size_t capacity_ = 0;
 };
 
 // Linear per-frame arena. allocate() never touches the heap after construction.

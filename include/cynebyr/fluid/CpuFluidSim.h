@@ -39,7 +39,10 @@ struct FluidStats {
 
 class CpuFluidSim final : public IVfxVelocityField {
 public:
+    // Again on a simulator already used: starts from an empty grid, in the memory it has when that is enough.
     Status initialize(const FluidGridDesc& desc, IJobSystem* jobs = nullptr);
+    [[nodiscard]] std::size_t memoryBytes() const noexcept;
+    [[nodiscard]] static std::size_t memoryFor(const FluidGridDesc& desc) noexcept;
     // Values of `desc` may change between steps (hot reload); dimensions may not.
     void setDesc(const FluidGridDesc& desc) noexcept;
     void setJobSystem(IJobSystem* jobs) noexcept { jobs_ = jobs; }

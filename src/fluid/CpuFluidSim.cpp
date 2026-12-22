@@ -82,15 +82,24 @@ Status CpuFluidSim::initialize(const FluidGridDesc& desc, IJobSystem* jobs) {
     ny_ = desc.dimY;
     nz_ = desc.dimZ;
     cells_ = desc.cellCount();
-    velocity_.resize(cells_);
-    velocityTmp_.resize(cells_);
-    scalars_.resize(cells_);
-    scalarsTmp_.resize(cells_);
-    pressure_.resize(cells_);
-    pressureTmp_.resize(cells_);
-    aux_.resize(cells_);
-    reset();
+    velocity_.reuse(cells_);
+    velocityTmp_.reuse(cells_);
+    scalars_.reuse(cells_);
+    scalarsTmp_.reuse(cells_);
+    pressure_.reuse(cells_);
+    pressureTmp_.reuse(cells_);
+    aux_.reuse(cells_);
+    reset(); // writes them all
     return Status::ok();
+}
+
+std::size_t CpuFluidSim::memoryBytes() const noexcept {
+    return velocity_.memoryBytes() + velocityTmp_.memoryBytes() + scalars_.memoryBytes() + scalarsTmp_.memoryBytes() +
+           pressure_.memoryBytes() + pressureTmp_.memoryBytes() + aux_.memoryBytes();
+}
+
+std::size_t CpuFluidSim::memoryFor(const FluidGridDesc& desc) noexcept {
+    return static_cast<std::size_t>(desc.cellCount()) * (5u * sizeof(Vec4) + 2u * sizeof(f32));
 }
 
 void CpuFluidSim::setDesc(const FluidGridDesc& desc) noexcept {

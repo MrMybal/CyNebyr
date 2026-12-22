@@ -83,6 +83,7 @@ public:
     // Allocates everything (streams, scratch, event buffers). `emitter` must outlive the simulator;
     // its module *values* may change between steps (hot reload), its topology may not
     // (call initialize() again after a topology change).
+    // On a simulator already used: starts again, in the memory it has when that is enough.
     Status initialize(const VfxEmitter& emitter, const CpuSimConfig& config);
     void bindVelocityField(const IVfxVelocityField* field) noexcept { velocityField_ = field; }
     void setEventSink(IVfxEventSink* sink) noexcept { config_.events = sink; }
@@ -93,6 +94,9 @@ public:
     // Floating-origin rebase outside step() (SIMD).
     void applyOriginShift(const cyskalyr::Vec3& delta) noexcept;
     void clear() noexcept;
+    // Memory of its arrays, and what they need for an emitter (to choose a simulator to use again).
+    [[nodiscard]] std::size_t memoryBytes() const noexcept;
+    [[nodiscard]] static std::size_t memoryFor(const VfxEmitter& emitter) noexcept;
 
     [[nodiscard]] bool initialized() const noexcept { return emitter_ != nullptr; }
     [[nodiscard]] cysokl::u32 aliveCount() const noexcept { return alive_; }
@@ -100,6 +104,7 @@ public:
     [[nodiscard]] const AttributeLayout& layout() const noexcept { return layout_; }
     [[nodiscard]] SimdLevel simdLevel() const noexcept { return level_; }
     [[nodiscard]] const CpuSimStats& stats() const noexcept { return stats_; }
+    [[nodiscard]] cysokl::u32 eventCapacity() const noexcept { return static_cast<cysokl::u32>(events_.size()); }
     [[nodiscard]] std::span<const VfxEvent> frameEvents() const noexcept { return {events_.data(), eventCount_}; }
     [[nodiscard]] const VfxEmitter* emitter() const noexcept { return emitter_; }
 
@@ -148,6 +153,7 @@ private:
     const EmitEventOnCollision* onCollision_ = nullptr;
     const SpawnFromEvents* spawnFromEvents_ = nullptr;
     std::vector<cysokl::f32> meshCdf_; // InitMeshSurface area CDF (built in initialize)
+    std::vector<SharedArray<cyskalyr::Vec3>> cdfOf_; // the meshes it was built from
 
     AlignedArray<cysokl::f32> streams_;
     AlignedArray<cysokl::u32> flags_;

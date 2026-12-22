@@ -44,6 +44,32 @@ inline void respond(f32& vx, f32& vy, f32& vz, const Vec3& n, f32 restitution, f
     }
 }
 
+// A particle makes one event of each kind per step at most, whatever the effect asks for.
+std::size_t eventRoom(const VfxEmitter& emitter) noexcept {
+    std::size_t n = 0;
+    const auto add = [&](u32 maxPerFrame) { n += cyskalyr::min(maxPerFrame, emitter.capacity); };
+    for (const VfxModule& m : emitter.graph.modules()) {
+        if (const auto* s = std::get_if<EmitEventOnSpawn>(&m)) {
+            add(s->maxPerFrame);
+        } else if (const auto* d = std::get_if<EmitEventOnDeath>(&m)) {
+            add(d->maxPerFrame);
+        } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
+            add(c->maxPerFrame);
+        }
+    }
+    return n;
+}
+
+// Collisions the CPU path hands to IVfxPhysicsCollision.
+bool asksPhysics(const VfxEmitter& emitter) noexcept {
+    for (const VfxModule& m : emitter.graph.modules()) {
+        if (moduleStage(m) == ModuleStage::Collision && moduleType(m) != ModuleType::PlaneCollision) {
+            return true;
+        }
+    }
+    return false;
+}
+
 u32 roundGrain(u32 g) noexcept {
     g = g < 64u ? 64u : g;
     return (g + 63u) / 64u * 64u;
@@ -74,12 +100,27 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
     initOps_.clear();
     updateOps_.clear();
     collisionOps_.clear();
-    meshCdf_.clear();
+    const bool sameMeshes = [&] { // of the effect played before in this simulator
+        std::size_t n = 0;
+        for (const VfxModule& m : emitter.graph.modules()) {
+            if (const auto* mesh = std::get_if<InitMeshSurface>(&m)) {
+                if (n >= cdfOf_.size() || !mesh->triangles.sharesWith(cdfOf_[n])) {
+                    return false;
+                }
+                ++n;
+            }
+        }
+        return n == cdfOf_.size();
+    }();
+    if (!sameMeshes) {
+        meshCdf_.clear();
+        cdfOf_.clear();
+    }
+    u32 cdfSize = 0;
     onSpawn_ = nullptr;
     onDeath_ = nullptr;
     onCollision_ = nullptr;
     spawnFromEvents_ = nullptr;
-    u32 maxEvents = 0;
 
     for (const u32 i : emitter.graph.executionOrder()) {
         const VfxModule& m = emitter.graph[i];
@@ -93,8 +134,14 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
             break;
         case ModuleStage::Init:
             if (const auto* mesh = std::get_if<InitMeshSurface>(&m)) {
-                op.aux = static_cast<u32>(meshCdf_.size());
                 const std::size_t tris = mesh->triangles.size() / 3;
+                op.aux = cdfSize;
+                cdfSize += static_cast<u32>(tris);
+                initOps_.push_back(op);
+                if (sameMeshes) {
+                    break;
+                }
+                cdfOf_.push_back(mesh->triangles);
                 f32 total = 0.0f;
                 const std::size_t base = meshCdf_.size();
                 for (std::size_t t = 0; t < tris; ++t) {
@@ -107,6 +154,7 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
                 for (std::size_t t = 0; t < tris; ++t) {
                     meshCdf_[base + t] = total > 0.0f ? meshCdf_[base + t] / total : static_cast<f32>(t + 1) / tris;
                 }
+                break;
             }
             initOps_.push_back(op);
             break;
@@ -115,13 +163,10 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
         case ModuleStage::Event:
             if (const auto* e = std::get_if<EmitEventOnSpawn>(&m)) {
                 onSpawn_ = e;
-                maxEvents += e->maxPerFrame;
             } else if (const auto* d = std::get_if<EmitEventOnDeath>(&m)) {
                 onDeath_ = d;
-                maxEvents += d->maxPerFrame;
             } else if (const auto* c = std::get_if<EmitEventOnCollision>(&m)) {
                 onCollision_ = c;
-                maxEvents += c->maxPerFrame;
             }
             break;
         case ModuleStage::Render:
@@ -129,21 +174,31 @@ Status CpuParticleSim::initialize(const VfxEmitter& emitter, const CpuSimConfig&
         }
     }
 
-    streams_.resize(static_cast<std::size_t>(layout_.streamCount()) * paddedCapacity_);
-    flags_.resize(paddedCapacity_);
-    colSpeed_.resize(paddedCapacity_);
-    colNx_.resize(paddedCapacity_);
-    colNy_.resize(paddedCapacity_);
-    colNz_.resize(paddedCapacity_);
-    const bool needsPhysics = std::any_of(collisionOps_.begin(), collisionOps_.end(), [](const Op& o) {
-        return o.type != ModuleType::PlaneCollision;
-    });
-    queries_.resize(needsPhysics ? paddedCapacity_ : 0);
-    hits_.resize(needsPhysics ? paddedCapacity_ : 0);
-    events_.resize(maxEvents);
+    // Not cleared: initParticle() writes every stream of a new particle, and nothing reads beyond aliveCount().
+    streams_.reuse(static_cast<std::size_t>(layout_.streamCount()) * paddedCapacity_);
+    flags_.reuse(paddedCapacity_);
+    colSpeed_.reuse(paddedCapacity_);
+    colNx_.reuse(paddedCapacity_);
+    colNy_.reuse(paddedCapacity_);
+    colNz_.reuse(paddedCapacity_);
+    const u32 physicsCapacity = asksPhysics(emitter) ? paddedCapacity_ : 0u;
+    queries_.reuse(physicsCapacity);
+    hits_.reuse(physicsCapacity);
+    events_.reuse(eventRoom(emitter));
     eventCount_ = 0;
     stats_ = {};
     return Status::ok();
+}
+
+std::size_t CpuParticleSim::memoryBytes() const noexcept {
+    return streams_.memoryBytes() + flags_.memoryBytes() + colSpeed_.memoryBytes() + colNx_.memoryBytes() +
+           colNy_.memoryBytes() + colNz_.memoryBytes() + queries_.memoryBytes() + hits_.memoryBytes() + events_.memoryBytes();
+}
+
+std::size_t CpuParticleSim::memoryFor(const VfxEmitter& emitter) noexcept {
+    std::size_t perParticle = (computeMinimalLayout(emitter.graph).streamCount() + 5u) * sizeof(f32); // + flags, impact
+    perParticle += asksPhysics(emitter) ? sizeof(VfxCollisionQuery) + sizeof(VfxCollisionHit) : 0u;
+    return perParticle * AttributeLayout::paddedCapacity(emitter.capacity) + eventRoom(emitter) * sizeof(VfxEvent);
 }
 
 void CpuParticleSim::clear() noexcept {

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace cynebyr {
 namespace {
@@ -18,6 +19,16 @@ std::string emitterLabel(const VfxEmitter& e) { return "emitter '" + e.name + "'
 
 std::string moduleLabel(const VfxModule& m, u32 index) {
     return std::string(moduleName(m)) + "#" + std::to_string(index);
+}
+
+// Where a module is, for the messages: put into words only when there is one to write.
+struct Where {
+    const VfxEmitter& emitter;
+    const VfxModule& module;
+    u32 index;
+};
+std::string operator+(const Where& w, std::string_view text) {
+    return emitterLabel(w.emitter) + " " + moduleLabel(w.module, w.index) + std::string(text);
 }
 
 bool curveOk(u32 keyCount, const std::array<f32, kMaxCurveKeys>& times) {
@@ -127,7 +138,7 @@ void checkSystemSizes(const VfxSystem& system, const VfxLimits& limits, GraphVal
 void checkValues(const VfxEmitter& e, i32 ei, GraphValidationResult& r) {
     for (u32 i = 0; i < e.graph.size(); ++i) {
         const VfxModule& m = e.graph[i];
-        const std::string where = emitterLabel(e) + " " + moduleLabel(m, i);
+        const Where where{e, m, i};
         if (const auto* sr = std::get_if<SpawnRate>(&m); sr != nullptr && !(sr->rate >= 0.0f)) {
             add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "negative-rate", where + ": spawn rate must be >= 0");
         }
@@ -313,7 +324,7 @@ GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* syst
 
     for (u32 i = 0; i < e.graph.size(); ++i) {
         const VfxModule& m = e.graph[i];
-        const std::string where = emitterLabel(e) + " " + moduleLabel(m, i);
+        const Where where{e, m, i};
         if (const auto* sf = std::get_if<SampleFluidVelocity>(&m)) {
             if (system != nullptr && system->findFluid(sf->fluidName) == nullptr) {
                 add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "unknown-fluid", where + ": unknown fluid '" + sf->fluidName + "'");

@@ -77,7 +77,7 @@ public:
             pod(g.colors);
         });
     }
-    void field(std::string_view name, const std::vector<Vec3>& a) {
+    void field(std::string_view name, const SharedArray<Vec3>& a) {
         record(name, Tag::Vec3Array, [&] {
             pod(static_cast<u32>(a.size()));
             if (!a.empty()) {
@@ -205,7 +205,7 @@ bool readValue(const Record& r, ColorGradient& g) {
     return r.tag == Tag::Gradient && cur.pod(g.keyCount) && cur.pod(g.times) && cur.pod(g.colors) &&
            g.keyCount <= kMaxCurveKeys;
 }
-bool readValue(const Record& r, std::vector<Vec3>& a) {
+bool readValue(const Record& r, SharedArray<Vec3>& a) {
     Cursor cur(r.data);
     u32 n = 0;
     if (r.tag != Tag::Vec3Array || !cur.pod(n) || static_cast<std::size_t>(n) * sizeof(Vec3) > r.data.size()) {
