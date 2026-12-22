@@ -1735,4 +1735,70 @@ TEST_CASE("B19: the bursts of the GPU steps given up come with the next ones") {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// B20: the room kept for the GPU steps grew at every effect made, whatever became of the former ones.
+TEST_CASE("B20: effects that come and go on the GPU do not take more and more memory") {
+    const VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu); // emitters and a fluid
+    for (const bool queued : {false, true}) {
+        VfxWorld world;
+        world.queueGpuFrames(queued);
+        std::vector<VfxInstanceHandle> living;
+        const void* frames = nullptr;
+        const void* fluids = nullptr;
+        const auto cycle = [&](u32 count) { // returns how many times they were moved
+            u32 moves = 0;
+            for (u32 k = 0; k < count; ++k) {
+                living.push_back(world.spawn(sys, {}));
+                if (living.size() > 5) {
+                    CHECK(world.destroy(living.front()));
+                    living.erase(living.begin());
+                }
+                if (k % 3 == 0) {
+                    world.tick(kDt);
+                }
+                moves += (world.gpuFrames().data() != frames ? 1u : 0u) + (world.gpuFluidFrames().data() != fluids ? 1u : 0u);
+                frames = world.gpuFrames().data();
+                fluids = world.gpuFluidFrames().data();
+            }
+            return moves;
+        };
+        const u32 first = cycle(100);
+        CHECK_MSG(first <= 16u, std::to_string(first)); // both, doubled each time
+        const u32 then = cycle(1000);
+        CHECK_MSG(then == 0u, std::to_string(then));
+    }
+}
+
+TEST_CASE("B20: every GPU step has its place, whenever the effects and the queue came") {
+    const VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu);
+    const std::size_t emitters = sys.emitters().size();
+    const std::size_t fluids = sys.fluids().size();
+    for (const int order : {0, 1, 2}) { // when the queue is asked for: before, in the middle, never
+        VfxWorldConfig cfg;
+        cfg.maxQueuedGpuTicks = 5;
+        VfxWorld world(cfg);
+        world.queueGpuFrames(order == 0);
+        std::vector<VfxInstanceHandle> living;
+        for (int k = 0; k < 40; ++k) {
+            living.push_back(world.spawn(sys, {}));
+            if (k == 20 && order == 1) {
+                world.queueGpuFrames(true);
+            }
+            const std::size_t before = world.gpuFrames().size();
+            const std::size_t beforeFluids = world.gpuFluidFrames().size();
+            const std::uint64_t dropped = world.stats().droppedGpuFrames;
+            const cyntest::AllocCount allocations;
+            world.tick(kDt);
+            CHECK(allocations.count() == 0u);
+            const std::size_t gone = order == 2 || (order == 1 && k < 20) ? before : static_cast<std::size_t>(world.stats().droppedGpuFrames - dropped);
+            CHECK(world.gpuFrames().size() + gone == before + living.size() * emitters);
+            CHECK(world.gpuFluidFrames().size() + gone / emitters * fluids == beforeFluids + living.size() * fluids);
+            if (k % 4 == 3) { // its queued steps stay
+                CHECK(world.destroy(living.front()));
+                living.erase(living.begin());
+            }
+        }
+    }
+}
+
 CYN_TEST_MAIN("cynebyr_world")

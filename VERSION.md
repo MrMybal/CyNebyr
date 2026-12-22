@@ -171,6 +171,8 @@ a bug-by-bug inventory.
   because nobody ran them (`maxQueuedGpuTicks`), which come with the next step
   (`GpuEmitterFrame::onceSpawned`). A burst made smaller by the distance or the budget keeps one
   particle at the least.
+- The room kept for the GPU steps depends on the living effects (B20). It grew at every effect made,
+  even when others   were destroyed: 4.5 MB were copied at each creation after 20 000 of them.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

@@ -186,6 +186,9 @@ ces notes ne constituent pas un inventaire de chaque bug.
   pas de la carte abandonnés faute d'être joués (`maxQueuedGpuTicks`), qui viennent avec le   pas
   suivant (`GpuEmitterFrame::onceSpawned`). Une rafale réduite par la distance ou le budget garde au
   moins une   particule.
+- La place réservée aux pas de la carte dépend des effets vivants (B20). Elle grandissait à chaque
+  effet créé, même   quand d'autres étaient détruits : 4,5 Mo étaient recopiés à chaque création au
+  bout de 20 000.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

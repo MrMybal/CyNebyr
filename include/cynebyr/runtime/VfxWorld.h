@@ -192,6 +192,7 @@ private:
     [[nodiscard]] Spare takeSpare(bool fluid, std::size_t bytes);
     void deliverEvents();
     void dropGpuFrames(cysokl::u64 upToTick);
+    void reserveGpuFrames();
     void planEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
     void runPlans(cysokl::f32 dt);
     static void runPlan(Instance& inst, cysokl::f32 dt, IJobSystem* jobs);
@@ -206,6 +207,8 @@ private:
     std::vector<Instance*> smallInstances_; // of the tick: stepped each on one thread
     std::vector<Spare> spares_; // the oldest first
     std::size_t spareBytes_ = 0;
+    std::size_t liveGpuEmitters_ = 0; // each makes a step per tick
+    std::size_t liveGpuFluids_ = 0;
     std::size_t liveSimulators_ = 0; // `spares_` has room for them all: tick() may destroy effects
     bool ticking_ = false;
     bool queueGpu_ = false;

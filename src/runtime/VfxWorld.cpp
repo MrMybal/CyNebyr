@@ -205,6 +205,23 @@ VfxWorld::Spare VfxWorld::takeSpare(bool fluid, std::size_t bytes) {
     return taken;
 }
 
+// Room for `count` elements. Twice as much as before at the least, so that effects made one by one do not move
+// everything each time.
+template <class T>
+static void makeRoom(std::vector<T>& v, std::size_t count) {
+    if (v.capacity() < count) {
+        v.reserve(cyskalyr::max(count, v.capacity() * 2u));
+    }
+}
+
+// tick() never allocates: the steps of the living effects, for every tick that may be queued, after those that wait
+// already (some are of effects destroyed since).
+void VfxWorld::reserveGpuFrames() {
+    const std::size_t ticks = queueGpu_ ? cyskalyr::max(config_.maxQueuedGpuTicks, 1u) : 1u;
+    makeRoom(gpuFrames_, gpuFrames_.size() + liveGpuEmitters_ * ticks);
+    makeRoom(gpuFluidFrames_, gpuFluidFrames_.size() + liveGpuFluids_ * ticks);
+}
+
 VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& position, Status* status) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.spawn");
     auto refuse = [status](Status why) {
@@ -231,7 +248,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     }
     smallInstances_.reserve(instances_.capacity());
     const std::size_t simulators = system.emitters().size() + system.fluids().size();
-    spares_.reserve(spares_.size() + liveSimulators_ + simulators);
+    makeRoom(spares_, spares_.size() + liveSimulators_ + simulators);
     Instance& inst = *instances_[slot];
     inst.generation = (inst.generation + 1u) & 0xFFFu;
     inst.alive = true;
@@ -263,8 +280,6 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
             ++gpuFluids;
         }
     }
-    const std::size_t queuedTicks = queueGpu_ ? cyskalyr::max(config_.maxQueuedGpuTicks, 1u) : 1u;
-    gpuFluidFrames_.reserve(gpuFluidFrames_.capacity() + gpuFluids * queuedTicks);
 
     std::size_t extraEvents = 0;
     std::size_t extraGpu = 0;
@@ -307,7 +322,9 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     if (eventStaging_.capacity() < extraEvents) {
         eventStaging_.reserve(extraEvents);
     }
-    gpuFrames_.reserve(gpuFrames_.capacity() + extraGpu * queuedTicks);
+    liveGpuEmitters_ += extraGpu;
+    liveGpuFluids_ += gpuFluids;
+    reserveGpuFrames();
     inst.handle = {((inst.generation & 0xFFFu) << kIndexBits) | (slot + 1u)};
     liveSimulators_ += simulators;
     if (status != nullptr) {
@@ -329,6 +346,8 @@ bool VfxWorld::destroy(VfxInstanceHandle h) {
 void VfxWorld::remove(Instance& inst) {
     inst.alive = false;
     liveSimulators_ -= inst.emitters.size() + inst.fluids.size();
+    liveGpuEmitters_ -= static_cast<std::size_t>(std::count_if(inst.emitters.begin(), inst.emitters.end(), [](const auto& e) { return !e.cpu; }));
+    liveGpuFluids_ -= static_cast<std::size_t>(std::count(inst.fluids.begin(), inst.fluids.end(), nullptr));
     keepSimulators(inst);
     inst.system = VfxSystem{}; // its large arrays are those of other copies
 }
@@ -492,12 +511,8 @@ const CpuFluidSim* VfxWorld::cpuFluid(VfxInstanceHandle h, u32 fluidIndex) const
 }
 
 void VfxWorld::queueGpuFrames(bool enabled) {
-    if (enabled && !queueGpu_) {
-        const std::size_t ticks = cyskalyr::max(config_.maxQueuedGpuTicks, 1u);
-        gpuFrames_.reserve(gpuFrames_.capacity() * ticks);
-        gpuFluidFrames_.reserve(gpuFluidFrames_.capacity() * ticks);
-    }
     queueGpu_ = enabled;
+    reserveGpuFrames();
 }
 
 void VfxWorld::consumeGpuFrames(u64 worldTick) {
