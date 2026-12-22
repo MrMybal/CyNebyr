@@ -130,6 +130,16 @@ ces notes ne constituent pas un inventaire de chaque bug.
   destruction :   100 000 particules 1 190 -> 3,4 µs, 20 000 particules 239 -> 3,4 µs ; copie d'un
   champ de vecteurs 64^3   370 -> 0,1 µs. Résultats identiques, au bit près.   API : le code qui
   prend ces deux champs comme `std::vector` doit prendre un `SharedArray` ou un `std::span`.
+- Extension Cyveyl : un effet démarre sans à-coup (O3). Les tampons des effets finis servent aux
+  suivants (jusqu'à   `CyveylVfxExtensionConfig::spareBufferBytes`, 256 Mo ; 0 pour ne rien garder),
+  leur premier contenu est écrit par   l'image elle-même au lieu d'environ 17 envois bloquants, ce
+  qu'un effet n'utilise pas n'a plus de tampon, et les   maillages et champs de vecteurs tiennent
+  dans un seul tampon pour tous les effets qui ont les mêmes.   `CyveylVfxExtension::prepare(system,
+  instances)`, à appeler au chargement, compile les shaders et réserve la mémoire.   Première image
+  d'un effet (couche de validation active) : 100 000 particules 2,7 -> 0,16 ms, champ de vecteurs
+  64^3   5,3 -> 0,14 ms, fumée et feu 3,9 -> 0,5 ms ; un champ 64^3 coûtait aussi 3 ms à chaque
+  image, contre 0,13 ms.   Nouvelles statistiques `createdBuffers` et `spareBytes` ; `packParams()`
+  sans les gros tableaux.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

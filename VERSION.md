@@ -117,6 +117,15 @@ a bug-by-bug inventory.
   particles 239 -> 3.4 us; copy of a 64^3 vector field 370 -> 0.1 us. Same results, bit for bit.
   API: code that takes these two fields as a `std::vector` must take a `SharedArray` or a
   `std::span`.
+- Cyveyl extension: an effect starts without a hitch (O3). The buffers of finished effects serve the
+  next ones (up to   `CyveylVfxExtensionConfig::spareBufferBytes`, 256 MB; 0 to keep none), their
+  first contents are written by the frame   itself instead of ~17 blocking uploads, what an effect
+  does not use has no buffer, and meshes and vector fields are one   buffer for all the effects that
+  have the same. `CyveylVfxExtension::prepare(system, instances)`, to call while loading,   compiles
+  the shaders and sets the memory aside. First frame of an effect (validation layer on): 100 000
+  particles   2.7 -> 0.16 ms, 64^3 vector field 5.3 -> 0.14 ms, smoke and fire 3.9 -> 0.5 ms; a 64^3
+  field also cost 3 ms at every   frame, now 0.13 ms. New statistics `createdBuffers` and
+  `spareBytes`; `packParams()` without the large arrays.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

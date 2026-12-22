@@ -95,11 +95,12 @@ ParamLayout buildParamLayout(const VfxEmitter& emitter) {
     return layout;
 }
 
-void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system,
-                std::vector<gpu::float4>& params, std::vector<gpu::float4>& aux) {
-    CYN_TRACE_SCOPE("CyNebyr.packParams");
+namespace {
+
+// `aux`: null to leave the large arrays out.
+void pack(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system, std::vector<gpu::float4>& params,
+          gpu::float4* aux) {
     params.assign(layout.slotCount, f4(0.0f));
-    aux.assign(layout.auxCount == 0 ? 1u : layout.auxCount, f4(0.0f));
     for (const ParamSlot& s : layout.slots) {
         if (s.moduleIndex >= emitter.graph.size()) {
             continue;
@@ -142,6 +143,9 @@ void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxS
             } else if constexpr (std::is_same_v<T, SharedArray<Vec3>>) {
                 const u32 tris = static_cast<u32>(cyskalyr::min<std::size_t>(field.size(), s.auxCount) / 3);
                 p[0] = f4(bits(s.auxOffset), bits(tris));
+                if (aux == nullptr) {
+                    return;
+                }
                 // Area CDF (same computation as CpuParticleSim::initialize).
                 f32 total = 0.0f;
                 std::vector<f32> cdf(tris);
@@ -162,12 +166,27 @@ void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxS
                 p[0] = f4(bits(s.auxOffset), bits(field.nx), bits(field.ny), bits(field.nz));
                 p[1] = f4(field.boundsMin.x, field.boundsMin.y, field.boundsMin.z);
                 p[2] = f4(field.boundsMax.x, field.boundsMax.y, field.boundsMax.z);
-                for (std::size_t k = 0; k < field.data.size() && k < s.auxCount; ++k) {
+                for (std::size_t k = 0; aux != nullptr && k < field.data.size() && k < s.auxCount; ++k) {
                     aux[s.auxOffset + k] = f4(field.data[k].x, field.data[k].y, field.data[k].z);
                 }
             }
         });
     }
+}
+
+} // namespace
+
+void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system,
+                std::vector<gpu::float4>& params, std::vector<gpu::float4>& aux) {
+    CYN_TRACE_SCOPE("CyNebyr.packParams");
+    aux.assign(layout.auxCount == 0 ? 1u : layout.auxCount, f4(0.0f));
+    pack(emitter, layout, system, params, aux.data());
+}
+
+void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system,
+                std::vector<gpu::float4>& params) {
+    CYN_TRACE_SCOPE("CyNebyr.packParams");
+    pack(emitter, layout, system, params, nullptr);
 }
 
 u64 computeTopologyHash(const VfxEmitter& emitter) {

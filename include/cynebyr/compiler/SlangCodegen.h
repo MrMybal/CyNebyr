@@ -57,6 +57,9 @@ struct ParamLayout {
 // Packs the current module values (hot reload). `system` resolves fluid grids (may be null).
 void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system,
                 std::vector<gpu::float4>& params, std::vector<gpu::float4>& aux);
+// Without the large arrays (meshes, vector fields), for a caller that knows they did not change.
+void packParams(const VfxEmitter& emitter, const ParamLayout& layout, const VfxSystem* system,
+                std::vector<gpu::float4>& params);
 // Hash of everything baked into the generated source (module sequence, curve key counts,
 // attribute layout, renderers, options). Equal hash -> the compiled pipelines can be reused.
 [[nodiscard]] cysokl::u64 computeTopologyHash(const VfxEmitter& emitter);

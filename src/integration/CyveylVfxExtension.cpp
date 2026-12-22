@@ -86,6 +86,22 @@ struct Owned {
     void* mapped = nullptr;
 };
 
+constexpr u32 kNoBuffer = 0xFFFFFFFFu;
+
+// The meshes and vector fields of an emitter, on the GPU: one buffer for all the emitters that have the same.
+struct LargeArrays {
+    struct Array {
+        ParamKind kind = ParamKind::VectorField;
+        u32 count = 0; // of its place in the buffer
+        SharedArray<Vec3> values;
+    };
+    std::vector<Array> arrays;
+    std::vector<Owned> buffer; // one
+    bool sent = false;
+    bool committed = false; // `sent` in a frame that did run
+    u64 idleSince = 0;      // 0: in use
+};
+
 struct CyveylVfxExtension::EmitterState {
     VfxInstanceHandle instance{};
     u32 emitterIndex = 0;
@@ -104,9 +120,14 @@ struct CyveylVfxExtension::EmitterState {
     std::vector<Owned> buffers;
     u32 frame = 0;
     u32 render[kMaxFrames]{};
-    std::vector<gpu::float4> paramValues, auxValues; // last sent to the params / aux buffers
-    u32 attributes = 0, counters = 0, alive[2]{}, dead = 0, params = 0, aux = 0, indirect = 0, events = 0, lights = 0,
-        tlas = 0, ribbonTable = 0, ribbonHeads = 0, ribbonVertices = 0, meshVertices = 0, dummy = 0;
+    std::vector<gpu::float4> paramValues; // last sent to the params buffer
+    std::shared_ptr<LargeArrays> large;   // null without any
+    std::vector<LargeArrays::Array> arrays; // of the emitter when `large` was chosen
+    u32 attributes = 0, counters = 0, alive[2]{}, dead = 0, params = 0, indirect = 0;
+    u32 events = kNoBuffer, lights = kNoBuffer, tlas = kNoBuffer, ribbonTable = kNoBuffer, ribbonHeads = kNoBuffer,
+        ribbonVertices = kNoBuffer;
+    bool initialized = false; // its buffers have their first contents
+    bool committedInitialized = false;
     bool hasLights = false;
     bool hasTlasExport = false;
     gpu::GpuBindlessTable table{};
@@ -132,6 +153,8 @@ struct CyveylVfxExtension::FluidState {
     bool failed = false; // as EmitterState::failed
     FluidGridDesc desc{};
     std::vector<gpu::GpuFluidSource> sourceValues; // last sent to the sources buffer
+    bool initialized = false; // as EmitterState::initialized
+    bool committedInitialized = false;
     u64 lastTick = 0;
     u64 committedTick = 0;
     std::vector<Owned> buffers;
@@ -154,7 +177,7 @@ struct CyveylVfxExtension::UploadArena {
 };
 
 struct CyveylVfxExtension::Upload {
-    rhi::BufferHandle source{};
+    rhi::BufferHandle source{}; // none: zeros
     u64 offset = 0;
     u64 size = 0;
     rhi::BufferHandle target{};
@@ -168,19 +191,75 @@ bool sameBytes(const std::vector<T>& a, const std::vector<T>& b) {
     return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
 }
 
-// Allocates a bindless storage buffer (all CyNebyr buffers are storage buffers of the heap).
-CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool hostVisible, bool indirect,
-                  const std::string& name, u32& outIndex, rhi::MemoryUsage memory = rhi::MemoryUsage::GpuOnly) {
+} // namespace
+
+// The buffers of the extension. Those of a finished effect wait here for the next one.
+struct CyveylVfxExtension::Memory {
+    struct Spare {
+        Owned buffer{};
+        u64 since = 0;
+        u64 from = 0; // first frame that may use it: those in flight are done with it
+    };
+    rhi::Device& device;
+    u64 budget = 0;
+    u32 framesInFlight = 1;
+    u64 frame = 1; // being recorded
+    bool discarded = false; // the last one recorded
+    std::vector<Spare> spares; // the oldest first
+    std::vector<std::shared_ptr<LargeArrays>> large;
+    std::vector<Owned> common;
+    u32 zeros = kNoBuffer;      // in place of what an effect does not have: never written
+    u32 descending = kNoBuffer; // n - 1, n - 2... 0: its end is the first dead list of any capacity
+    u32 descendingCount = 0;
+    u32 created = 0;
+
+    // A bindless storage buffer (all CyNebyr buffers are storage buffers of the heap). Zeros when the host sees
+    // it, anything otherwise: its first contents are written by the frame that uses it first.
+    CyStatus allocate(std::vector<Owned>& list, u64 size, bool hostVisible, bool indirect, const std::string& name, u32& outIndex,
+                      rhi::MemoryUsage memory = rhi::MemoryUsage::GpuOnly);
+    CyStatus create(std::vector<Owned>& list, const rhi::BufferDesc& desc, u32& outIndex);
+    CyStatus prepareCommon(u32 capacity);
+    // `idle`: no frame ever used them.
+    void recycle(std::vector<Owned>& list, bool idle = false);
+    void retire(std::vector<Owned>& list);
+    [[nodiscard]] u64 spareBytes() const;
+    void trim();
+    void destroyAll();
+};
+
+CyStatus CyveylVfxExtension::Memory::allocate(std::vector<Owned>& list, u64 size, bool hostVisible, bool indirect,
+                                              const std::string& name, u32& outIndex, rhi::MemoryUsage memory) {
+    rhi::BufferDesc desc;
+    desc.size = size < 16 ? 16 : (size + 15) / 16 * 16;
+    desc.usage = storageUsage(indirect);
+    desc.memory = hostVisible ? (memory == rhi::MemoryUsage::GpuOnly ? rhi::MemoryUsage::CpuToGpu : memory) : memory;
+    desc.registerBindless = true;
+    desc.debugName = name;
+    const auto spare = std::find_if(spares.begin(), spares.end(), [&](const Spare& s) {
+        const rhi::BufferDesc& d = s.buffer.desc;
+        return s.from <= frame && d.size == desc.size && d.usage == desc.usage && d.memory == desc.memory && d.debugName == name;
+    });
+    if (spare == spares.end()) {
+        return create(list, desc, outIndex);
+    }
+    outIndex = static_cast<u32>(list.size());
+    list.push_back(spare->buffer);
+    spares.erase(spare);
+    if (hostVisible) {
+        std::memset(list.back().mapped, 0, desc.size);
+    }
+    return CyStatus::ok();
+}
+
+CyStatus CyveylVfxExtension::Memory::create(std::vector<Owned>& list, const rhi::BufferDesc& desc, u32& outIndex) {
+    const bool hostVisible = desc.memory != rhi::MemoryUsage::GpuOnly;
     Owned o;
-    o.desc.size = size < 16 ? 16 : (size + 15) / 16 * 16;
-    o.desc.usage = storageUsage(indirect);
-    o.desc.memory = hostVisible ? (memory == rhi::MemoryUsage::GpuOnly ? rhi::MemoryUsage::CpuToGpu : memory) : memory;
-    o.desc.registerBindless = true;
-    o.desc.debugName = name;
+    o.desc = desc;
     auto r = device.createBuffer(o.desc);
     if (!r) {
         return r.status();
     }
+    ++created;
     o.handle = r.value();
     outIndex = static_cast<u32>(list.size());
     list.push_back(o); // from now on the caller releases it, whatever happens next
@@ -198,8 +277,7 @@ CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool 
     }
     list.back() = o;
     if (!hostVisible) {
-        std::vector<u8> zeros(o.desc.size, 0);
-        return device.uploadBuffer(o.handle, zeros.data(), zeros.size());
+        return CyStatus::ok();
     }
     if (o.mapped == nullptr) {
         return cyError("a host-visible buffer could not be mapped");
@@ -208,15 +286,113 @@ CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool 
     return CyStatus::ok();
 }
 
+// What every effect needs, for emitters of `capacity` particles.
+CyStatus CyveylVfxExtension::Memory::prepareCommon(u32 capacity) {
+    if (zeros == kNoBuffer) {
+        constexpr std::array<u32, 64> kZeros{};
+        CyStatus s = allocate(common, sizeof(kZeros), false, false, "CyNebyr.Zeros", zeros);
+        if (s) s = device.uploadBuffer(common[zeros].handle, kZeros.data(), sizeof(kZeros));
+        if (!s) {
+            zeros = kNoBuffer;
+            return s;
+        }
+    }
+    if (capacity > descendingCount) {
+        const u32 count = std::max(1024u, capacity > 0x80000000u ? capacity : std::bit_ceil(capacity));
+        std::vector<Owned> grown;
+        u32 index = 0;
+        if (CyStatus s = allocate(grown, static_cast<u64>(count) * 4u, true, false, "CyNebyr.DeadList", index); !s) {
+            retire(grown);
+            return s;
+        }
+        auto* values = static_cast<u32*>(grown[index].mapped);
+        for (u32 i = 0; i < count; ++i) {
+            values[i] = count - 1u - i;
+        }
+        if (descending == kNoBuffer) {
+            descending = static_cast<u32>(common.size());
+            common.push_back(grown[index]);
+        } else { // passes already recorded in this frame may read the former one
+            spares.push_back({common[descending], frame, frame + framesInFlight});
+            common[descending] = grown[index];
+        }
+        descendingCount = count;
+    }
+    return CyStatus::ok();
+}
+
+void CyveylVfxExtension::Memory::recycle(std::vector<Owned>& list, bool idle) {
+    for (const Owned& o : list) {
+        spares.push_back({o, frame, idle ? 0u : frame + framesInFlight});
+    }
+    list.clear();
+}
+
 // Destroyed once the frames in flight are done with them.
-void retireBuffers(rhi::Device& device, std::vector<Owned>& list) {
+void CyveylVfxExtension::Memory::retire(std::vector<Owned>& list) {
     for (const Owned& o : list) {
         device.retireBuffer(o.handle);
     }
     list.clear();
 }
 
-} // namespace
+u64 CyveylVfxExtension::Memory::spareBytes() const {
+    u64 bytes = 0;
+    for (const Spare& s : spares) {
+        bytes += s.buffer.desc.size;
+    }
+    for (const std::shared_ptr<LargeArrays>& l : large) {
+        bytes += l->idleSince != 0 ? l->buffer.front().desc.size : 0u;
+    }
+    return bytes;
+}
+
+// Gives back what is over the budget. Between two frames: a frame being recorded may use anything.
+void CyveylVfxExtension::Memory::trim() {
+    for (const std::shared_ptr<LargeArrays>& l : large) {
+        if (l.use_count() > 1) {
+            l->idleSince = 0;
+        } else if (l->idleSince == 0) {
+            l->idleSince = frame;
+        }
+    }
+    u64 bytes = spareBytes();
+    std::size_t old = 0;
+    while (bytes > budget) {
+        auto oldest = large.end();
+        for (auto it = large.begin(); it != large.end(); ++it) {
+            if ((*it)->idleSince != 0 && (oldest == large.end() || (*it)->idleSince < (*oldest)->idleSince)) {
+                oldest = it;
+            }
+        }
+        if (old < spares.size() && (oldest == large.end() || spares[old].since <= (*oldest)->idleSince)) {
+            bytes -= spares[old].buffer.desc.size;
+            device.retireBuffer(spares[old++].buffer.handle);
+        } else {
+            bytes -= (*oldest)->buffer.front().desc.size;
+            retire((*oldest)->buffer);
+            large.erase(oldest);
+        }
+    }
+    spares.erase(spares.begin(), spares.begin() + static_cast<std::ptrdiff_t>(old));
+}
+
+void CyveylVfxExtension::Memory::destroyAll() {
+    for (const Spare& s : spares) {
+        device.destroyBuffer(s.buffer.handle);
+    }
+    for (const std::shared_ptr<LargeArrays>& l : large) {
+        for (const Owned& o : l->buffer) {
+            device.destroyBuffer(o.handle);
+        }
+    }
+    for (const Owned& o : common) {
+        device.destroyBuffer(o.handle);
+    }
+    spares.clear();
+    large.clear();
+    common.clear();
+}
 
 void CyveylVfxExtension::beginUploads(u32 slot) {
     UploadArena& arena = *uploads_[slot];
@@ -234,8 +410,8 @@ CyStatus CyveylVfxExtension::stageUpload(u32 slot, const void* data, u64 size, r
         std::vector<Owned> grown;
         u32 index = 0;
         const u64 wanted = std::max<u64>({size, arena.buffer.desc.size * 2u, 64u * 1024u});
-        if (CyStatus s = allocate(*device_, grown, wanted, true, false, "CyNebyr.Uploads", index); !s) {
-            retireBuffers(*device_, grown);
+        if (CyStatus s = memory_->allocate(grown, wanted, true, false, "CyNebyr.Uploads", index); !s) {
+            memory_->retire(grown);
             return s;
         }
         if (arena.buffer.handle.valid()) {
@@ -258,8 +434,22 @@ void CyveylVfxExtension::recordUploads(rhi::CommandList& cmd, const std::vector<
     rhi::BarrierBatch before;
     before.memoryBarriers.push_back({rhi::PipelineStage::ComputeShader, kShader, rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite});
     cmd.pipelineBarrier(before);
+    bool cleared = false;
     for (const Upload& u : uploads) {
-        cmd.copyBuffer(u.source, u.target, u.size, u.offset, u.targetOffset);
+        if (!u.source.valid()) {
+            cmd.fillBuffer(u.target, u.targetOffset, u.size, 0u);
+            cleared = true;
+        }
+    }
+    if (cleared) { // a buffer may be cleared, then partly written
+        rhi::BarrierBatch between;
+        between.memoryBarriers.push_back({rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite, rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite});
+        cmd.pipelineBarrier(between);
+    }
+    for (const Upload& u : uploads) {
+        if (u.source.valid()) {
+            cmd.copyBuffer(u.source, u.target, u.size, u.offset, u.targetOffset);
+        }
     }
     rhi::BarrierBatch after;
     after.memoryBarriers.push_back({rhi::PipelineStage::Transfer, rhi::AccessFlags::TransferWrite, rhi::PipelineStage::ComputeShader, kShader});
@@ -303,6 +493,11 @@ CyStatus CyveylVfxExtension::onRegister(rr::ExtensionContext& ctx) {
     for (std::unique_ptr<UploadArena>& arena : uploads_) {
         arena = std::make_unique<UploadArena>();
     }
+    memory_ = std::make_unique<Memory>(*device_);
+    memory_->budget = config_.spareBufferBytes;
+    memory_->framesInFlight = framesInFlight_;
+    stats_.createdBuffers = 0;
+    stats_.spareBytes = 0;
     return CyStatus::ok();
 }
 
@@ -331,6 +526,7 @@ void CyveylVfxExtension::onUnregister() {
         }
         arena.reset();
     }
+    memory_->destroyAll();
     // The shaders stay registered: another extension of the same renderer may use them.
     for (auto& [stem, program] : programs_) {
         for (const auto& [entry, pipeline] : program->kernels) {
@@ -342,6 +538,7 @@ void CyveylVfxExtension::onUnregister() {
     }
     emitters_.clear();
     fluids_.clear();
+    memory_.reset();
     programs_.clear();
     refusedPrograms_.clear();
     device_ = nullptr;
@@ -520,11 +717,12 @@ void CyveylVfxExtension::releaseFinished() {
         if (std::as_const(world_).system(entry.second->instance) != nullptr) {
             return false;
         }
-        retireBuffers(*device_, entry.second->buffers);
+        memory_->recycle(entry.second->buffers);
         return true;
     };
     std::erase_if(emitters_, finished);
     std::erase_if(fluids_, finished);
+    memory_->trim();
     stats_.emitters = 0;
     stats_.fluids = 0;
     stats_.failedEffects = 0;
@@ -542,9 +740,11 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
         state = std::make_unique<EmitterState>();
         state->instance = frame.instance;
         state->emitterIndex = frame.emitterIndex;
-        const CyStatus s = createEmitter(*state);
+        const VfxSystem* system = std::as_const(world_).system(frame.instance);
+        const CyStatus s = system != nullptr ? createEmitter(*state, *system) : cyError("unknown effect");
         if (!s) {
-            retireBuffers(*device_, state->buffers);
+            memory_->retire(state->buffers);
+            state->large.reset();
             state->failed = true;
             reportFailure(state->name, s);
         }
@@ -553,13 +753,12 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     return state->failed ? nullptr : state.get();
 }
 
-CyStatus CyveylVfxExtension::createEmitter(EmitterState& state) {
+CyStatus CyveylVfxExtension::createEmitter(EmitterState& state, const VfxSystem& system) {
     EmitterState* st = &state;
-    const VfxSystem* system = std::as_const(world_).system(st->instance);
-    if (system == nullptr || st->emitterIndex >= system->emitters().size()) {
+    if (st->emitterIndex >= system.emitters().size()) {
         return cyError("unknown emitter");
     }
-    const VfxEmitter& emitter = system->emitters()[st->emitterIndex];
+    const VfxEmitter& emitter = system.emitters()[st->emitterIndex];
     st->name = emitter.name;
     st->capacity = emitter.capacity;
 
@@ -568,60 +767,53 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state) {
     options.bindingModel = ShaderBindingModel::CyveylBindless;
     options.emitRenderEntryPoints = config_.renderSprites;
     options.spriteMotionVectors = false;
-    const Status gs = SlangCodegen(options).generate(emitter, system, static_cast<i32>(st->emitterIndex), st->shader);
+    const Status gs = SlangCodegen(options).generate(emitter, &system, static_cast<i32>(st->emitterIndex), st->shader);
     if (!gs) {
         return cyError(gs.message());
     }
 
     // ---- buffers ----
-    rhi::Device& d = *device_;
+    Memory& d = *memory_;
     const u32 padded = AttributeLayout::paddedCapacity(st->capacity);
     const std::string base = "CyNebyr." + emitter.name + ".";
-    CyStatus s = CyStatus::ok();
+    CyStatus s = d.prepareCommon(st->capacity);
     for (u32 i = 0; i < kMaxFrames && s; ++i) {
-        s = allocate(d, st->buffers, sizeof(gpu::GpuRenderConstants), true, false, base + "render" + std::to_string(i), st->render[i]);
+        s = d.allocate(st->buffers, sizeof(gpu::GpuRenderConstants), true, false, base + "render" + std::to_string(i), st->render[i]);
     }
-    if (s) s = allocate(d, st->buffers, sizeof(gpu::GpuFrameConstants), false, false, base + "frame", st->frame);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->shader.layout.streamCount()) * padded * 4u, false, false, base + "attributes", st->attributes);
-    if (s) s = allocate(d, st->buffers, gpu::CYN_COUNTER_COUNT * 4u, true, false, base + "counters", st->counters, rhi::MemoryUsage::GpuToCpu);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "aliveA", st->alive[0]);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "aliveB", st->alive[1]);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "dead", st->dead);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->shader.params.slotCount) * 16u, false, false, base + "params", st->params);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->shader.params.auxCount == 0 ? 1u : st->shader.params.auxCount) * 16u, false, false, base + "aux", st->aux);
-    if (s) s = allocate(d, st->buffers, sizeof(gpu::GpuIndirectArgs), false, true, base + "indirect", st->indirect);
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->shader.eventCapacity == 0 ? 1u : st->shader.eventCapacity) * sizeof(gpu::GpuVfxEvent), false, false, base + "events", st->events);
-    u32 maxLights = 1;
-    if (const BindLight* bl = emitter.graph.find<BindLight>()) {
-        maxLights = bl->maxLights == 0 ? 1u : bl->maxLights;
+    if (s) s = d.allocate(st->buffers, sizeof(gpu::GpuFrameConstants), false, false, base + "frame", st->frame);
+    if (s) s = d.allocate(st->buffers, static_cast<u64>(st->shader.layout.streamCount()) * padded * 4u, false, false, base + "attributes", st->attributes);
+    if (s) s = d.allocate(st->buffers, gpu::CYN_COUNTER_COUNT * 4u, true, false, base + "counters", st->counters, rhi::MemoryUsage::GpuToCpu);
+    if (s) s = d.allocate(st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "aliveA", st->alive[0]);
+    if (s) s = d.allocate(st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "aliveB", st->alive[1]);
+    if (s) s = d.allocate(st->buffers, static_cast<u64>(st->capacity) * 4u, false, false, base + "dead", st->dead);
+    if (s) s = d.allocate(st->buffers, static_cast<u64>(st->shader.params.slotCount) * 16u, false, false, base + "params", st->params);
+    if (s) s = d.allocate(st->buffers, sizeof(gpu::GpuIndirectArgs), false, true, base + "indirect", st->indirect);
+    if (s && st->shader.eventCapacity != 0) {
+        s = d.allocate(st->buffers, static_cast<u64>(st->shader.eventCapacity) * sizeof(gpu::GpuVfxEvent), false, false, base + "events", st->events);
+    }
+    if (const BindLight* bl = emitter.graph.find<BindLight>(); s && bl != nullptr) {
+        const u64 maxLights = bl->maxLights == 0 ? 1u : bl->maxLights;
         st->hasLights = true;
+        s = d.allocate(st->buffers, maxLights * sizeof(gpu::GpuLightParticle), false, false, base + "lights", st->lights);
     }
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(maxLights) * sizeof(gpu::GpuLightParticle), false, false, base + "lights", st->lights);
-    if (const BindMesh* bm = emitter.graph.find<BindMesh>()) {
-        st->hasTlasExport = bm->exportToTlas != 0;
+    if (const BindMesh* bm = emitter.graph.find<BindMesh>(); s && bm != nullptr && bm->exportToTlas != 0) {
+        st->hasTlasExport = true;
+        s = d.allocate(st->buffers, static_cast<u64>(st->capacity) * sizeof(gpu::GpuTlasInstance), false, false, base + "tlasInstances", st->tlas);
     }
-    if (s) s = allocate(d, st->buffers, static_cast<u64>(st->hasTlasExport ? st->capacity : 1u) * sizeof(gpu::GpuTlasInstance), false, false, base + "tlasInstances", st->tlas);
-    const u64 ribbonCells = static_cast<u64>(st->shader.ribbonCount == 0 ? 1u : st->shader.ribbonCount) *
-                            (st->shader.ribbonMaxSegments == 0 ? 1u : st->shader.ribbonMaxSegments);
-    if (s) s = allocate(d, st->buffers, ribbonCells * 8u, false, false, base + "ribbonTable", st->ribbonTable);
-    if (s) s = allocate(d, st->buffers, (st->shader.ribbonCount == 0 ? 1u : st->shader.ribbonCount) * 4u, false, false, base + "ribbonHeads", st->ribbonHeads);
-    if (s) s = allocate(d, st->buffers, ribbonCells * 2u * 48u, false, false, base + "ribbonVertices", st->ribbonVertices);
-    if (s) s = allocate(d, st->buffers, 64, false, false, base + "meshVertices", st->meshVertices);
-    if (s) s = allocate(d, st->buffers, 256, false, false, base + "dummy", st->dummy);
+    if (emitter.graph.find<BindRibbon>() != nullptr) {
+        const u64 ribbons = std::max(st->shader.ribbonCount, 1u);
+        const u64 cells = ribbons * std::max(st->shader.ribbonMaxSegments, 1u);
+        if (s) s = d.allocate(st->buffers, cells * 8u, false, false, base + "ribbonTable", st->ribbonTable);
+        if (s) s = d.allocate(st->buffers, ribbons * 4u, false, false, base + "ribbonHeads", st->ribbonHeads);
+        if (s) s = d.allocate(st->buffers, cells * 2u * 48u, false, false, base + "ribbonVertices", st->ribbonVertices);
+    }
+    if (s) s = bindLargeArrays(*st, emitter);
     if (!s) {
         return s;
     }
-    std::vector<u32> deadList(st->capacity);
-    for (u32 i = 0; i < st->capacity; ++i) {
-        deadList[i] = st->capacity - 1u - i;
-    }
-    s = d.uploadBuffer(st->buffers[st->dead].handle, deadList.data(), deadList.size() * 4u);
     std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
     counters[gpu::CYN_COUNTER_DEAD] = st->capacity;
     std::memcpy(st->buffers[st->counters].mapped, counters.data(), sizeof(counters));
-    if (!s) {
-        return s;
-    }
 
     // ---- shaders / pipelines ----
     std::vector<std::string> entries;
@@ -643,9 +835,10 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
         state = std::make_unique<FluidState>();
         state->instance = frame.instance;
         state->fluidIndex = frame.fluidIndex;
-        const CyStatus s = createFluid(*state);
+        const VfxSystem* system = std::as_const(world_).system(frame.instance);
+        const CyStatus s = system != nullptr ? createFluid(*state, *system) : cyError("unknown effect");
         if (!s) {
-            retireBuffers(*device_, state->buffers);
+            memory_->retire(state->buffers);
             state->failed = true;
             reportFailure(state->desc.name, s);
         }
@@ -654,37 +847,34 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
     return state->failed ? nullptr : state.get();
 }
 
-CyStatus CyveylVfxExtension::createFluid(FluidState& state) {
+CyStatus CyveylVfxExtension::createFluid(FluidState& state, const VfxSystem& system) {
     FluidState* st = &state;
-    const VfxSystem* system = std::as_const(world_).system(st->instance);
-    if (system == nullptr || st->fluidIndex >= system->fluids().size()) {
+    if (st->fluidIndex >= system.fluids().size()) {
         return cyError("unknown fluid");
     }
-    st->desc = system->fluids()[st->fluidIndex];
-    for (const VfxEmitter& e : system->emitters()) {
+    st->desc = system.fluids()[st->fluidIndex];
+    for (const VfxEmitter& e : system.emitters()) {
         if (const BindVolume* bv = e.graph.find<BindVolume>(); bv != nullptr && bv->fluidName == st->desc.name) {
             st->volumeParams = *bv;
             st->hasVolume = true;
         }
     }
-    rhi::Device& d = *device_;
+    Memory& d = *memory_;
     const u64 cells = st->desc.cellCount();
     const std::string base = "CyNebyr.Fluid." + st->desc.name + ".";
     CyStatus s = CyStatus::ok();
     for (u32 i = 0; i < kMaxFrames && s; ++i) {
-        s = allocate(d, st->buffers, sizeof(gpu::GpuVolumeRenderDesc), true, false, base + "volume" + std::to_string(i), st->volumeRing[i]);
+        s = d.allocate(st->buffers, sizeof(gpu::GpuVolumeRenderDesc), true, false, base + "volume" + std::to_string(i), st->volumeRing[i]);
     }
-    if (s) s = allocate(d, st->buffers, sizeof(gpu::GpuFluidGridDesc), false, false, base + "desc", st->descriptor);
-    if (s) s = allocate(d, st->buffers, cells * 16u, false, false, base + "velocity", st->vel);
-    if (s) s = allocate(d, st->buffers, cells * 16u, false, false, base + "velocityTmp", st->velTmp);
-    if (s) s = allocate(d, st->buffers, cells * 16u, false, false, base + "scalars", st->scal);
-    if (s) s = allocate(d, st->buffers, cells * 16u, false, false, base + "scalarsTmp", st->scalTmp);
-    if (s) s = allocate(d, st->buffers, cells * 4u, false, false, base + "pressure", st->pressure);
-    if (s) s = allocate(d, st->buffers, cells * 4u, false, false, base + "pressureTmp", st->pressureTmp);
-    if (s) s = allocate(d, st->buffers, cells * 16u, false, false, base + "aux", st->aux);
-    if (s) s = allocate(d, st->buffers, gpu::CYN_FLUID_MAX_SOURCES * sizeof(gpu::GpuFluidSource), false, false, base + "sources", st->sources);
-    std::vector<Vec4> init(cells, Vec4{0.0f, st->desc.ambientTemperature, 0.0f, 0.0f});
-    if (s) s = d.uploadBuffer(st->buffers[st->scal].handle, init.data(), init.size() * sizeof(Vec4));
+    if (s) s = d.allocate(st->buffers, sizeof(gpu::GpuFluidGridDesc), false, false, base + "desc", st->descriptor);
+    if (s) s = d.allocate(st->buffers, cells * 16u, false, false, base + "velocity", st->vel);
+    if (s) s = d.allocate(st->buffers, cells * 16u, false, false, base + "velocityTmp", st->velTmp);
+    if (s) s = d.allocate(st->buffers, cells * 16u, false, false, base + "scalars", st->scal);
+    if (s) s = d.allocate(st->buffers, cells * 16u, false, false, base + "scalarsTmp", st->scalTmp);
+    if (s) s = d.allocate(st->buffers, cells * 4u, false, false, base + "pressure", st->pressure);
+    if (s) s = d.allocate(st->buffers, cells * 4u, false, false, base + "pressureTmp", st->pressureTmp);
+    if (s) s = d.allocate(st->buffers, cells * 16u, false, false, base + "aux", st->aux);
+    if (s) s = d.allocate(st->buffers, gpu::CYN_FLUID_MAX_SOURCES * sizeof(gpu::GpuFluidSource), false, false, base + "sources", st->sources);
     if (!s) {
         return s;
     }
@@ -709,6 +899,129 @@ CyStatus CyveylVfxExtension::createFluid(FluidState& state) {
         st->volume = volume->kernel("csVolumeRaymarch");
     }
     return s;
+}
+
+namespace {
+
+std::vector<LargeArrays::Array> largeArraysOf(const VfxEmitter& emitter, const ParamLayout& layout) {
+    std::vector<LargeArrays::Array> out;
+    for (const ParamSlot& s : layout.slots) {
+        if (s.kind != ParamKind::MeshTriangles && s.kind != ParamKind::VectorField) {
+            continue;
+        }
+        LargeArrays::Array& a = out.emplace_back();
+        a.kind = s.kind;
+        a.count = s.auxCount;
+        const VfxModule* m = s.moduleIndex < emitter.graph.size() ? &emitter.graph[s.moduleIndex] : nullptr;
+        if (const auto* mesh = std::get_if<InitMeshSurface>(m)) {
+            a.values = mesh->triangles;
+        } else if (const auto* field = std::get_if<VectorField>(m)) {
+            a.values = field->field.data;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+// Chooses the buffer of the meshes and vector fields of an emitter. They are shared arrays (SharedArray): one that
+// was changed is another one, which spares looking at the values of those that were not.
+CyStatus CyveylVfxExtension::bindLargeArrays(EmitterState& es, const VfxEmitter& emitter) {
+    if (es.shader.params.auxCount == 0) {
+        return CyStatus::ok();
+    }
+    using Array = LargeArrays::Array;
+    std::vector<Array> now = largeArraysOf(emitter, es.shader.params);
+    const auto same = [&now](const std::vector<Array>& known, auto&& equal) {
+        return std::equal(now.begin(), now.end(), known.begin(), known.end(), [&](const Array& a, const Array& b) {
+            return a.kind == b.kind && a.count == b.count && equal(a.values, b.values);
+        });
+    };
+    if (es.large != nullptr && same(es.arrays, [](const auto& a, const auto& b) { return a.sharesWith(b); })) {
+        return CyStatus::ok();
+    }
+    std::vector<std::shared_ptr<LargeArrays>>& all = memory_->large;
+    const auto known = std::find_if(all.begin(), all.end(), [&](const std::shared_ptr<LargeArrays>& l) {
+        return same(l->arrays, [](const auto& a, const auto& b) { return a == b; });
+    });
+    if (known != all.end()) {
+        es.large = *known;
+    } else {
+        if (es.large == nullptr || es.large.use_count() > 2) { // 2: the list and this emitter
+            auto created = std::make_shared<LargeArrays>();
+            u32 index = 0;
+            if (CyStatus s = memory_->allocate(created->buffer, static_cast<u64>(es.shader.params.auxCount) * 16u, false, false,
+                                               "CyNebyr." + es.name + ".aux", index); !s) {
+                memory_->retire(created->buffer);
+                return s;
+            }
+            all.push_back(created);
+            es.large = std::move(created);
+        }
+        es.large->arrays = now;
+        es.large->sent = false;
+        es.large->committed = false;
+    }
+    es.large->idleSince = 0;
+    es.arrays = std::move(now);
+    return CyStatus::ok();
+}
+
+Status CyveylVfxExtension::prepare(const VfxSystem& system, u32 instances) {
+    CYN_TRACE_SCOPE("CyNebyr.CyveylVfxExtension.prepare");
+    if (device_ == nullptr) {
+        return Status::error(StatusCode::InvalidArgument, "extension not registered");
+    }
+    if (const GraphValidationResult valid = validateSystem(system, world_.config().limits); !valid.ok()) {
+        return Status::error(StatusCode::ValidationFailed, valid.format());
+    }
+    std::vector<std::unique_ptr<EmitterState>> emitters;
+    std::vector<std::unique_ptr<FluidState>> fluids;
+    CyStatus s = CyStatus::ok();
+    for (u32 n = 0; n < std::max(instances, 1u) && s; ++n) {
+        for (u32 i = 0; i < system.emitters().size() && s; ++i) {
+            if (system.emitters()[i].target == SimTarget::Cpu) {
+                continue;
+            }
+            EmitterState& st = *emitters.emplace_back(std::make_unique<EmitterState>());
+            st.emitterIndex = i;
+            s = createEmitter(st, system);
+            if (s && st.program->hasSprite) {
+                (void)spritePipeline(*st.program, config_.hdrFormat);
+            }
+            if (s && st.large != nullptr && !st.large->sent) {
+                std::vector<gpu::float4> params, aux;
+                packParams(system.emitters()[i], st.shader.params, &system, params, aux);
+                s = device_->uploadBuffer(st.large->buffer.front().handle, aux.data(), aux.size() * sizeof(gpu::float4));
+                st.large->sent = st.large->committed = static_cast<bool>(s);
+            }
+            if (!s) {
+                reportFailure(system.emitters()[i].name, s);
+            }
+        }
+        for (u32 i = 0; i < system.fluids().size() && s; ++i) {
+            if (system.fluids()[i].target == SimTarget::Cpu) {
+                continue;
+            }
+            FluidState& st = *fluids.emplace_back(std::make_unique<FluidState>());
+            st.fluidIndex = i;
+            s = createFluid(st, system);
+            if (!s) {
+                reportFailure(system.fluids()[i].name, s);
+            }
+        }
+    }
+    for (std::unique_ptr<EmitterState>& st : emitters) {
+        memory_->recycle(st->buffers, true);
+    }
+    for (std::unique_ptr<FluidState>& st : fluids) {
+        memory_->recycle(st->buffers, true);
+    }
+    emitters.clear();
+    memory_->trim();
+    stats_.createdBuffers = memory_->created;
+    stats_.spareBytes = memory_->spareBytes();
+    return s ? Status::ok() : Status::error(StatusCode::GpuError, lastError_);
 }
 
 rg::RgBufferHandle CyveylVfxExtension::importOnce(rg::RenderGraph& graph, const void* ownedPtr) {
@@ -742,6 +1055,8 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
     stats_.simulatedFluids = 0;
     stats_.valueUploads = 0;
     onFrameCommitted(slot); // the previous frame, unless it was reported lost
+    memory_->frame += memory_->discarded ? 0u : 1u;
+    memory_->discarded = false;
     beginUploads(slot);
     releaseFinished();
 
@@ -770,6 +1085,8 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
     for (auto& [key, state] : emitters_) {
         recordExports(graph, bb, slot, *state);
     }
+    stats_.createdBuffers = memory_->created;
+    stats_.spareBytes = memory_->spareBytes();
     return CyStatus::ok();
 }
 
@@ -777,9 +1094,14 @@ void CyveylVfxExtension::onFrameCommitted(u32) noexcept {
     for (auto& [key, e] : emitters_) {
         e->committedParity = e->parity;
         e->committedTick = e->lastTick;
+        e->committedInitialized = e->initialized;
+        if (e->large != nullptr) {
+            e->large->committed = e->large->sent;
+        }
     }
     for (auto& [key, f] : fluids_) {
         f->committedTick = f->lastTick;
+        f->committedInitialized = f->initialized;
     }
     committedTick_ = recordedTick_;
     world_.consumeGpuFrames(committedTick_);
@@ -790,12 +1112,19 @@ void CyveylVfxExtension::onFrameDiscarded(u32) noexcept {
     for (auto& [key, e] : emitters_) {
         e->parity = e->committedParity;
         e->lastTick = e->committedTick;
+        e->initialized = e->committedInitialized;
         e->paramValues.clear();
-        e->auxValues.clear();
+        if (e->large != nullptr) {
+            e->large->sent = e->large->committed;
+        }
     }
     for (auto& [key, f] : fluids_) {
         f->lastTick = f->committedTick;
+        f->initialized = f->committedInitialized;
         f->sourceValues.clear();
+    }
+    if (memory_ != nullptr) {
+        memory_->discarded = true;
     }
     recordedTick_ = committedTick_;
 }
@@ -836,10 +1165,27 @@ void CyveylVfxExtension::recordFluidStep(rg::RenderGraph& graph, u32 slot, const
             fs->volumeParams = *bv;
         }
     }
-    if (const CyStatus s = stageUpload(slot, &fs->packed, sizeof(fs->packed), fs->buffers[fs->descriptor].handle, uploads); !s) {
-        reportFailure(fs->desc.name, s);
+    CyStatus staged = stageUpload(slot, &fs->packed, sizeof(fs->packed), fs->buffers[fs->descriptor].handle, uploads);
+    if (staged && !fs->initialized) {
+        for (const u32 b : {fs->vel, fs->velTmp, fs->scalTmp, fs->pressure, fs->pressureTmp, fs->aux, fs->sources}) {
+            uploads.push_back({{}, 0u, fs->buffers[b].desc.size, fs->buffers[b].handle, 0u});
+        }
+        // At rest, at the ambient temperature: one piece, copied as many times as needed.
+        const std::vector<Vec4> rest(std::min<std::size_t>(fs->desc.cellCount(), 4096u), Vec4{0.0f, fs->desc.ambientTemperature, 0.0f, 0.0f});
+        const u64 total = static_cast<u64>(fs->desc.cellCount()) * sizeof(Vec4);
+        staged = stageUpload(slot, rest.data(), rest.size() * sizeof(Vec4), fs->buffers[fs->scal].handle, uploads);
+        if (staged) {
+            const Upload piece = uploads.back();
+            for (u64 at = piece.size; at < total; at += piece.size) {
+                uploads.push_back({piece.source, piece.offset, std::min(piece.size, total - at), piece.target, at});
+            }
+        }
+    }
+    if (!staged) {
+        reportFailure(fs->desc.name, staged);
         return;
     }
+    fs->initialized = true;
     gpu::GpuBindlessTable table{};
     setTable(table, gpu::CYN_TABLE_FLUID_DESC, fs->buffers[fs->descriptor].bindless);
     setTable(table, gpu::CYN_TABLE_FLUID_VEL, fs->buffers[fs->vel].bindless);
@@ -921,18 +1267,24 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
     }
     // Module values: setParam(), or fields written by the game through VfxWorld::system().
     std::vector<Upload> uploads;
+    bool auxSent = false;
     {
+        CyStatus s = bindLargeArrays(*es, emitter);
+        const bool sendAux = s && es->large != nullptr && !es->large->sent;
         std::vector<gpu::float4> params;
         std::vector<gpu::float4> aux;
-        packParams(emitter, es->shader.params, &system, params, aux);
+        if (sendAux) {
+            packParams(emitter, es->shader.params, &system, params, aux);
+        } else {
+            packParams(emitter, es->shader.params, &system, params);
+        }
         const bool sendParams = !sameBytes(params, es->paramValues);
-        const bool sendAux = !sameBytes(aux, es->auxValues);
-        CyStatus s = stageUpload(slot, &c, sizeof(c), es->buffers[es->frame].handle, uploads);
+        if (s) s = stageUpload(slot, &c, sizeof(c), es->buffers[es->frame].handle, uploads);
         if (s && sendParams) {
             s = stageUpload(slot, params.data(), params.size() * sizeof(gpu::float4), es->buffers[es->params].handle, uploads);
         }
         if (s && sendAux) {
-            s = stageUpload(slot, aux.data(), aux.size() * sizeof(gpu::float4), es->buffers[es->aux].handle, uploads);
+            s = stageUpload(slot, aux.data(), aux.size() * sizeof(gpu::float4), es->large->buffer.front().handle, uploads);
         }
         if (!s) {
             reportFailure(es->name, s);
@@ -943,13 +1295,27 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
             ++stats_.valueUploads;
         }
         if (sendAux) {
-            es->auxValues = std::move(aux);
+            es->large->sent = true;
             ++stats_.valueUploads;
         }
+        auxSent = sendAux;
+    }
+    if (!es->initialized) {
+        for (const u32 b : {es->attributes, es->alive[0], es->alive[1], es->indirect, es->events, es->lights, es->tlas,
+                            es->ribbonTable, es->ribbonHeads, es->ribbonVertices}) {
+            if (b != kNoBuffer) {
+                uploads.push_back({{}, 0u, es->buffers[b].desc.size, es->buffers[b].handle, 0u});
+            }
+        }
+        const u64 size = static_cast<u64>(es->capacity) * 4u;
+        const Owned& numbers = memory_->common[memory_->descending];
+        uploads.push_back({numbers.handle, static_cast<u64>(memory_->descendingCount) * 4u - size, size, es->buffers[es->dead].handle, 0u});
+        es->initialized = true;
     }
 
     gpu::GpuBindlessTable t{};
-    auto idx = [&](u32 o) { return es->buffers[o].bindless; };
+    const u32 none = memory_->common[memory_->zeros].bindless;
+    auto idx = [&](u32 o) { return o != kNoBuffer ? es->buffers[o].bindless : none; };
     setTable(t, gpu::CYN_TABLE_FRAME, idx(es->frame));
     setTable(t, gpu::CYN_TABLE_ATTRIBUTES, idx(es->attributes));
     setTable(t, gpu::CYN_TABLE_COUNTERS, idx(es->counters));
@@ -957,20 +1323,20 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
     setTable(t, gpu::CYN_TABLE_ALIVE_OUT, idx(es->alive[1u - es->parity]));
     setTable(t, gpu::CYN_TABLE_DEAD_LIST, idx(es->dead));
     setTable(t, gpu::CYN_TABLE_PARAMS, idx(es->params));
-    setTable(t, gpu::CYN_TABLE_AUX, idx(es->aux));
+    setTable(t, gpu::CYN_TABLE_AUX, es->large != nullptr ? es->large->buffer.front().bindless : none);
     setTable(t, gpu::CYN_TABLE_EVENTS_OUT, idx(es->events));
-    if (parent != nullptr) {
+    if (parent != nullptr && parent->events != kNoBuffer) {
         setTable(t, gpu::CYN_TABLE_EVENTS_IN, parent->buffers[parent->events].bindless);
         setTable(t, gpu::CYN_TABLE_EVENTS_IN_COUNT, parent->buffers[parent->counters].bindless);
     } else {
-        setTable(t, gpu::CYN_TABLE_EVENTS_IN, idx(es->dummy));
-        setTable(t, gpu::CYN_TABLE_EVENTS_IN_COUNT, idx(es->dummy));
+        setTable(t, gpu::CYN_TABLE_EVENTS_IN, none);
+        setTable(t, gpu::CYN_TABLE_EVENTS_IN_COUNT, none);
     }
     setTable(t, gpu::CYN_TABLE_INDIRECT, idx(es->indirect));
     if (fluid != nullptr) {
         setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, fluid->buffers[fluid->vel].bindless);
     } else {
-        setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, idx(es->dummy));
+        setTable(t, gpu::CYN_TABLE_FLUID_VELOCITY, none);
     }
     setTable(t, gpu::CYN_TABLE_LIGHTS_OUT, idx(es->lights));
     setTable(t, gpu::CYN_TABLE_RENDER, idx(es->render[slot]));
@@ -978,7 +1344,7 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
     setTable(t, gpu::CYN_TABLE_RIBBON_HEADS, idx(es->ribbonHeads));
     setTable(t, gpu::CYN_TABLE_RIBBON_VERTICES, idx(es->ribbonVertices));
     setTable(t, gpu::CYN_TABLE_TLAS_INSTANCES, idx(es->tlas));
-    setTable(t, gpu::CYN_TABLE_MESH_VERTICES, idx(es->meshVertices));
+    setTable(t, gpu::CYN_TABLE_MESH_VERTICES, none);
     setTable(t, gpu::CYN_TABLE_DEPTH_TEXTURE, 0u);
     setTable(t, gpu::CYN_TABLE_NORMALS_TEXTURE, 0u);
     setTable(t, gpu::CYN_TABLE_HIZ_TEXTURE, 0u);
@@ -989,7 +1355,7 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
     for (const Owned& o : es->buffers) {
         handles.push_back(importOnce(graph, &o));
     }
-    if (parent != nullptr) {
+    if (parent != nullptr && parent->events != kNoBuffer) {
         handles.push_back(importOnce(graph, &parent->buffers[parent->events]));
         handles.push_back(importOnce(graph, &parent->buffers[parent->counters]));
     }
@@ -998,9 +1364,20 @@ void CyveylVfxExtension::recordEmitterStep(rg::RenderGraph& graph, const rr::Fra
     }
     const rg::RgBufferHandle indirect = handles[es->indirect];
     const rhi::BufferHandle indirectBuffer = es->buffers[es->indirect].handle;
+    rg::RgBufferHandle aux{}; // read, but by the step that sends it: other effects may have the same
+    if (es->large != nullptr) {
+        aux = importOnce(graph, &es->large->buffer.front());
+        if (auxSent) {
+            handles.push_back(aux);
+        }
+    }
+    const bool readsAux = es->large != nullptr && !auxSent;
     graph.addPass(
         "CyNebyr.Simulate." + es->name, rhi::QueueType::Graphics,
-        [handles, indirect](rg::PassBuilder& b) {
+        [handles, indirect, aux, readsAux](rg::PassBuilder& b) {
+            if (readsAux) {
+                b.readBuffer(aux, rhi::PipelineStage::ComputeShader, rhi::AccessFlags::ShaderRead);
+            }
             for (const rg::RgBufferHandle h : handles) {
                 rhi::PipelineStage stage = rhi::PipelineStage::ComputeShader | rhi::PipelineStage::Transfer;
                 rhi::AccessFlags access =

@@ -39,6 +39,9 @@ struct CyveylVfxExtensionConfig {
     cyskalyr::Vec3 volumeLightDir{-0.4f, 0.35f, 0.85f}; // towards the light, Cyngine axes (+Z up)
     cyskalyr::Vec3 volumeLightColor{3.0f, 2.9f, 2.7f};
     cysokl::f32 volumeAmbient = 0.15f;
+    // GPU memory of finished effects kept for the next ones, the least recently used given back first.
+    cysokl::u64 spareBufferBytes = 256u * 1024u * 1024u;
+    ::cyveyl::rhi::Format hdrFormat = ::cyveyl::rhi::Format::RGBA16_FLOAT; // the target prepare() gets sprites ready for
 };
 
 struct CyveylVfxExtensionStats {
@@ -51,6 +54,8 @@ struct CyveylVfxExtensionStats {
     cysokl::u32 volumeDraws = 0;       // last frame
     cysokl::u32 compiledShaders = 0;
     cysokl::u32 valueUploads = 0;      // last frame: buffers of module values / fluid sources sent again
+    cysokl::u32 createdBuffers = 0;    // since onRegister(): an effect that finds spare ones creates none
+    cysokl::u64 spareBytes = 0;        // GPU memory waiting for an effect, see spareBufferBytes
 };
 
 class CyveylVfxExtension final : public ::cyveyl::renderer::IRenderExtension {
@@ -69,6 +74,11 @@ public:
     // The ticks since the last frame that ran are recorded by the next one (see VfxWorld::queueGpuFrames()).
     void onFrameCommitted(cysokl::u32 frameSlot) noexcept override;
     void onFrameDiscarded(cysokl::u32 frameSlot) noexcept override;
+
+    // Gets an effect ready while loading: compiles its shaders and sets aside the GPU memory of `instances` of
+    // them, so that it starts without a hitch. Between two frames, after onRegister(). Without it, all of this
+    // happens in the first frame of the effect.
+    [[nodiscard]] Status prepare(const VfxSystem& system, cysokl::u32 instances = 1);
 
     [[nodiscard]] const CyveylVfxExtensionStats& stats() const noexcept { return stats_; }
     // What went wrong last with an effect ("name: reason"). An effect that cannot be created is skipped until
@@ -90,6 +100,7 @@ private:
     struct Program;
     struct UploadArena;
     struct Upload;
+    struct Memory;
     void beginUploads(cysokl::u32 slot);
     ::cyveyl::Status stageUpload(cysokl::u32 slot, const void* data, cysokl::u64 size, ::cyveyl::rhi::BufferHandle target,
                                  std::vector<Upload>& out, cysokl::u64 targetOffset = 0);
@@ -101,8 +112,9 @@ private:
     // The state of an effect, created at its first step; nullptr when that failed.
     EmitterState* emitterState(const GpuEmitterFrame& frame);
     FluidState* fluidState(const GpuFluidFrame& frame);
-    ::cyveyl::Status createEmitter(EmitterState& state);
-    ::cyveyl::Status createFluid(FluidState& state);
+    ::cyveyl::Status createEmitter(EmitterState& state, const VfxSystem& system);
+    ::cyveyl::Status createFluid(FluidState& state, const VfxSystem& system);
+    ::cyveyl::Status bindLargeArrays(EmitterState& state, const VfxEmitter& emitter);
     void reportFailure(std::string_view name, const ::cyveyl::Status& why);
     void releaseFinished();
     [[nodiscard]] EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
@@ -134,6 +146,7 @@ private:
     cysokl::u64 recordedTick_ = 0;  // last tick of the world whose steps were recorded
     cysokl::u64 committedTick_ = 0; // last one of a frame that ran
     std::array<std::unique_ptr<UploadArena>, 3> uploads_; // one per frame in flight
+    std::unique_ptr<Memory> memory_;
     std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;
     const void* importedGraph_ = nullptr;
     cysokl::u32 importedFrame_ = 0xFFFFFFFFu;

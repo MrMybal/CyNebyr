@@ -503,7 +503,9 @@ TEST_CASE("B8: the GPU memory of finished effects is released") {
         return;
     }
     VfxWorld world;
-    CyveylVfxExtension ext(world, Host::config());
+    CyveylVfxExtensionConfig cfg = Host::config();
+    cfg.spareBufferBytes = 0; // nothing kept for the next effects (O3)
+    CyveylVfxExtension ext(world, cfg);
     host.attach(ext);
     VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 8);
     auto playOnce = [&] {
@@ -528,7 +530,7 @@ TEST_CASE("B8: the GPU memory of finished effects is released") {
         last = playOnce();
     }
     CHECK_MSG(last == once, std::to_string(once) + " then " + std::to_string(last));
-    CHECK_MSG(once <= before + 3u, std::to_string(before) + " then " + std::to_string(once)); // the upload memory
+    CHECK_MSG(once <= before + 5u, std::to_string(before) + " then " + std::to_string(once)); // the upload memory, the common buffers
     CHECK(ext.stats().emitters == 0u && ext.stats().fluids == 0u);
 }
 
@@ -832,6 +834,152 @@ TEST_CASE("B11: any emitter name can be compiled and drawn") {
     CHECK(host.frame(ext, kEye).isOk());
     CHECK_MSG(ext.stats().failedEffects == 0u, ext.lastError());
     CHECK(aliveOnGpu(ext, h) == 20u && host.light() > 1.0f);
+}
+
+// ---------------------------------------------------------------------------------------------
+// O3: every effect had about twenty buffers of its own, created and sent one by one in its first frame, and its
+// shaders were compiled during that frame.
+namespace {
+
+VfxSystem makeFieldSystem(u32 side) {
+    VfxSystem sys("Field");
+    VfxEmitter e = cyntest::makePlacedEmitter(3, SimTarget::Gpu);
+    VectorField3D& f = e.graph.find<VectorField>()->field;
+    f.nx = f.ny = f.nz = side;
+    f.data.assign(static_cast<std::size_t>(side) * side * side, Vec3{0.0f, 0.0f, 100.0f});
+    sys.addEmitter(e);
+    return sys;
+}
+
+// Counters and buffers of the particles after `frames` ticks.
+struct Played {
+    std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+    std::vector<Vec4> scalars;
+    f32 light = 0.0f;
+};
+
+Played play(Host& host, VfxWorld& world, CyveylVfxExtension& ext, const VfxSystem& sys, int frames, bool firstLost = false) {
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    for (int i = 0; i < frames; ++i) {
+        world.tick(kDt);
+        if (i == 0 && firstLost) {
+            CHECK(host.frame(ext, kEye, true).isOk());
+        }
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    Played p;
+    const u32 last = static_cast<u32>(sys.emitters().size()) - 1u;
+    CHECK(ext.readCounters(h, last, p.counters).isOk());
+    if (!sys.fluids().empty()) {
+        p.scalars = readVec4(ext.fluidScalarsBuffer(h, 0));
+    }
+    p.light = host.light();
+    CHECK(world.destroy(h));
+    for (int i = 0; i < 4; ++i) { // until no frame in flight has it any more
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+    }
+    return p;
+}
+
+bool samePlay(const Played& a, const Played& b) {
+    return a.counters == b.counters && a.light == b.light && a.scalars.size() == b.scalars.size() &&
+           std::memcmp(a.scalars.data(), b.scalars.data(), a.scalars.size() * sizeof(Vec4)) == 0;
+}
+
+} // namespace
+
+TEST_CASE("O3: an effect played again creates nothing, and is the same as the first time") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxSystem effects[] = {cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 8), cyntest::makeFireworkSystem(SimTarget::Gpu),
+                                 makeFieldSystem(8), makeStillSystem(20)};
+    for (const VfxSystem& sys : effects) {
+        const Played first = play(host, world, ext, sys, 20);
+        const u32 created = ext.stats().createdBuffers;
+        CHECK(ext.stats().spareBytes > 0u);
+        const Played again = play(host, world, ext, sys, 20);
+        CHECK_MSG(ext.stats().createdBuffers == created, sys.name() + ": " + std::to_string(ext.stats().createdBuffers - created));
+        CHECK_MSG(samePlay(first, again), sys.name());
+        // Its first frame, which gives the buffers their first contents, may be given up.
+        CHECK_MSG(samePlay(first, play(host, world, ext, sys, 20, true)), sys.name());
+    }
+}
+
+TEST_CASE("O3: a prepared effect starts without creating nor compiling anything") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    CHECK(!ext.prepare(makeStillSystem(20)).isOk()); // not registered
+    host.attach(ext);
+    VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 8);
+    VfxSystem field = makeFieldSystem(8);
+    field.emitters()[0].add(Drag{0.123f, {}}); // only here: never compiled before
+    CHECK(ext.prepare(sys, 2).isOk());
+    CHECK(ext.prepare(field).isOk());
+    const auto ready = ext.stats();
+    CHECK(ready.compiledShaders > 0u && ready.createdBuffers > 0u);
+    const VfxInstanceHandle a = world.spawn(sys, {});
+    const VfxInstanceHandle b = world.spawn(sys, {0.0, 200.0, 0.0});
+    const VfxInstanceHandle c = world.spawn(field, {});
+    for (int i = 0; i < 4; ++i) {
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+        CHECK(ext.stats().compiledShaders == ready.compiledShaders);
+        // But the memory of the values sent, one per frame in flight.
+        CHECK_MSG(ext.stats().createdBuffers <= ready.createdBuffers + std::min(i + 1, 3), std::to_string(ext.stats().createdBuffers - ready.createdBuffers));
+    }
+    CHECK(ext.stats().emitters == 5u && ext.stats().fluids == 2u);
+    CHECK(aliveOnGpu(ext, c) > 0u && aliveOnGpu(ext, a) == aliveOnGpu(ext, b));
+
+    VfxSystem broken = makeStillSystem(20);
+    broken.emitters()[0].capacity = 0;
+    CHECK(!ext.prepare(broken).isOk());
+}
+
+TEST_CASE("O3: effects share their vector field on the GPU until one of them changes it") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxSystem sys = makeFieldSystem(8);
+    VfxInstanceHandle h[3]{};
+    for (VfxInstanceHandle& one : h) {
+        one = world.spawn(sys, {});
+    }
+    auto play = [&](int frames) {
+        u32 sent = 0;
+        for (int i = 0; i < frames; ++i) {
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+            sent += ext.stats().valueUploads;
+        }
+        return sent;
+    };
+    const u32 first = play(3);
+    CHECK_MSG(first == 4u, std::to_string(first)); // the parameters of each, one vector field
+    CHECK(play(3) == 0u);
+    const u32 created = ext.stats().createdBuffers;
+    for (int i = 0; i < 3; ++i) { // an animated field: one more buffer, not one per frame
+        for (Vec3& v : world.system(h[1])->emitters()[0].graph.find<VectorField>()->field.data) {
+            v = {0.0f, 0.0f, -100.0f * static_cast<f32>(i + 1)};
+        }
+        const u32 sent = play(1);
+        CHECK_MSG(sent == 1u, std::to_string(sent));
+    }
+    CHECK_MSG(ext.stats().createdBuffers == created + 1u, std::to_string(ext.stats().createdBuffers - created));
+    CHECK(play(2) == 0u);
 }
 
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }
