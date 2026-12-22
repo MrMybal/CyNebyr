@@ -28,6 +28,10 @@ struct VfxWorld::EmitterRuntime {
     EmitterRuntimeInfo info{};
     i32 parentIndex = -1; // SpawnFromEvents source emitter
     u32 eventReserve = 0; // ids reserved per frame for event spawns
+    // For isFinished().
+    u32 stillTicks = 0;    // for how many ticks nothing is left, nor to come but from events
+    f32 sinceSpawn = 0.0f; // GPU: simulated time since a particle may have been born last,
+    f32 longestLife = 0.0f; // and the longest life of those born until then
 
     // What planEmitter() decided for the simulator, done by runPlan().
     enum class Plan : u8 { Nothing, Step, Clear };
@@ -39,6 +43,8 @@ struct VfxWorld::EmitterRuntime {
 struct VfxWorld::Instance {
     u32 generation = 0;
     bool alive = false;
+    bool finished = false;
+    bool autoDestroy = false;
     VfxInstanceHandle handle{};
     VfxSystem system;
     WorldPos position{};
@@ -49,6 +55,7 @@ struct VfxWorld::Instance {
         f32 time = 0.0f;
         f64 preciseTime = 0.0;
         bool plannedStep = false; // CPU, for runPlan()
+        f32 left = 0.0f; // of what the sources brought, at most: 1 as long as one is on
     };
     std::vector<FluidRuntime> fluidTime;
     u64 work = 0;      // of the planned steps, about: in particles
@@ -64,6 +71,28 @@ constexpr u32 kIndexMask = (1u << kIndexBits) - 1u;
 bool sphereOutside(const Frustum& f, const Vec3& c, f32 r) noexcept {
     return !cyskalyr::overlaps(f, cyskalyr::Sphere{c, r});
 }
+
+// What a step of `dt` leaves of the smoke of a fluid that nothing feeds.
+f32 fadeOf(const FluidGridDesc& d, f32 dt) noexcept {
+    f32 slowest = d.densityDissipation;
+    for (const FluidSource& s : d.sources) { // those that are off did count
+        if (s.fuelRate > 0.0f) {
+            slowest = cyskalyr::min(slowest, d.fuelDissipation);
+        }
+        if (s.fuelRate > 0.0f || s.temperatureRate > 0.0f) {
+            slowest = cyskalyr::min(slowest, d.temperatureDissipation);
+        }
+    }
+    return 1.0f / (1.0f + cyskalyr::max(slowest, 0.0f) * dt); // as the solver does
+}
+
+bool isFed(const FluidGridDesc& d) noexcept {
+    return std::any_of(d.sources.begin(), d.sources.end(), [](const FluidSource& s) {
+        return s.enabled != 0 && (s.densityRate > 0.0f || s.fuelRate > 0.0f || s.temperatureRate > 0.0f);
+    });
+}
+
+constexpr f32 kSmokeGone = 0.001f;
 
 } // namespace
 
@@ -181,9 +210,13 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
         instances_.push_back(std::make_unique<Instance>());
     }
     smallInstances_.reserve(instances_.capacity());
+    const std::size_t simulators = system.emitters().size() + system.fluids().size();
+    spares_.reserve(spares_.size() + liveSimulators_ + simulators);
     Instance& inst = *instances_[slot];
     inst.generation = (inst.generation + 1u) & 0xFFFu;
     inst.alive = true;
+    inst.finished = false;
+    inst.autoDestroy = config_.autoDestroy;
     inst.system = system;
     inst.position = position;
     inst.origin = originNear(position, {});
@@ -255,6 +288,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
     }
     gpuFrames_.reserve(gpuFrames_.capacity() + extraGpu * queuedTicks);
     inst.handle = {((inst.generation & 0xFFFu) << kIndexBits) | (slot + 1u)};
+    liveSimulators_ += simulators;
     if (status != nullptr) {
         *status = Status::ok();
     }
@@ -267,10 +301,46 @@ bool VfxWorld::destroy(VfxInstanceHandle h) {
     if (inst == nullptr) {
         return false;
     }
-    inst->alive = false;
-    keepSimulators(*inst);
-    inst->system = VfxSystem{}; // its large arrays are those of other copies
+    remove(*inst);
     return true;
+}
+
+void VfxWorld::remove(Instance& inst) {
+    inst.alive = false;
+    liveSimulators_ -= inst.emitters.size() + inst.fluids.size();
+    keepSimulators(inst);
+    inst.system = VfxSystem{}; // its large arrays are those of other copies
+}
+
+bool VfxWorld::isFinished(VfxInstanceHandle h) const noexcept {
+    const Instance* inst = find(h);
+    return inst == nullptr || inst->finished;
+}
+
+bool VfxWorld::setAutoDestroy(VfxInstanceHandle h, bool enabled) noexcept {
+    Instance* inst = find(h);
+    if (inst == nullptr) {
+        return false;
+    }
+    inst->autoDestroy = enabled;
+    return true;
+}
+
+// After the steps of a tick.
+void VfxWorld::updateFinished(Instance& inst) noexcept {
+    bool finished = true;
+    for (u32 i = 0; i < inst.emitters.size(); ++i) {
+        const VfxEmitter& e = inst.system.emitters()[i];
+        EmitterRuntime& rt = inst.emitters[i];
+        // The clock of the shader adds up the same steps, rounded.
+        const bool empty = rt.cpu ? rt.sim.aliveCount() == 0 : rt.sinceSpawn > rt.longestLife * 1.001f;
+        rt.stillTicks = empty && spawnTimelineOver(e, rt.spawn) ? cyskalyr::min(rt.stillTicks + 1u, 2u) : 0u;
+        finished = finished && rt.stillTicks >= 2u; // a child declared first reads the last events one tick later
+    }
+    for (u32 f = 0; f < inst.fluids.size(); ++f) {
+        finished = finished && inst.fluidTime[f].left < kSmokeGone && inst.fluidTime[f].time > 0.0f;
+    }
+    inst.finished = finished;
 }
 
 bool VfxWorld::setPosition(VfxInstanceHandle h, const WorldPos& position) {
@@ -396,6 +466,9 @@ void VfxWorld::dropGpuFrames(u64 upToTick) {
     const auto kept = std::find_if(gpuFrames_.begin(), gpuFrames_.end(), [=](const GpuEmitterFrame& f) { return f.worldTick > upToTick; });
     for (auto f = gpuFrames_.begin(); f != kept; ++f) {
         const gpu::float4 shift = f->constants.originShift;
+        if (Instance* inst = find(f->instance)) { // they did not live this time
+            inst->emitters[f->emitterIndex].sinceSpawn -= f->constants.time.x;
+        }
         if (shift.x == 0.0f && shift.y == 0.0f && shift.z == 0.0f) {
             continue;
         }
@@ -407,6 +480,12 @@ void VfxWorld::dropGpuFrames(u64 upToTick) {
             to = {to.x + shift.x, to.y + shift.y, to.z + shift.z, 0.0f};
         } else if (Instance* inst = find(f->instance)) {
             inst->emitters[f->emitterIndex].pendingShift += Vec3{shift.x, shift.y, shift.z};
+        }
+    }
+    for (const GpuFluidFrame& f : gpuFluidFrames_) {
+        if (Instance* inst = f.worldTick <= upToTick ? find(f.instance) : nullptr) {
+            f32& left = inst->fluidTime[f.fluidIndex].left;
+            left = cyskalyr::min(left / fadeOf(inst->system.fluids()[f.fluidIndex], f.desc.cellDt.y), 1.0f);
         }
     }
     stats_.droppedGpuFrames += static_cast<u64>(kept - gpuFrames_.begin());
@@ -524,6 +603,8 @@ void VfxWorld::tick(f32 dt) {
                 frame.gridOriginCamRel = cyskalyr::toCameraRelative(inst->position, camera_.position) + fd.origin;
                 gpuFluidFrames_.push_back(frame);
             }
+            f32& left = inst->fluidTime[f].left;
+            left = isFed(fd) ? 1.0f : left * fadeOf(fd, dt);
             advanceClock(inst->fluidTime[f].time, inst->fluidTime[f].preciseTime, dt);
         }
         for (u32 i = 0; i < inst->emitters.size(); ++i) {
@@ -533,8 +614,18 @@ void VfxWorld::tick(f32 dt) {
         }
     }
     runPlans(dt);
+    for (const auto& inst : instances_) {
+        if (inst->alive) {
+            updateFinished(*inst);
+        }
+    }
     if (config_.events != nullptr) {
         deliverEvents();
+    }
+    for (const auto& inst : instances_) {
+        if (inst->alive && inst->finished && inst->autoDestroy) {
+            remove(*inst);
+        }
     }
     ticking_ = false;
     CYN_TRACE_COUNTER_SET(traceWorldAlive, stats_.cpuAlive);
@@ -706,6 +797,14 @@ void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         inst.splitWork += work > config_.grain ? work : 0u;
     } else {
         ++stats_.gpuEmitters;
+        // The last events of a parent are read in the tick after them at the latest.
+        const bool mayGetEvents = rt.parentIndex >= 0 && inst.emitters[static_cast<u32>(rt.parentIndex)].stillTicks < 2u;
+        if (spawnCount > 0 || mayGetEvents) {
+            rt.sinceSpawn = 0.0f;
+            rt.longestLife = cyskalyr::max(rt.longestLife, longestLifetime(e));
+        } else {
+            rt.sinceSpawn += stepDt;
+        }
         if (gpuFrames_.size() == gpuFrames_.capacity()) {
             return; // capacity reserved at spawn; never allocate in tick
         }

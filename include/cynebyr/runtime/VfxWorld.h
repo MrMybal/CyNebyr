@@ -45,6 +45,7 @@ struct VfxWorldConfig {
     cysokl::u32 maxQueuedGpuTicks = 8; // see VfxWorld::queueGpuFrames()
     // Memory of the simulators of destroyed effects, kept for the next ones (the oldest is given back first).
     cysokl::u64 spareSimulatorBytes = 64u * 1024u * 1024u;
+    bool autoDestroy = false; // what setAutoDestroy() is at first for every effect
     VfxLimits limits{}; // spawn() refuses larger effects
 };
 
@@ -108,6 +109,13 @@ public:
     // not valid() and `status`, when given, says why.
     VfxInstanceHandle spawn(const VfxSystem& system, const cyskalyr::DVec3& position, Status* status = nullptr);
     bool destroy(VfxInstanceHandle h);
+    // Whether the effect is over, as of the last tick: nothing more can be born (rates, bursts, events) and nothing is
+    // left, neither particles nor smoke. Also true once it is destroyed. A looping effect never is, unless the game
+    // sets its rates to 0; nor is one paused by its distance (CullBehavior::Pause), which goes on later. On the GPU
+    // the particles are not counted: they are gone when the last ones that may exist have lived their time.
+    [[nodiscard]] bool isFinished(VfxInstanceHandle h) const noexcept;
+    // Destroys the effect at the end of the tick that finishes it, after its last events.
+    bool setAutoDestroy(VfxInstanceHandle h, bool enabled) noexcept;
     bool setPosition(VfxInstanceHandle h, const cyskalyr::DVec3& position);
     Status setParam(VfxInstanceHandle h, std::string_view name, cyskalyr::Vec4 value);
     [[nodiscard]] VfxSystem* system(VfxInstanceHandle h) noexcept;
@@ -162,6 +170,8 @@ private:
         std::unique_ptr<CpuFluidSim> fluid;
         std::size_t bytes = 0;
     };
+    static void updateFinished(Instance& inst) noexcept;
+    void remove(Instance& inst);
     void keepSimulators(Instance& inst);
     [[nodiscard]] Spare takeSpare(bool fluid, std::size_t bytes);
     void deliverEvents();
@@ -180,6 +190,7 @@ private:
     std::vector<Instance*> smallInstances_; // of the tick: stepped each on one thread
     std::vector<Spare> spares_; // the oldest first
     std::size_t spareBytes_ = 0;
+    std::size_t liveSimulators_ = 0; // `spares_` has room for them all: tick() may destroy effects
     bool ticking_ = false;
     bool queueGpu_ = false;
     cysokl::u64 tick_ = 0;

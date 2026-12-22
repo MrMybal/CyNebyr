@@ -112,4 +112,49 @@ u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, f3
     return spawnBetween<f32>(emitter, state, before, state.time, rateScale);
 }
 
+bool spawnTimelineOver(const VfxEmitter& emitter, const EmitterSpawnState& state) noexcept {
+    const bool bounded = emitter.duration > 0.0f;
+    if (state.finished) {
+        return true;
+    }
+    if (bounded && emitter.looping == 0) {
+        const f64 time = state.preciseTime != 0.0 ? state.preciseTime : static_cast<f64>(state.time);
+        if (time - static_cast<f64>(emitter.startDelay) >= static_cast<f64>(emitter.duration)) {
+            return true;
+        }
+    }
+    if (totalRate(emitter) > 0.0f) {
+        return false;
+    }
+    u32 burstIndex = 0;
+    for (const VfxModule& m : emitter.graph.modules()) {
+        const SpawnBurst* burst = std::get_if<SpawnBurst>(&m);
+        if (burst == nullptr) {
+            continue;
+        }
+        if (burstIndex >= EmitterSpawnState::kMaxBurstModules) {
+            break;
+        }
+        const u32 fired = state.burstsFired[burstIndex++];
+        const u32 cycles = burst->interval > 0.0f ? burst->cycles : 1u;
+        const bool again = (bounded && emitter.looping != 0) || cycles == 0 || fired < cycles;
+        if (burst->count != 0 && again) {
+            return false;
+        }
+    }
+    return true;
+}
+
+f32 longestLifetime(const VfxEmitter& emitter) noexcept {
+    f32 longest = 0.0f;
+    bool any = false;
+    for (const VfxModule& m : emitter.graph.modules()) {
+        if (const InitLifetime* life = std::get_if<InitLifetime>(&m)) {
+            longest = cyskalyr::max(longest, cyskalyr::max(life->min, life->max));
+            any = true;
+        }
+    }
+    return any ? longest : 1.0f; // what a particle gets without the module
+}
+
 } // namespace cynebyr

@@ -1083,4 +1083,189 @@ TEST_CASE("O2: the large arrays are shared by the copies, and separate once one 
     CHECK(u.size() == 5u && u[4].y == 1.0f);
 }
 
+// ---------------------------------------------------------------------------------------------
+// A1: nothing told that an effect was over, nor removed it.
+namespace {
+
+// The tick from which nothing is left to see for good, and the one isFinished() says so (0: never).
+struct Ending {
+    u32 lastSeen = 0;
+    u32 finished = 0;
+};
+
+Ending playToTheEnd(const VfxSystem& sys, u32 ticks, VfxWorldConfig cfg = {}) {
+    VfxWorld world(cfg);
+    const VfxInstanceHandle h = world.spawn(sys, {});
+    CHECK(h.valid() && !world.isFinished(h));
+    Ending end;
+    for (u32 t = 1; t <= ticks; ++t) {
+        world.tick(kDt);
+        for (u32 e = 0; e < sys.emitters().size(); ++e) {
+            const CpuParticleSim* sim = world.cpuSimulator(h, e);
+            end.lastSeen = sim != nullptr && sim->aliveCount() > 0 ? t : end.lastSeen;
+        }
+        if (world.isFinished(h) && end.finished == 0) {
+            end.finished = t;
+        }
+        CHECK(world.isFinished(h) == (end.finished != 0)); // for good
+    }
+    return end;
+}
+
+std::string text(const Ending& e) { return "seen until " + std::to_string(e.lastSeen) + ", finished at " + std::to_string(e.finished); }
+
+VfxSystem only(const VfxEmitter& e) {
+    VfxSystem sys("Only");
+    sys.addEmitter(e);
+    return sys;
+}
+
+VfxSystem makeShortRocket(bool childFirst) {
+    VfxSystem sys = makeRocketSystem(SimSpace::Local, SimSpace::Local, childFirst);
+    *sys.findEmitter("Sparks")->graph.find<InitLifetime>() = InitLifetime{0.2f, 0.4f};
+    return sys;
+}
+
+VfxSystem onGpu(VfxSystem sys) {
+    for (VfxEmitter& e : sys.emitters()) {
+        e.target = SimTarget::Gpu;
+    }
+    return sys;
+}
+
+} // namespace
+
+TEST_CASE("A1: an effect is finished once nothing can be born and nothing is left") {
+    VfxEmitter burst = makeBurstEmitter("Burst", 20, 0.5f);
+    VfxEmitter late = burst;
+    late.startDelay = 0.7f;
+    VfxEmitter repeated = burst;
+    *repeated.graph.find<SpawnBurst>() = SpawnBurst{0.1f, 5u, 0.4f, 4u};
+    VfxEmitter shortRate = burst;
+    shortRate.graph.find<SpawnBurst>()->count = 0;
+    shortRate.add(SpawnRate{50.0f});
+    shortRate.duration = 1.0f;
+    shortRate.looping = 0;
+    const std::pair<const char*, VfxSystem> cases[] = {{"burst", only(burst)},         {"late", only(late)},   {"repeated", only(repeated)},
+                                                       {"short rate", only(shortRate)}, {"rocket", makeShortRocket(false)}, {"child first", makeShortRocket(true)}};
+    for (const auto& [name, sys] : cases) {
+        const Ending cpu = playToTheEnd(sys, 600);
+        CHECK_MSG(cpu.lastSeen > 0 && cpu.finished > cpu.lastSeen && cpu.finished <= cpu.lastSeen + 3u, std::string(name) + ": " + text(cpu));
+        // Without reading the GPU back: when the last particle that may be there has lived its time.
+        const Ending gpu = playToTheEnd(onGpu(sys), 600);
+        CHECK_MSG(gpu.finished >= cpu.lastSeen && gpu.finished <= cpu.lastSeen + 120u, std::string(name) + " on the GPU: " + text(gpu));
+    }
+}
+
+TEST_CASE("A1: an effect that goes on is not finished") {
+    VfxEmitter fountain = makeBurstEmitter("Fountain", 1, 0.2f);
+    fountain.add(SpawnRate{30.0f});
+    VfxEmitter looping = makeBurstEmitter("Loop", 3, 0.2f);
+    looping.duration = 1.0f; // nothing to see for 0.8 s in every loop
+    looping.looping = 1;
+    VfxEmitter endless = makeBurstEmitter("Endless", 3, 0.2f);
+    *endless.graph.find<SpawnBurst>() = SpawnBurst{0.0f, 3u, 1.5f, 0u};
+    for (const VfxEmitter& e : {fountain, looping, endless}) {
+        CHECK_MSG(playToTheEnd(only(e), 400).finished == 0u, e.name);
+        CHECK_MSG(playToTheEnd(onGpu(only(e)), 400).finished == 0u, e.name);
+    }
+    // Paused by the distance: what is left of it plays when the camera comes back.
+    VfxWorld world;
+    const VfxInstanceHandle h = world.spawn(only(makeBurstEmitter("Burst", 20, 0.5f)), {});
+    VfxCamera camera;
+    int finished = 0;
+    for (int i = 1; i <= 120; ++i) {
+        camera.position = {i <= 10 || i > 60 ? 0.0 : 1.0e6, 0.0, 0.0};
+        world.setCamera(camera);
+        world.tick(kDt);
+        finished = finished == 0 && world.isFinished(h) ? i : finished;
+    }
+    CHECK_MSG(finished >= 80 && finished <= 84, std::to_string(finished)); // 0.5 s and the 50 ticks away
+    // A rate set to 0 in game ends the effect.
+    VfxSystem sys = only(fountain);
+    sys.exposeParam("Rate", {30.0f, 0.0f, 0.0f, 0.0f});
+    sys.bindParam("Rate", "Fountain", static_cast<u32>(fountain.graph.size()) - 1u, "rate");
+    const VfxInstanceHandle f = world.spawn(sys, {});
+    world.setCamera({});
+    for (int i = 0; i < 60; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(!world.isFinished(f));
+    CHECK(world.setParam(f, "Rate", {}).isOk());
+    for (int i = 0; i < 20; ++i) {
+        world.tick(kDt);
+    }
+    CHECK(world.isFinished(f));
+}
+
+TEST_CASE("A1: a fluid ends once its sources are off and its smoke gone") {
+    for (const SimTarget target : {SimTarget::Cpu, SimTarget::Gpu}) {
+        VfxSystem sys("Smoke");
+        FluidGridDesc fd = cyntest::makeSmokeAndFireSystem(target, 8).fluids()[0];
+        fd.densityDissipation = fd.temperatureDissipation = fd.fuelDissipation = 4.0f;
+        sys.addFluid(fd);
+        VfxWorld world;
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        for (int i = 0; i < 120; ++i) {
+            world.tick(kDt);
+        }
+        CHECK(!world.isFinished(h));
+        for (FluidSource& s : world.system(h)->fluids()[0].sources) {
+            s.enabled = 0;
+        }
+        for (int i = 0; i < 60; ++i) {
+            world.tick(kDt);
+        }
+        CHECK(!world.isFinished(h));
+        for (int i = 0; i < 60; ++i) { // a thousandth is left after 1.8 s
+            world.tick(kDt);
+        }
+        CHECK(world.isFinished(h));
+        if (const CpuFluidSim* sim = world.cpuFluid(h, 0)) {
+            f32 most = 0.0f;
+            for (const Vec4& s : sim->scalars()) {
+                most = std::max(most, s.x);
+            }
+            CHECK_MSG(most < 0.01f, std::to_string(most));
+        }
+    }
+}
+
+TEST_CASE("A1: a finished effect goes away by itself when asked") {
+    CallbackSink sink;
+    u32 events = 0;
+    sink.fn = [&](std::span<const VfxEvent> e) { events += static_cast<u32>(e.size()); };
+    VfxWorldConfig cfg;
+    cfg.events = &sink;
+    const VfxSystem sys = makeShortRocket(false);
+    auto count = [&](bool automatic) {
+        events = 0;
+        cfg.autoDestroy = automatic;
+        VfxWorld world(cfg);
+        VfxInstanceHandle h[8]{};
+        for (VfxInstanceHandle& one : h) {
+            one = world.spawn(sys, {});
+        }
+        CHECK(world.setAutoDestroy(h[3], !automatic));
+        for (int i = 0; i < 600; ++i) {
+            const cyntest::AllocCount allocations;
+            world.tick(kDt);
+            CHECK_MSG(allocations.count() == 0u, std::to_string(i) + ": " + std::to_string(allocations.count()));
+        }
+        for (u32 i = 0; i < 8; ++i) {
+            const bool kept = (i == 3) == automatic;
+            CHECK((world.system(h[i]) != nullptr) == kept);
+            CHECK(world.isFinished(h[i])); // or gone
+            CHECK(world.destroy(h[i]) == kept);
+        }
+        world.tick(kDt);
+        CHECK(world.stats().instances == 0u);
+        return events;
+    };
+    const u32 kept = count(false);
+    CHECK(kept > 0u);
+    CHECK_MSG(count(true) == kept, std::to_string(kept)); // no event lost
+    CHECK(!VfxWorld().setAutoDestroy({}, true));
+}
+
 CYN_TEST_MAIN("cynebyr_world")

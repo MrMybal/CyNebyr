@@ -140,6 +140,12 @@ ces notes ne constituent pas un inventaire de chaque bug.
   64^3   5,3 -> 0,14 ms, fumée et feu 3,9 -> 0,5 ms ; un champ 64^3 coûtait aussi 3 ms à chaque
   image, contre 0,13 ms.   Nouvelles statistiques `createdBuffers` et `spareBytes` ; `packParams()`
   sans les gros tableaux.
+- `VfxWorld::isFinished(handle)` : plus rien ne peut naître et il ne reste rien de l'effet, ni
+  particule ni fumée (A1).   `setAutoDestroy(handle, true)`, ou `VfxWorldConfig::autoDestroy` pour
+  tous, le retire à la fin du tick qui le   termine, après ses derniers événements. Sur la carte,
+  sans rien relire : quand les dernières particules possibles ont   vécu leur durée. Un effet en
+  boucle finit quand ses cadences passent à 0 ; un effet en pause à cause de la distance   n'est pas
+  fini. Nouveau dans `VfxEmitter.h` : `spawnTimelineOver()`, `longestLifetime()`.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

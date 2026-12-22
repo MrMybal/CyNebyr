@@ -982,6 +982,38 @@ TEST_CASE("O3: effects share their vector field on the GPU until one of them cha
     CHECK(play(2) == 0u);
 }
 
+TEST_CASE("A1: no particle is left on the GPU when an effect is finished") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    VfxEmitter once = makeStillSystem(20).emitters()[0];
+    once.graph.find<InitLifetime>()->min = 0.3f;
+    once.graph.find<InitLifetime>()->max = 0.8f;
+    VfxSystem sys("Once");
+    sys.addEmitter(once);
+    for (const u32 stall : {0u, 30u}) { // ticks without a frame: steps are given up, and the particles wait
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        u32 alive = 0;
+        u32 ticks = 0;
+        for (; ticks < 300 && !world.isFinished(h); ++ticks) {
+            world.tick(kDt);
+            if (ticks < 20 || ticks >= 20 + stall) {
+                CHECK(host.frame(ext, kEye).isOk());
+                alive = aliveOnGpu(ext, h);
+                CHECK(ticks > 15 || alive == 20u);
+            }
+        }
+        CHECK_MSG(alive == 0u, std::to_string(alive));
+        const u32 expected = 50u + (stall > 8u ? stall - 8u : 0u);
+        CHECK_MSG(ticks >= expected - 3u && ticks <= expected + 4u, std::to_string(ticks) + " for " + std::to_string(expected));
+        CHECK(world.destroy(h));
+    }
+}
+
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }
 
 CYN_TEST_MAIN("cynebyr_cyveyl_effects")

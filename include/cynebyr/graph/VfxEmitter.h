@@ -89,4 +89,10 @@ inline void advanceClock(cysokl::f32& time, cysokl::f64& preciseTime, cysokl::f3
 [[nodiscard]] cysokl::u32 advanceSpawnTimeline(const VfxEmitter& emitter, EmitterSpawnState& state, cysokl::f32 dt,
                                        cysokl::f32 rateScale) noexcept;
 
+// Nothing more will come from the rates and the bursts, as they are now (a rate of 0 brings nothing). The events
+// of a parent (SpawnFromEvents) are another matter.
+[[nodiscard]] bool spawnTimelineOver(const VfxEmitter& emitter, const EmitterSpawnState& state) noexcept;
+// No particle of the emitter lives longer (s).
+[[nodiscard]] cysokl::f32 longestLifetime(const VfxEmitter& emitter) noexcept;
+
 } // namespace cynebyr
