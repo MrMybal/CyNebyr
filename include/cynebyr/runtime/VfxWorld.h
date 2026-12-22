@@ -103,6 +103,9 @@ public:
     // May rebase the floating origin (WorldSpace particles are shifted at the next tick).
     void setCamera(const VfxCamera& camera);
     void rebaseOrigin(const cyskalyr::DVec3& newOrigin);
+    // Steps every effect, then delivers their events to VfxWorldConfig::events, on this thread, in the order
+    // of the instances and of their emitters. The sink may spawn, destroy, move... any effect: a new one
+    // starts at the next tick, a destroyed one delivers nothing more. tick() itself is ignored there.
     void tick(cysokl::f32 dt);
 
     [[nodiscard]] const VfxWorldConfig& config() const noexcept { return config_; }
@@ -124,6 +127,7 @@ private:
     struct Instance;
     [[nodiscard]] Instance* find(VfxInstanceHandle h) noexcept;
     [[nodiscard]] const Instance* find(VfxInstanceHandle h) const noexcept;
+    void deliverEvents();
     void tickEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
 
     VfxWorldConfig config_;
@@ -133,6 +137,7 @@ private:
     std::vector<GpuEmitterFrame> gpuFrames_;
     std::vector<GpuFluidFrame> gpuFluidFrames_;
     std::vector<VfxEvent> eventStaging_;
+    bool ticking_ = false;
     VfxWorldStats stats_{};
 };
 

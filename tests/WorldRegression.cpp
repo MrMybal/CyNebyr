@@ -1,11 +1,14 @@
 // VfxWorld as a game drives it: effects from files, callbacks during tick, sub-emitters, floating
 // origin, lifetime of the instances. Each case names the defect it guards against (B1, B2...).
 
+#include "AllocCounter.h"
 #include "TestHarness.h"
 #include "TestScenes.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 
 using namespace cynebyr;
 using cyntest::makeSparksEmitter;
@@ -158,6 +161,129 @@ TEST_CASE("B1: every setting that sizes a buffer or a loop has a maximum") {
     e.add(EmitEventOnDeath{0x80000000u});
     e.add(EmitEventOnSpawn{0x80000000u});
     CHECK(eventBufferCapacity(e) == 0xFFFFFFFFu);
+}
+
+// ---------------------------------------------------------------------------------------------
+// B2: a game spawns and destroys effects from the event callback.
+namespace {
+
+class CallbackSink final : public IVfxEventSink {
+public:
+    std::function<void(std::span<const VfxEvent>)> fn;
+    void onVfxEvents(std::span<const VfxEvent> events) override { fn(events); }
+};
+
+// `count` particles that all die in the first steps, one event each.
+VfxSystem makeDyingSystem(u32 count, u32 maxEvents) {
+    VfxSystem sys("Dying");
+    VfxEmitter e = makeBurstEmitter("Dying", count, 0.01f, count);
+    e.add(EmitEventOnDeath{maxEvents});
+    sys.addEmitter(e);
+    return sys;
+}
+
+bool sameEvents(std::span<const VfxEvent> a, const std::vector<VfxEvent>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const VfxEvent& x, const VfxEvent& y) {
+        return x.particleId == y.particleId && x.instance == y.instance && x.tick == y.tick;
+    });
+}
+
+} // namespace
+
+TEST_CASE("B2: spawning from the event callback keeps the events being read") {
+    CallbackSink sink;
+    VfxWorldConfig cfg;
+    cfg.events = &sink;
+    VfxWorld world(cfg);
+    const VfxInstanceHandle first = world.spawn(makeDyingSystem(10, 16), {});
+    const VfxInstanceHandle second = world.spawn(makeDyingSystem(12, 16), {});
+    std::vector<VfxInstanceHandle> explosions;
+    u32 received = 0;
+    std::vector<u32> order;
+    sink.fn = [&](std::span<const VfxEvent> events) {
+        const std::vector<VfxEvent> before(events.begin(), events.end());
+        cyntest::gWatchedReleased = false;
+        cyntest::gWatched = events.data();
+        // Each needs more events than the world ever held: its buffers grow, and so does its list.
+        for (u32 i = 0; i < 40; ++i) {
+            explosions.push_back(world.spawn(makeDyingSystem(8, 4096u << (explosions.size() % 4)), {1.0, 2.0, 3.0}));
+        }
+        cyntest::gWatched = nullptr;
+        CHECK(!cyntest::gWatchedReleased.load());
+        if (!cyntest::gWatchedReleased.load()) {
+            CHECK(sameEvents(events, before));
+        }
+        received += static_cast<u32>(before.size());
+        order.push_back(before.front().instance);
+    };
+    world.tick(kDt);
+    CHECK(received == 0u && world.stats().instances == 2u);
+    world.tick(kDt);
+    CHECK_MSG(received == 22u, std::to_string(received));
+    CHECK((order == std::vector<u32>{first.value, second.value}));
+    CHECK(explosions.size() == 80u);
+    CHECK(std::all_of(explosions.begin(), explosions.end(), [](VfxInstanceHandle h) { return h.valid(); }));
+
+    // The new effects start at the next tick, all of them at their first step.
+    sink.fn = [&](std::span<const VfxEvent> events) { received += static_cast<u32>(events.size()); };
+    world.tick(kDt);
+    CHECK(world.stats().instances == 82u);
+    CHECK(world.cpuSimulator(explosions.front(), 0)->aliveCount() == 8u);
+    CHECK(world.emitterInfo(explosions.back(), 0).tick == 1u);
+    received = 0;
+    world.tick(kDt);
+    CHECK_MSG(received == 80u * 8u, std::to_string(received));
+}
+
+TEST_CASE("B2: destroying from the event callback, its own effect included") {
+    CallbackSink sink;
+    VfxWorldConfig cfg;
+    cfg.events = &sink;
+    VfxWorld world(cfg);
+    VfxSystem two = makeDyingSystem(10, 16);
+    VfxEmitter other = makeBurstEmitter("Other", 5, 0.01f);
+    other.add(EmitEventOnDeath{16u});
+    two.addEmitter(other);
+    std::vector<VfxInstanceHandle> handles;
+    for (u32 i = 0; i < 4; ++i) {
+        handles.push_back(world.spawn(two, {}));
+    }
+    u32 calls = 0;
+    sink.fn = [&](std::span<const VfxEvent> events) {
+        ++calls;
+        CHECK(events.size() == 10u);
+        CHECK(world.destroy({events.front().instance}));
+        if (calls == 1) {
+            CHECK(world.destroy(handles[3]));
+            CHECK(world.spawn(two, {}).valid()); // takes a freed place, without events yet
+        }
+        CHECK(events.front().particleId < 10u);
+    };
+    world.tick(kDt);
+    world.tick(kDt);
+    CHECK_MSG(calls == 3u, std::to_string(calls)); // nothing more from a destroyed effect
+    sink.fn = [&](std::span<const VfxEvent>) { ++calls; };
+    world.tick(kDt);
+    CHECK(world.stats().instances == 1u);
+}
+
+TEST_CASE("B2: events are delivered without allocating") {
+    CallbackSink sink;
+    VfxWorldConfig cfg;
+    cfg.events = &sink;
+    VfxWorld world(cfg);
+    for (u32 i = 0; i < 8; ++i) {
+        CHECK(world.spawn(makeDyingSystem(10, 16), {}).valid());
+    }
+    u32 received = 0;
+    sink.fn = [&](std::span<const VfxEvent> events) { received += static_cast<u32>(events.size()); };
+    cyntest::gAllocs = 0;
+    cyntest::gCountAllocs = true;
+    world.tick(kDt);
+    world.tick(kDt);
+    cyntest::gCountAllocs = false;
+    CHECK_MSG(cyntest::gAllocs.load() == 0u, std::to_string(cyntest::gAllocs.load()));
+    CHECK(received == 80u);
 }
 
 CYN_TEST_MAIN("cynebyr_world")

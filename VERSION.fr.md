@@ -34,6 +34,10 @@ ces notes ne constituent pas un inventaire de chaque bug.
   `validateSystem` signale une erreur ; son nouveau `Status*` facultatif dit pourquoi. Ces effets
   étaient créés auparavant. `FluidGridDesc::cellCount` et `eventBufferCapacity` s'arrêtent à
   0xFFFFFFFF au lieu de déborder.
+- **Événements (B2)** : `VfxWorld::tick` livre les événements d'un effet une fois que tous les
+  effets ont avancé, et non plus au milieu de la simulation, dans le même ordre.
+  `IVfxEventSink::onVfxEvents` peut créer, détruire ou déplacer des effets : un nouvel effet
+  commence au `tick` suivant, un effet détruit ne livre plus rien, `tick` lui-même est ignoré.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

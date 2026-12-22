@@ -28,6 +28,10 @@ a bug-by-bug inventory.
   `validateSystem` reports an error; its new optional `Status*` says why. Such effects used to
   spawn. `FluidGridDesc::cellCount` and `eventBufferCapacity` stop at 0xFFFFFFFF instead of
   wrapping.
+- **Events (B2)**: `VfxWorld::tick` delivers the events of an effect once every effect has stepped,
+  no longer in the middle of the simulation, in the same order. `IVfxEventSink::onVfxEvents` may
+  spawn, destroy or move effects: a new one starts at the next tick, a destroyed one delivers
+  nothing more, `tick` itself is ignored.
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

@@ -20,6 +20,7 @@ struct VfxWorld::EmitterRuntime {
     EmitterSpawnState spawn{};
     CpuParticleSim sim{};
     bool cpu = false;
+    bool stepped = false; // simulated by the tick in progress (not culled, paused...)
     Vec3 pendingShift{};
     f32 lowRateAccum = 0.0f;
     EmitterRuntimeInfo info{};
@@ -274,8 +275,50 @@ const CpuFluidSim* VfxWorld::cpuFluid(VfxInstanceHandle h, u32 fluidIndex) const
     return inst->fluids[fluidIndex].get();
 }
 
+// After every emitter stepped, so that the sink sees a finished tick and may do anything to the world:
+// spawn() then moves neither the events being read (staged apart) nor the instances being simulated.
+void VfxWorld::deliverEvents() {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.deliverEvents");
+    const std::size_t instanceCount = instances_.size(); // those spawned meanwhile have no event yet
+    for (std::size_t slot = 0; slot < instanceCount; ++slot) {
+        const VfxInstanceHandle handle = instances_[slot]->handle;
+        for (u32 i = 0;; ++i) {
+            const Instance* inst = find(handle); // gone once the sink destroyed it
+            if (inst == nullptr || i >= inst->emitters.size()) {
+                break;
+            }
+            const EmitterRuntime& rt = inst->emitters[i];
+            if (!rt.cpu || !rt.stepped || rt.sim.frameEvents().empty()) {
+                continue;
+            }
+            std::vector<VfxEvent> staged = std::move(eventStaging_); // spawn() may grow the member
+            staged.clear();
+            for (const VfxEvent& ev : rt.sim.frameEvents()) {
+                if (staged.size() == staged.capacity()) {
+                    break; // never allocate in tick
+                }
+                VfxEvent out = ev;
+                out.instance = handle.value;
+                out.system = inst->system.id();
+                out.worldPosition = cyskalyr::toWorld(ev.position, rt.info.simOrigin);
+                staged.push_back(out);
+            }
+            stats_.eventsForwarded += static_cast<u32>(staged.size());
+            config_.events->onVfxEvents(staged);
+            if (staged.capacity() >= eventStaging_.capacity()) {
+                eventStaging_ = std::move(staged);
+            }
+        }
+    }
+}
+
 void VfxWorld::tick(f32 dt) {
     CYN_TRACE_SCOPE("CyNebyr.VfxWorld.tick");
+    if (ticking_) { // from the event sink
+        CYN_TRACE_LOG(Error, "CyNebyr.World", "tick() called from the event sink: ignored");
+        return;
+    }
+    ticking_ = true;
     gpuFrames_.clear();
     gpuFluidFrames_.clear();
     const u32 prevCpuAlive = stats_.cpuAlive;
@@ -333,9 +376,14 @@ void VfxWorld::tick(f32 dt) {
             inst->fluidTime[f] += dt;
         }
         for (u32 i = 0; i < inst->emitters.size(); ++i) {
+            inst->emitters[i].stepped = false;
             tickEmitter(*inst, i, dt, cpuScale, gpuScale);
         }
     }
+    if (config_.events != nullptr) {
+        deliverEvents();
+    }
+    ticking_ = false;
     CYN_TRACE_COUNTER_SET(traceWorldAlive, stats_.cpuAlive);
     CYN_TRACE_COUNTER_SET(traceWorldInstances, stats_.instances);
     CYN_TRACE_COUNTER_SET(traceWorldCulled, stats_.culledEmitters);
@@ -420,26 +468,8 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
             ctx.parentEvents = inst.emitters[static_cast<u32>(rt.parentIndex)].sim.frameEvents();
         }
         rt.sim.step(ctx);
+        rt.stepped = true;
         stats_.cpuAlive += rt.sim.aliveCount();
-
-        if (config_.events != nullptr) {
-            const std::span<const VfxEvent> evs = rt.sim.frameEvents();
-            if (!evs.empty()) {
-                eventStaging_.clear();
-                for (const VfxEvent& ev : evs) {
-                    if (eventStaging_.size() == eventStaging_.capacity()) {
-                        break; // never allocate in tick
-                    }
-                    VfxEvent out = ev;
-                    out.instance = inst.handle.value;
-                    out.system = inst.system.id();
-                    out.worldPosition = cyskalyr::toWorld(ev.position, info.simOrigin);
-                    eventStaging_.push_back(out);
-                }
-                config_.events->onVfxEvents(eventStaging_);
-                stats_.eventsForwarded += static_cast<u32>(eventStaging_.size());
-            }
-        }
     } else {
         ++stats_.gpuEmitters;
         if (gpuFrames_.size() == gpuFrames_.capacity()) {

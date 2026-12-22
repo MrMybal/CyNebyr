@@ -5,12 +5,7 @@
 //  * events (spawn / death / collision, budgets), IVfxPhysicsCollision hook, SpawnFromEvents
 //  * Floating Origin at 10^8 km, LOD / culling / budgets, ribbons, hot reload, readback ring
 
-// This suite replaces the global operator new / delete with malloc / free to count allocations:
-// GCC then sees free() on what it takes for a built-in new (-Wmismatched-new-delete), a false positive.
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-#endif
-
+#include "AllocCounter.h"
 #include "TestHarness.h"
 #include "TestScenes.h"
 #include "../src/core/Prelude.h"
@@ -21,57 +16,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <new>
 
 using namespace cynebyr;
 
-// ---- Global allocation counter (replaces operator new for the whole test executable) ---------
-namespace {
-std::atomic<bool> gCountAllocs{false};
-std::atomic<u64> gAllocs{0};
-} // namespace
-
-void* operator new(std::size_t n) {
-    if (gCountAllocs.load(std::memory_order_relaxed)) {
-        gAllocs.fetch_add(1, std::memory_order_relaxed);
-    }
-    if (void* p = std::malloc(n == 0 ? 1 : n)) {
-        return p;
-    }
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t n) { return operator new(n); }
-void* operator new(std::size_t n, std::align_val_t a) {
-    if (gCountAllocs.load(std::memory_order_relaxed)) {
-        gAllocs.fetch_add(1, std::memory_order_relaxed);
-    }
-    const std::size_t al = static_cast<std::size_t>(a);
-#if defined(_MSC_VER)
-    if (void* p = _aligned_malloc(n == 0 ? al : n, al)) {
-        return p;
-    }
-#else
-    if (void* p = std::aligned_alloc(al, (n + al - 1) / al * al)) {
-        return p;
-    }
-#endif
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t n, std::align_val_t a) { return operator new(n, a); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
-void operator delete(void* p, std::align_val_t) noexcept {
-#if defined(_MSC_VER)
-    _aligned_free(p);
-#else
-    std::free(p);
-#endif
-}
-void operator delete[](void* p, std::align_val_t a) noexcept { operator delete(p, a); }
-void operator delete(void* p, std::size_t, std::align_val_t a) noexcept { operator delete(p, a); }
-void operator delete[](void* p, std::size_t, std::align_val_t a) noexcept { operator delete(p, a); }
+using cyntest::gAllocs;
+using cyntest::gCountAllocs;
 
 namespace {
 

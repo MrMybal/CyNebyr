@@ -3,6 +3,7 @@
 // IVfxEventSink: agnostic gameplay / audio event interface (future CyPhonyr audio, CyOrbe ECS).
 // Events are batched per emitter step and delivered on the thread that called step()/tick(),
 // never from worker threads, in a deterministic order.
+// From VfxWorld they come after the whole tick: the sink may spawn, destroy or move effects.
 
 #include "cynebyr/core/Hash.h"
 #include "cynebyr/core/Types.h"
