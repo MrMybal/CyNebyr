@@ -103,7 +103,8 @@ int main(int argc, char** argv) {
         for (const ShaderBinding& b : g.bindings) {
             std::printf("  binding %2u : %s\n", b.binding, b.name.c_str());
         }
-        const std::filesystem::path src = out / (e.name + (bindless ? ".bindless" : "") + ".slang");
+        const std::string stem = "emitter" + std::to_string(i); // a name read from a file is no file name
+        const std::filesystem::path src = out / (stem + (bindless ? ".bindless" : "") + ".slang");
         std::ofstream(src) << g.source;
         std::printf("  source -> %s\n", src.string().c_str());
         for (const ShaderEntryPoint& ep : g.entryPoints) {
@@ -114,7 +115,7 @@ int main(int argc, char** argv) {
             inv.source = src;
             inv.entryPoint = ep.name;
             inv.stage = ep.stage;
-            inv.output = out / (e.name + "." + ep.name + ".spv");
+            inv.output = out / (stem + "." + ep.name + ".spv");
             inv.includeDirs = {CYNEBYR_SHADERS_DIR, CYNEBYR_SHARED_INCLUDE_DIR};
             inv.capabilities = g.capabilities;
             const Status cs = compileWithSlangc(inv);

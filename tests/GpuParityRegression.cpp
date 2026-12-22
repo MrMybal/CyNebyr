@@ -431,6 +431,30 @@ TEST_CASE("GPU->GPU events of a paused parent are read once") {
     CHECK_MSG(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL] == 300u, std::to_string(counters[gpu::CYN_COUNTER_SPAWNED_TOTAL]));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B11: the name of the emitter was part of the file names and of the command line of the compiler.
+TEST_CASE("B11: any emitter name gives shaders in the cache directory") {
+    if (!gpuReady()) {
+        return;
+    }
+    VfxEmitter e = cyntest::makeSparksEmitter(500, SimTarget::Gpu);
+    e.name = "../../up $(echo x) %TEMP% \"q\"\n#error injected";
+    SlangToolchain tc = toolchain();
+    tc.cacheDir /= "b11";
+    std::error_code ec;
+    std::filesystem::remove_all(tc.cacheDir, ec); // of the previous run of this test
+    GpuEmitterSimulation sim;
+    const Status s = sim.initialize(runner(), e, nullptr, 0, tc);
+    CHECK_MSG(s.isOk(), s.message());
+    u32 files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(tc.cacheDir, ec)) {
+        const std::string name = entry.path().filename().string();
+        CHECK_MSG(name.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._") == std::string::npos, name);
+        ++files;
+    }
+    CHECK_MSG(files >= 6u, std::to_string(files));
+}
+
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {
     if (!gpuReady()) {
         return;

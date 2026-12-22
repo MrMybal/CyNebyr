@@ -87,6 +87,7 @@ endfunction()
 add_library(CyNebyrCore STATIC
     src/core/Cpu.cpp
     src/core/JobSystem.cpp
+    src/core/System.cpp
     src/graph/CurvesAndNoise.cpp
     src/graph/VfxModules.cpp
     src/graph/VfxEmitter.cpp

@@ -87,6 +87,14 @@ ces notes ne constituent pas un inventaire de chaque bug.
   venaient, parfois à cause d'un triangle caché. Position au contact comme côté processeur : la
   sphère est posée sur la surface selon cette normale. Les shaders générés sont à recompiler
   (l'extension le fait). (B10)
+- Le nom d'un émetteur n'arrive plus dans la ligne de commande de slangc, ni dans les noms de
+  fichiers des caches de shaders, ni dans la source générée : un nom lu dans un fichier d'effet
+  pouvait lancer une commande, écrire hors du cache ou casser le shader. `compileWithSlangc` lance
+  le compilateur sans passer par l'interpréteur de commandes (les arguments sont transmis tels
+  quels) et met sa sortie en place en une seule fois : deux processus peuvent partager un cache. Les
+  shaders en cache portent le hash de leur source et de la bibliothèque de shaders (nouvelle
+  fonction `shaderLibraryDigest`), des émetteurs identiques de noms différents les partagent ; les
+  anciens fichiers du cache ne sont plus lus et peuvent être supprimés. (B11)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

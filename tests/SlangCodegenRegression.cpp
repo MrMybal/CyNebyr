@@ -353,4 +353,54 @@ TEST_CASE("slangc: Slang side of the C++ <-> Slang layout contract") {
     CHECK(has(13, gpu::CYN_BINDING_COUNT));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B11: the name of an emitter was part of a command line given to the shell, of file names and of the
+// generated source: a name read from an effect file could run a command.
+TEST_CASE("B11: slangc is started without a shell") {
+    if (!kHaveSlangc) {
+        return;
+    }
+    // Everything a file name may hold and a shell would interpret.
+    const std::filesystem::path dir = outDir() / "%TEMP% & $(echo x) ^ 'q' `y` ; #";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path source = dir / "a b.slang";
+    {
+        std::ofstream f(source);
+        f << "[[vk::binding(0, 0)]] RWStructuredBuffer<uint> gOut;\n"
+             "[shader(\"compute\")]\n[numthreads(1, 1, 1)]\nvoid csMain() { gOut[0] = CYN_VALUE; }\n";
+    }
+    SlangcInvocation inv;
+    inv.slangc = kSlangc;
+    inv.source = source;
+    inv.entryPoint = "csMain";
+    inv.output = dir / "a b.spv";
+    inv.includeDirs = {dir};
+    inv.defines = {"CYN_VALUE=(1u + 2u)", "CYN_TEXT=\"a \\\"b\\\" c\\\\\""};
+    std::string log;
+    const Status s = compileWithSlangc(inv, &log);
+    CHECK_MSG(s.isOk(), s.message());
+    CHECK(isSpirv(inv.output));
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) { // no temporary file left
+        CHECK_MSG(entry.path() == inv.source || entry.path() == inv.output, entry.path().filename().string());
+    }
+    // An error still comes back with what the compiler said, and leaves no output.
+    inv.defines = {"CYN_VALUE=unknown_name"};
+    const Status refused = compileWithSlangc(inv, &log);
+    CHECK(!refused.isOk() && contains(refused.message(), "unknown_name") && contains(log, "unknown_name"));
+    CHECK(!std::filesystem::exists(inv.output));
+}
+
+TEST_CASE("B11: the generated source does not depend on the name of the emitter") {
+    VfxEmitter e = cyntest::makeSparksEmitter(1000, SimTarget::Gpu);
+    GeneratedEmitterShader plain;
+    GeneratedEmitterShader hostile;
+    CHECK(SlangCodegen().generate(e, nullptr, 0, plain).isOk());
+    e.name = "x\n#error injected\\";
+    CHECK(SlangCodegen().generate(e, nullptr, 0, hostile).isOk());
+    CHECK(!contains(hostile.source, "injected"));
+    CHECK(hostile.source == plain.source);
+    CHECK(hostile.emitterName == e.name);
+}
+
 CYN_TEST_MAIN("cynebyr_slang_codegen")

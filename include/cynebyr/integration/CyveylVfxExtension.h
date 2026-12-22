@@ -95,7 +95,7 @@ private:
                                  std::vector<Upload>& out, cysokl::u64 targetOffset = 0);
     static void recordUploads(::cyveyl::rhi::CommandList& cmd, const std::vector<Upload>& uploads);
     // The program of a shader source, compiled the first time. nullptr with `status` when it is refused.
-    Program* program(const std::string& stem, const std::string& source, const std::vector<std::string>& entries, bool sprite,
+    Program* program(const std::string& kind, const std::string& source, const std::vector<std::string>& entries, bool sprite,
                      const std::vector<std::string>& capabilities, ::cyveyl::Status& status);
     ::cyveyl::rhi::PipelineHandle spritePipeline(Program& p, ::cyveyl::rhi::Format format);
     // The state of an effect, created at its first step; nullptr when that failed.

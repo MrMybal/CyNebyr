@@ -77,6 +77,13 @@ a bug-by-bug inventory.
   they meet, and on the nearest one: particles used to go back where they came from, sometimes from
   a hidden triangle. Contact position as on the CPU: the sphere is put on the surface along that
   normal. Generated shaders have to be compiled again (done by the extension). (B10)
+- The name of an emitter no longer reaches the command line of slangc, the file names of the shader
+  caches nor the generated source: a name read from an effect file could run a command, write
+  outside the cache or break the shader. `compileWithSlangc` starts the compiler without a shell
+  (arguments are passed as they are) and puts its output in place in one step, so that two processes
+  can share a cache. Cached shaders are named by a hash of their source and of the shader library
+  (new `shaderLibraryDigest`), identical emitters with different names share them; old cache files
+  are no longer read and can be deleted. (B11)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

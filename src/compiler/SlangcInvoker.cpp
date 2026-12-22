@@ -4,19 +4,48 @@
 
 #include "cynebyr/compiler/SlangCodegen.h"
 #include "../core/Prelude.h"
+#include "../core/System.h"
 
-#include <cstdio>
-#include <cstdlib>
+#include <cysokl/hash/Hash.h>
+
+#include <algorithm>
 #include <fstream>
-#include <sstream>
+#include <iterator>
+#include <map>
+#include <mutex>
 #include <system_error>
 
 namespace cynebyr {
-namespace {
 
-std::string quote(const std::string& s) { return "\"" + s + "\""; }
-
-} // namespace
+u64 shaderLibraryDigest(const std::vector<std::filesystem::path>& includeDirs) {
+    static std::mutex mutex;
+    static std::map<std::vector<std::filesystem::path>, u64> known;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (const auto it = known.find(includeDirs); it != known.end()) {
+        return it->second;
+    }
+    std::vector<std::filesystem::path> files;
+    for (const std::filesystem::path& dir : includeDirs) {
+        std::error_code ec;
+        for (auto it = std::filesystem::recursive_directory_iterator(dir / "cynebyr", ec);
+             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            const std::filesystem::path& p = it->path();
+            const bool shared = p.extension() == ".h" && p.parent_path().filename() == "shared";
+            if (it->is_regular_file(ec) && (p.extension() == ".slang" || shared)) {
+                files.push_back(p);
+            }
+        }
+    }
+    std::sort(files.begin(), files.end());
+    u64 h = cysokl::kFnv1a64Offset;
+    for (const std::filesystem::path& p : files) {
+        std::ifstream f(p, std::ios::binary);
+        const std::string text = utf8(p.filename()) + "\n" + std::string(std::istreambuf_iterator<char>(f), {});
+        h = cysokl::fnv1a64(text.data(), text.size(), h);
+    }
+    known.emplace(includeDirs, h);
+    return h;
+}
 
 std::vector<std::string> defaultSlangcArguments() {
     return {"-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly", "-fvk-use-entrypoint-name",
@@ -40,50 +69,43 @@ Status compileWithSlangc(const SlangcInvocation& inv, std::string* log) {
         return Status::error(StatusCode::NotFound, "slangc executable not found");
     }
     if (!std::filesystem::exists(inv.source, ec)) {
-        return Status::error(StatusCode::NotFound, "Slang source not found: " + inv.source.string());
+        return Status::error(StatusCode::NotFound, "Slang source not found: " + utf8(inv.source));
     }
     if (inv.output.has_parent_path()) {
         std::filesystem::create_directories(inv.output.parent_path(), ec);
     }
     std::filesystem::remove(inv.output, ec); // never mistake a stale output for success
-    const std::filesystem::path logPath = inv.output.string() + ".log";
 
-    std::string cmd = quote(inv.slangc.string()) + " " + quote(inv.source.string());
+    std::vector<std::filesystem::path> args{inv.source};
     for (const std::string& a : inv.overrideArguments.empty() ? defaultSlangcArguments() : inv.overrideArguments) {
-        cmd += " " + a;
+        args.emplace_back(a);
     }
-    cmd += " -entry " + inv.entryPoint + " -stage " + std::string(toString(inv.stage));
+    args.insert(args.end(), {"-entry", inv.entryPoint, "-stage", std::string(toString(inv.stage))});
     for (const std::string& c : inv.capabilities) {
-        cmd += " -capability " + c;
+        args.insert(args.end(), {"-capability", c});
     }
-    for (const auto& dir : inv.includeDirs) {
-        cmd += " -I " + quote(dir.string());
+    for (const std::filesystem::path& dir : inv.includeDirs) {
+        args.insert(args.end(), {"-I", dir});
     }
     for (const std::string& d : inv.defines) {
-        cmd += " -D" + d;
+        args.emplace_back("-D" + d);
     }
-    cmd += " -o " + quote(inv.output.string());
-    cmd += " > " + quote(logPath.string()) + " 2>&1";
-#if defined(_WIN32)
-    // cmd.exe strips the outer quotes of the whole line.
-    cmd = "\"" + cmd + "\"";
-#endif
-    const int rc = std::system(cmd.c_str());
+    // Written aside: another process may be compiling the same shader into the same cache.
+    const std::filesystem::path output = temporaryName(inv.output);
+    args.insert(args.end(), {"-o", output});
+    const ProcessResult result = runProcess(inv.slangc, args);
 
-    std::string text;
-    {
-        std::ifstream f(logPath);
-        std::stringstream ss;
-        ss << f.rdbuf();
-        text = ss.str();
-    }
-    std::filesystem::remove(logPath, ec);
     if (log != nullptr) {
-        *log = text;
+        *log = result.output;
     }
-    if (rc != 0 || !std::filesystem::exists(inv.output, ec)) {
+    if (result.exitCode != 0 || !std::filesystem::exists(output, ec)) {
+        std::filesystem::remove(output, ec);
         CYN_TRACE_LOG(Error, "CyNebyr.Slang", "Slang compilation failed; inspect the returned Status and compiler log");
-        return Status::error(StatusCode::GpuError, "slangc failed (" + std::to_string(rc) + "): " + text);
+        return Status::error(StatusCode::GpuError, (result.started ? "slangc failed (" + std::to_string(result.exitCode) + "): "
+                                                                   : std::string("slangc could not be started: ")) + result.output);
+    }
+    if (Status s = replaceFile(output, inv.output); !s && !std::filesystem::exists(inv.output, ec)) {
+        return s; // (kept in use by the other process: it is the same shader)
     }
     return Status::ok();
 }

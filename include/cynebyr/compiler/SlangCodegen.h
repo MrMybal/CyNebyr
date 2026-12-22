@@ -104,7 +104,7 @@ struct SlangCodegenOptions {
 };
 
 struct GeneratedEmitterShader {
-    std::string emitterName;
+    std::string emitterName; // free text: neither in `source` nor meant for a file name
     std::string source;
     AttributeLayout layout{};
     ParamLayout params{};
@@ -151,7 +151,12 @@ struct SlangcInvocation {
 // slangc arguments shared with cmake/SlangShaders.cmake (CYNEBYR_SLANGC_COMMON_ARGS).
 [[nodiscard]] std::vector<std::string> defaultSlangcArguments();
 [[nodiscard]] std::string_view toString(ShaderStage stage) noexcept;
-// Runs slangc; `log` receives the compiler output. Never downloads anything.
+// Hash of the shader library found in these include directories (every .slang file and the headers shared
+// with C++). With the hash of a generated source it names a compiled shader: a cache keeps no stale one.
+// Read once per process for the same directories.
+[[nodiscard]] cysokl::u64 shaderLibraryDigest(const std::vector<std::filesystem::path>& includeDirs);
+// Runs slangc without a shell; `log` receives the compiler output. The output file appears complete or not
+// at all. Never downloads anything.
 [[nodiscard]] Status compileWithSlangc(const SlangcInvocation& invocation, std::string* log = nullptr);
 
 } // namespace cynebyr

@@ -815,6 +815,23 @@ TEST_CASE("B10: particles bounce on the surface the ray met, at the nearest hit"
     host.setTriangles({});
 }
 
+// ---------------------------------------------------------------------------------------------
+// B11: the name of the emitter was part of the file names and of the command line of the compiler.
+TEST_CASE("B11: any emitter name can be compiled and drawn") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle h = world.spawn(makeStillSystem(20, "../up/$(echo x) %TEMP% \"q\"\n#error injected"), {});
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye).isOk());
+    CHECK_MSG(ext.stats().failedEffects == 0u, ext.lastError());
+    CHECK(aliveOnGpu(ext, h) == 20u && host.light() > 1.0f);
+}
+
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }
 
 CYN_TEST_MAIN("cynebyr_cyveyl_effects")

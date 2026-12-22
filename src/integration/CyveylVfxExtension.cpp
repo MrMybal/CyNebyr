@@ -1,6 +1,7 @@
 #include "../core/Trace.h"
 #include "cynebyr/integration/CyveylVfxExtension.h"
 #include "../core/Prelude.h"
+#include "../core/System.h"
 
 #include "cynebyr/compiler/GraphValidator.h"
 #include "cynebyr/fluid/CpuFluidSim.h"
@@ -373,8 +374,9 @@ CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxEx
     std::error_code ec;
     const bool same = std::filesystem::exists(src, ec) && readText(src) == source;
     if (!same) {
-        std::ofstream f(src, std::ios::binary | std::ios::trunc);
-        f << source;
+        if (const Status s = writeFile(src, source); !s) {
+            return cyError(s.message());
+        }
     }
     for (ShaderJob& j : jobs) {
         j.spv = cfg.shaderCacheDir / (stem + "." + j.entry + ".spv");
@@ -435,9 +437,12 @@ CyStatus compileAndRegister(cy::shader::ShaderSystem& shaders, const CyveylVfxEx
 
 } // namespace
 
-CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& stem, const std::string& source,
+CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& kind, const std::string& source,
                                                          const std::vector<std::string>& entries, bool sprite,
                                                          const std::vector<std::string>& capabilities, CyStatus& status) {
+    // Named by what it is made of, the source and the shader library: never by the name of an effect.
+    const std::string stem =
+        kind + "_cyveyl_" + hex64(cysokl::fnv1a64(source.data(), source.size(), shaderLibraryDigest(config_.includeDirs)));
     if (const auto it = programs_.find(stem); it != programs_.end()) {
         return it->second.get();
     }
@@ -628,9 +633,7 @@ CyStatus CyveylVfxExtension::createEmitter(EmitterState& state) {
             ++spriteEntries;
         }
     }
-    // Named by the source: two emitters of the same structure may still differ by a constant.
-    st->program = program(emitter.name + "_" + hex64(cysokl::fnv1a64(st->shader.source)) + "_cyveyl", st->shader.source,
-                          entries, spriteEntries == 2, st->shader.capabilities, s);
+    st->program = program("Emitter", st->shader.source, entries, spriteEntries == 2, st->shader.capabilities, s);
     return s;
 }
 
@@ -689,7 +692,7 @@ CyStatus CyveylVfxExtension::createFluid(FluidState& state) {
                                        "csFluidCombustion", "csFluidCurl",           "csFluidVorticity",
                                        "csFluidDivergence", "csFluidJacobiEven",     "csFluidJacobiOdd",
                                        "csFluidProject"};
-    const Program* solver = program("FluidGrid2D3D_cyveyl", "#define CYN_BINDLESS 1\n#include \"cynebyr/FluidGrid2D3D.slang\"\n",
+    const Program* solver = program("FluidGrid2D3D", "#define CYN_BINDLESS 1\n#include \"cynebyr/FluidGrid2D3D.slang\"\n",
                                     kEntries, false, {}, s);
     if (solver == nullptr) {
         return s;
@@ -698,7 +701,7 @@ CyStatus CyveylVfxExtension::createFluid(FluidState& state) {
         st->kernels[i] = solver->kernel(kEntries[i]);
     }
     if (config_.renderVolumes && st->hasVolume) {
-        const Program* volume = program("VolumeRaymarch_cyveyl", "#define CYN_BINDLESS 1\n#include \"cynebyr/VolumeRaymarch.slang\"\n",
+        const Program* volume = program("VolumeRaymarch", "#define CYN_BINDLESS 1\n#include \"cynebyr/VolumeRaymarch.slang\"\n",
                                         {"csVolumeRaymarch"}, false, {}, s);
         if (volume == nullptr) {
             return s;

@@ -191,7 +191,6 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
     // ---- header ----
     s.line("// =============================================================================================");
     s.line("// CyNebyr SlangCodegen " + std::string(kVersionString) + " -- GENERATED FILE, DO NOT EDIT");
-    s.line("// Emitter      : " + e.name);
     s.line("// Topology hash: " + hex64(out.topologyHash));
     s.line("// SoA streams  : " + std::to_string(layout.streamCount()) + " x 32-bit (" +
            std::to_string(layout.bytesPerParticle()) + " bytes / particle)");
