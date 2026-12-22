@@ -126,6 +126,6 @@ impactSpeed, normal, age, lifetime, instance, system}`. Per-type budgets come fr
   them again; nothing reinterprets them.
 * GPU matrices (`viewProj`, `prevViewProj`, `invViewProj`) are stored by columns (a `cyskalyr::Mat4`
   copied as is); `GpuTlasInstance::transform` stays Vulkan's row-major 3x4.
-* GPU contract: `GpuFrameConstants` 224 B, `GpuVfxEvent` 64 B, `GpuLightParticle` 32 B,
+* GPU contract: `GpuFrameConstants` 256 B, `GpuVfxEvent` 64 B, `GpuLightParticle` 32 B,
   `GpuTlasInstance` 64 B, `GpuFluidGridDesc` 128 B, `GpuRenderConstants` 256 B,
   `GpuBindlessTable` 96 B — checked on both the C++ and the Slang side.

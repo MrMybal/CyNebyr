@@ -455,6 +455,108 @@ TEST_CASE("B11: any emitter name gives shaders in the cache directory") {
     CHECK_MSG(files >= 6u, std::to_string(files));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B12: the places of the modules of a World emitter were read relative to the moving origin.
+TEST_CASE("B12: placed modules of a World emitter, CPU == GPU while the origin moves") {
+    if (!gpuReady()) {
+        return;
+    }
+    for (u32 which = 0; which < cyntest::kPlacedModules; ++which) {
+        VfxSystem cpuSys("Cpu");
+        cpuSys.addEmitter(cyntest::makePlacedEmitter(which, SimTarget::Cpu));
+        VfxSystem gpuSys("Gpu");
+        gpuSys.addEmitter(cyntest::makePlacedEmitter(which, SimTarget::Gpu));
+        VfxWorld still; // CPU, origin never moved: where the particles have to be
+        VfxWorld moving;
+        const VfxInstanceHandle hc = still.spawn(cpuSys, {});
+        const VfxInstanceHandle hg = moving.spawn(gpuSys, {});
+        GpuEmitterSimulation sim;
+        const Status s = sim.initialize(runner(), moving.system(hg)->emitters()[0], moving.system(hg), 0, toolchain());
+        CHECK_MSG(s.isOk(), s.message());
+        if (!s) {
+            return;
+        }
+        for (int f = 0; f < 60; ++f) {
+            if (f == 20) {
+                moving.setCamera(VfxCamera{.position = {20000.0, -40000.0, 210000.0}});
+            }
+            still.tick(1.0f / 60.0f);
+            moving.tick(1.0f / 60.0f);
+            runner().begin();
+            sim.recordFrame(moving.gpuFrames()[0].constants);
+            CHECK(runner().submitAndWait().isOk());
+        }
+        CHECK(moving.stats().rebases == 1u);
+        std::vector<GpuParticleSample> gp;
+        CHECK(sim.readParticles(gp).isOk());
+        const Vec3 toStill = cyskalyr::toCameraRelative(moving.simulationOrigin(hg, 0), still.simulationOrigin(hc, 0));
+        for (GpuParticleSample& p : gp) {
+            p.position = p.position + toStill;
+        }
+        const CpuParticleSim& cpu = *still.cpuSimulator(hc, 0);
+        const Stats st = compareParticles(cpu, gp);
+        // (a contact one step earlier or later moves a particle by a few centimetres)
+        CHECK_MSG(gp.size() == cpu.aliveCount() && st.matched == cpu.aliveCount() && st.medianErr < 0.1 && st.maxErr < 10.0,
+                  std::to_string(which) + ": " + std::to_string(gp.size()) + " alive for " + std::to_string(cpu.aliveCount()) +
+                      ", max " + std::to_string(st.maxErr) + " cm");
+    }
+}
+
+TEST_CASE("B12: a World emitter reads the fluid around its effect, as a Local one (GPU)") {
+    if (!gpuReady()) {
+        return;
+    }
+    VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 16);
+    VfxEmitter embers = sys.emitters()[0];
+    embers.lod.maxDistance = 1.0e9f;
+    sys.emitters().clear();
+    sys.addEmitter(embers);
+    embers.name = "WorldEmbers";
+    embers.space = SimSpace::World;
+    sys.addEmitter(embers);
+    const WorldPos at{30000.0, -7000.0, 500.0};
+    VfxWorld world;
+    world.setCamera(VfxCamera{.position = at});
+    const VfxInstanceHandle h = world.spawn(sys, at);
+    const VfxSystem& own = *world.system(h);
+    GpuFluidSimulation fluid;
+    CHECK(fluid.initialize(runner(), own.fluids()[0], toolchain()).isOk());
+    GpuEmitterSimulation sims[2];
+    for (i32 i = 0; i < 2; ++i) {
+        const Status s = sims[i].initialize(runner(), own.emitters()[static_cast<u32>(i)], &own, i, toolchain(), nullptr,
+                                            fluid.velocityBuffer());
+        CHECK_MSG(s.isOk(), s.message());
+        if (!s) {
+            return;
+        }
+    }
+    for (int f = 0; f < 60; ++f) {
+        world.tick(1.0f / 60.0f);
+        runner().begin();
+        fluid.recordStep(1.0f / 60.0f, static_cast<f32>(f) / 60.0f);
+        for (const GpuEmitterFrame& frame : world.gpuFrames()) {
+            gpu::GpuFrameConstants c = frame.constants;
+            c.emitter.z |= gpu::CYN_FRAME_FLAG_FLUID_VALID;
+            sims[frame.emitterIndex].recordFrame(c);
+        }
+        CHECK(runner().submitAndWait().isOk());
+    }
+    std::vector<GpuParticleSample> local;
+    std::vector<GpuParticleSample> inWorld;
+    CHECK(sims[0].readParticles(local).isOk() && sims[1].readParticles(inWorld).isOk());
+    CHECK(local.size() > 200u && local.size() == inWorld.size());
+    const Vec3 toLocal = cyskalyr::toCameraRelative(world.simulationOrigin(h, 1), at);
+    std::map<u32, Vec3> expected;
+    for (const GpuParticleSample& p : local) {
+        expected[p.id] = p.position;
+    }
+    f32 worst = 0.0f;
+    for (const GpuParticleSample& p : inWorld) {
+        worst = std::max(worst, cyskalyr::length(p.position + toLocal - expected[p.id]));
+    }
+    CHECK_MSG(worst < 1.0f, std::to_string(worst) + " cm");
+}
+
 TEST_CASE("fluid parity: FluidGrid2D3D.slang (GPU) == CpuFluidSim (3D fire and 2D smoke)") {
     if (!gpuReady()) {
         return;

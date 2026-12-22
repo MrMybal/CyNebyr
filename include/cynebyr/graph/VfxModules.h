@@ -208,6 +208,9 @@ struct InitRibbon {
 };
 
 // ---- Update --------------------------------------------------------------------------------
+// The places held by the update and collision modules (Vortex::center, PointAttractor::position, the bounds of a
+// VectorField, KillBox, PlaneCollision::offset) are relative to the effect for a Local emitter, and positions in
+// the world, wherever the floating origin goes, for a World one. Fluid grids are always around the effect.
 struct Gravity {
     CYN_MODULE(Gravity, Update, kAttrVel, kAttrVel)
     cyskalyr::Vec3 acceleration{0.0f, 0.0f, -981.0f}; // cm/s^2

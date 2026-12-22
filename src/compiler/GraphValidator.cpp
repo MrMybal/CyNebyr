@@ -315,10 +315,6 @@ GraphValidationResult validateEmitter(const VfxEmitter& e, const VfxSystem* syst
         const VfxModule& m = e.graph[i];
         const std::string where = emitterLabel(e) + " " + moduleLabel(m, i);
         if (const auto* sf = std::get_if<SampleFluidVelocity>(&m)) {
-            if (e.space == SimSpace::World) {
-                add(r, DiagnosticSeverity::Warning, ei, static_cast<i32>(i), "fluid-local-space",
-                    where + ": fluid grids live in system (local) space; use a LocalSpace emitter");
-            }
             if (system != nullptr && system->findFluid(sf->fluidName) == nullptr) {
                 add(r, DiagnosticSeverity::Error, ei, static_cast<i32>(i), "unknown-fluid", where + ": unknown fluid '" + sf->fluidName + "'");
             }

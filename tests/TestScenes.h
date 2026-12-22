@@ -167,6 +167,52 @@ inline VfxEmitter makeAuxEmitter(SimTarget target = SimTarget::Gpu) {
     return e;
 }
 
+// A World emitter near the origin with one module that has a place in the world: 0 plane, 1 vortex, 2 attractor,
+// 3 vector field, 4 kill box (outside), 5 kill box (inside).
+constexpr u32 kPlacedModules = 6;
+inline VfxEmitter makePlacedEmitter(u32 which, SimTarget target = SimTarget::Cpu) {
+    VfxEmitter e;
+    e.name = "Placed";
+    e.space = SimSpace::World;
+    e.target = target;
+    e.capacity = 512;
+    e.lod.maxDistance = 1.0e9f;
+    e.lod.disableCollisionDistance = 1.0e9f;
+    e.lod.disableFluid3DDistance = 1.0e9f;
+    e.lod.spawnRateScale[0] = e.lod.spawnRateScale[1] = e.lod.spawnRateScale[2] = e.lod.spawnRateScale[3] = 1.0f;
+    e.add(SpawnBurst{0.0f, 400u, 0.0f, 1u});
+    e.add(InitSphere{{0.0f, 0.0f, 495.0f}, 60.0f, 0u, 10.0f, 80.0f});
+    e.add(InitLifetime{100.0f, 100.0f});
+    e.add(Gravity{});
+    if (which == 0) {
+        const Vec3 n = cyskalyr::normalize(Vec3{0.1f, -0.2f, 1.0f});
+        e.add(PlaneCollision{n, -420.0f, 0.5f, 0.1f, 2.0f});
+    } else if (which == 1) {
+        e.add(Vortex{{30.0f, 0.0f, 450.0f}, {0.0f, 0.0f, 1.0f}, 9.0f, 3.0f});
+    } else if (which == 2) {
+        e.add(PointAttractor{{100.0f, 50.0f, 500.0f}, 3000.0f, 400.0f, 10.0f});
+    } else if (which == 3) {
+        VectorField vf;
+        vf.field.nx = vf.field.ny = vf.field.nz = 4;
+        vf.field.boundsMin = {-200.0f, -200.0f, 250.0f};
+        vf.field.boundsMax = {200.0f, 200.0f, 650.0f};
+        vf.field.data.resize(64);
+        for (u32 i = 0; i < 64; ++i) {
+            vf.field.data[i] = {static_cast<f32>(i % 4) - 1.5f, static_cast<f32>(i / 4 % 4) - 1.5f, 2.0f};
+        }
+        vf.strength = 400.0f;
+        e.add(vf);
+    } else {
+        // Crossed by the particles as they fall, after the origin moved.
+        KillBox box;
+        box.killInside = which == 5 ? 1u : 0u;
+        box.boxMin = {-1000.0f, -1000.0f, which == 5 ? -500.0f : 100.0f};
+        box.boxMax = {1000.0f, 1000.0f, which == 5 ? 100.0f : 2000.0f};
+        e.add(box);
+    }
+    return e;
+}
+
 // Smoke + embers coupled to a 3D Eulerian fire grid.
 inline VfxSystem makeSmokeAndFireSystem(SimTarget target = SimTarget::Cpu, u32 dim = 24) {
     VfxSystem sys("SmokeAndFire");

@@ -452,6 +452,10 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
     const simd::Vec3Streams P{px, py, pz};
     const simd::Vec3Streams Vv{vx, vy, vz};
 
+    // The places held by the modules of a World emitter are absolute: brought to the current origin.
+    const WorldPos worldOrigin = emitter_->space == SimSpace::World ? ctx.simOrigin : WorldPos{};
+    const Vec3 toSim = cyskalyr::toCameraRelative(WorldPos{}, worldOrigin);
+
     std::fill(flags_.data() + b, flags_.data() + e, 0u);
     k.addScalar(age, dt, n);
 
@@ -478,13 +482,15 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
         }
         case ModuleType::Vortex: {
             const auto& vo = std::get<Vortex>(m);
-            k.vortex(px, py, pz, Vv, vo.center.x, vo.center.y, vo.center.z, vo.axis.x, vo.axis.y, vo.axis.z,
+            const Vec3 center = vo.center + toSim;
+            k.vortex(px, py, pz, Vv, center.x, center.y, center.z, vo.axis.x, vo.axis.y, vo.axis.z,
                      vo.strength * dt, vo.pull * dt, n);
             break;
         }
         case ModuleType::PointAttractor: {
             const auto& a = std::get<PointAttractor>(m);
-            k.attract(px, py, pz, Vv, a.position.x, a.position.y, a.position.z, a.strength * dt, a.radius * a.radius,
+            const Vec3 position = a.position + toSim;
+            k.attract(px, py, pz, Vv, position.x, position.y, position.z, a.strength * dt, a.radius * a.radius,
                       a.epsilon, n);
             break;
         }
@@ -492,7 +498,7 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
             const auto& f = std::get<VectorField>(m);
             const f32 sdt = f.strength * dt;
             for (u32 i = 0; i < n; ++i) {
-                const Vec3 u = f.field.sample({px[i], py[i], pz[i]});
+                const Vec3 u = f.field.sample({px[i] - toSim.x, py[i] - toSim.y, pz[i] - toSim.z});
                 vx[i] = vx[i] + u.x * sdt;
                 vy[i] = vy[i] + u.y * sdt;
                 vz[i] = vz[i] + u.z * sdt;
@@ -504,8 +510,9 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
                 break;
             }
             const f32 kk = cyskalyr::saturate(std::get<SampleFluidVelocity>(m).strength * dt);
+            const Vec3& at = ctx.systemToSim;
             for (u32 i = 0; i < n; ++i) {
-                const Vec3 u = velocityField_->sampleVelocity({px[i], py[i], pz[i]});
+                const Vec3 u = velocityField_->sampleVelocity({px[i] - at.x, py[i] - at.y, pz[i] - at.z});
                 vx[i] = vx[i] + (u.x - vx[i]) * kk;
                 vy[i] = vy[i] + (u.y - vy[i]) * kk;
                 vz[i] = vz[i] + (u.z - vz[i]) * kk;
@@ -552,7 +559,10 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
         for (const Op& op : collisionOps_) {
             const VfxModule& m = emitter_->graph[op.moduleIndex];
             if (const auto* pc = std::get_if<PlaneCollision>(&m)) {
-                const simd::PlaneParams pp{pc->normal.x, pc->normal.y, pc->normal.z, pc->offset,
+                const f32 offset = static_cast<f32>(static_cast<f64>(pc->offset) + worldOrigin.x * static_cast<f64>(pc->normal.x) +
+                                                    worldOrigin.y * static_cast<f64>(pc->normal.y) +
+                                                    worldOrigin.z * static_cast<f64>(pc->normal.z));
+                const simd::PlaneParams pp{pc->normal.x, pc->normal.y, pc->normal.z, offset,
                                            pc->radius,  pc->restitution, pc->friction};
                 k.plane(P, Vv, pp, out, n);
             } else if (config_.physics != nullptr) {
@@ -567,9 +577,11 @@ void CpuParticleSim::updateRange(const CpuStepContext& ctx, u32 b, u32 e, u32 wo
             continue;
         }
         const auto& kb = std::get<KillBox>(emitter_->graph[op.moduleIndex]);
+        const Vec3 boxMin = kb.boxMin + toSim;
+        const Vec3 boxMax = kb.boxMax + toSim;
         for (u32 i = 0; i < n; ++i) {
-            const bool inside = px[i] >= kb.boxMin.x && px[i] <= kb.boxMax.x && py[i] >= kb.boxMin.y &&
-                                py[i] <= kb.boxMax.y && pz[i] >= kb.boxMin.z && pz[i] <= kb.boxMax.z;
+            const bool inside = px[i] >= boxMin.x && px[i] <= boxMax.x && py[i] >= boxMin.y && py[i] <= boxMax.y &&
+                                pz[i] >= boxMin.z && pz[i] <= boxMax.z;
             if (inside == (kb.killInside != 0)) {
                 flags_[b + i] |= simd::kFlagDead;
             }

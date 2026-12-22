@@ -59,6 +59,11 @@ GPU → CPU: the backend copies each frame's event buffer into one of N host-vis
 
 * Instances are placed with `cyskalyr::DVec3` (double, cm). LocalSpace particles stay relative to their
   instance; WorldSpace particles live relative to the world floating origin.
+* The places the modules hold (vortex centre, attractor, vector field bounds, kill box, collision plane)
+  are relative to the effect for a LocalSpace emitter and absolute for a WorldSpace one: they are brought to
+  the current origin at every step, on the CPU (f64) and in the generated shaders
+  (`GpuFrameConstants::worldToSim`). Fluid grids and bound velocity fields are around the effect for both
+  (`systemToSim`).
 * `VfxWorld::setCamera()` rebases the origin when the camera is farther than `rebaseDistance`
   (204800 cm = 2048 m); the origin is snapped to a 6400 cm (64 m) grid (`cyskalyr::snapOrigin`):
   origins are whole centimetres, so the f32 shift between two of them is exact.

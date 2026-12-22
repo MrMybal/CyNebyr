@@ -95,6 +95,15 @@ ces notes ne constituent pas un inventaire de chaque bug.
   shaders en cache portent le hash de leur source et de la bibliothèque de shaders (nouvelle
   fonction `shaderLibraryDigest`), des émetteurs identiques de noms différents les partagent ; les
   anciens fichiers du cache ne sont plus lus et peuvent être supprimés. (B11)
+- Les lieux portés par les modules d'un émetteur « monde » (tourbillon, attracteur, champ de
+  vecteurs, boîte, plan de collision) restent en place quand l'origine mobile se déplace, côté
+  processeur et dans les shaders générés ; ce sont des positions dans le monde, comme c'était déjà
+  le cas avant le premier déplacement de l'origine. Un émetteur « monde » peut aussi lire les
+  fluides de son effet : la grille est autour de l'effet quel que soit l'espace de l'émetteur
+  (l'avertissement `fluid-local-space` disparaît). `GpuFrameConstants` passe à 256 octets
+  (`worldToSim`, `systemToSim`), nouveau `CpuStepContext::systemToSim` ;
+  `IVfxVelocityField::sampleVelocity` reçoit une position relative à l'effet (sans changement pour
+  les émetteurs « locaux »). Les shaders générés sont à recompiler. (B12)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

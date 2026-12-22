@@ -501,8 +501,8 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
     const u32 eventBase = rt.spawn.nextParticleId;
     rt.spawn.nextParticleId += rt.eventReserve;
 
-    const Vec3 spawnOrigin =
-        e.space == SimSpace::World ? cyskalyr::toCameraRelative(inst.position, origin_) + e.localOffset : e.localOffset;
+    const Vec3 systemToSim = e.space == SimSpace::World ? cyskalyr::toCameraRelative(inst.position, origin_) : Vec3{};
+    const Vec3 spawnOrigin = systemToSim + e.localOffset;
     const Vec3 shift = rt.pendingShift;
     rt.pendingShift = {};
     const u32 tick = info.tick++;
@@ -532,6 +532,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.spawnOrigin = spawnOrigin;
         ctx.originShift = shift;
         ctx.simOrigin = info.simOrigin;
+        ctx.systemToSim = systemToSim;
         ctx.collisionsEnabled = info.collisions;
         ctx.fluidEnabled = info.fluids;
         if (parent != nullptr && parent->cpu) {
@@ -563,6 +564,11 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         c.emitter = {e.seed, index, flags, eventBufferCapacity(e)};
         c.originShift = {shift.x, shift.y, shift.z, 0.0f};
         c.emitterOrigin = {spawnOrigin.x, spawnOrigin.y, spawnOrigin.z, 0.0f};
+        c.systemToSim = {systemToSim.x, systemToSim.y, systemToSim.z, 0.0f};
+        if (e.space == SimSpace::World) {
+            const Vec3 worldToSim = cyskalyr::toCameraRelative(WorldPos{}, info.simOrigin);
+            c.worldToSim = {worldToSim.x, worldToSim.y, worldToSim.z, 0.0f};
+        }
         const Vec3 simToCam = cyskalyr::toCameraRelative(info.simOrigin, camera_.position);
         c.simToCamera = {simToCam.x, simToCam.y, simToCam.z, 0.0f};
         if (const SpawnFromEvents* sfe = e.graph.find<SpawnFromEvents>()) {

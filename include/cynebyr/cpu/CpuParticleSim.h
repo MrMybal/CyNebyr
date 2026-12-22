@@ -30,8 +30,9 @@ namespace cynebyr {
 class IVfxVelocityField {
 public:
     virtual ~IVfxVelocityField() = default;
-    // `simPos` in the emitter's simulation space. Must be thread-safe (read-only) and allocation-free.
-    [[nodiscard]] virtual cyskalyr::Vec3 sampleVelocity(const cyskalyr::Vec3& simPos) const noexcept = 0;
+    // `systemPos` is relative to the effect (VfxWorld::instancePosition), whatever the space of the emitter.
+    // Must be thread-safe (read-only) and allocation-free.
+    [[nodiscard]] virtual cyskalyr::Vec3 sampleVelocity(const cyskalyr::Vec3& systemPos) const noexcept = 0;
 };
 
 struct CpuSimConfig {
@@ -52,7 +53,8 @@ struct CpuStepContext {
     cysokl::u32 eventSpawnBaseId = 0;     // first particle id of event spawns (SpawnFromEvents)
     cyskalyr::Vec3 spawnOrigin{};           // emitter origin in simulation space
     cyskalyr::Vec3 originShift{};           // floating-origin delta subtracted from every particle
-    cyskalyr::DVec3 simOrigin{};         // absolute position of the simulation-space origin (physics hook)
+    cyskalyr::DVec3 simOrigin{};         // absolute position of the simulation-space origin (physics hook, places of a World emitter)
+    cyskalyr::Vec3 systemToSim{};           // place of the effect in simulation space (velocity field); 0 for a Local emitter
     bool collisionsEnabled = true;
     bool fluidEnabled = true;
     std::span<const VfxEvent> parentEvents{}; // events of the SpawnFromEvents source emitter

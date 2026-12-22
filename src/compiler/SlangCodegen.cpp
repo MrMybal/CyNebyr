@@ -434,12 +434,12 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("p.velocity = float3(p.velocity.x + cv.x * sdt, p.velocity.y + cv.y * sdt, p.velocity.z + cv.z * sdt);");
             break;
         case ModuleType::Vortex:
-            s.line("p.velocity = cynVortex(p.position, p.velocity, " + P.v3("center") + ", " + P.v3("axis") + ", " +
+            s.line("p.velocity = cynVortex(p.position, p.velocity, " + P.v3("center") + " + gFrame.worldToSim.xyz, " + P.v3("axis") + ", " +
                    P.f("strength") + " * dt, " + P.f("pull") + " * dt);");
             break;
         case ModuleType::PointAttractor:
             s.line("float rr = " + P.f("radius") + ";");
-            s.line("p.velocity = cynAttract(p.position, p.velocity, " + P.v3("position") + ", " + P.f("strength") +
+            s.line("p.velocity = cynAttract(p.position, p.velocity, " + P.v3("position") + " + gFrame.worldToSim.xyz, " + P.f("strength") +
                    " * dt, rr * rr, " + P.f("epsilon") + ");");
             break;
         case ModuleType::VectorField: {
@@ -447,7 +447,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("uint4 h = asuint(cynP(" + u(slot) + "));");
             s.line("float sdt = " + P.f("strength") + " * dt;");
             s.line("float3 uv = cynSampleVectorField(h.x, h.yzw, cynP(" + u(slot + 1) + ").xyz, cynP(" + u(slot + 2) +
-                   ").xyz, p.position);");
+                   ").xyz, p.position - gFrame.worldToSim.xyz);");
             s.line("p.velocity = float3(p.velocity.x + uv.x * sdt, p.velocity.y + uv.y * sdt, p.velocity.z + uv.z * sdt);");
             break;
         }
@@ -455,7 +455,7 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             const u32 slot = P.slot("_fluidGrid");
             s.open("if ((gFrame.emitter.z & CYN_FRAME_FLAG_FLUID_VALID) != 0u)");
             s.line("float3 uf = cynSampleFluidVelocity(asuint(cynP(" + u(slot) + ")), cynP(" + u(slot + 1) + ").w, cynP(" +
-                   u(slot + 1) + ").xyz, p.position);");
+                   u(slot + 1) + ").xyz, p.position - gFrame.systemToSim.xyz);");
             s.line("float k = cynClamp01(" + P.f("strength") + " * dt);");
             s.line("p.velocity = float3(p.velocity.x + (uf.x - p.velocity.x) * k, p.velocity.y + (uf.y - p.velocity.y) * k, "
                    "p.velocity.z + (uf.z - p.velocity.z) * k);");
@@ -496,7 +496,8 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
             s.line("// " + std::string(moduleName(m)) + "#" + std::to_string(i));
             switch (moduleType(m)) {
             case ModuleType::PlaneCollision:
-                s.line("cynPlaneCollide(p.position, p.velocity, " + P.v3("normal") + ", " + P.f("offset") + ", " +
+                s.line("cynPlaneCollide(p.position, p.velocity, " + P.v3("normal") + ", " + P.f("offset") +
+                       " - dot(gFrame.worldToSim.xyz, " + P.v3("normal") + "), " +
                        P.f("radius") + ", " + P.f("restitution") + ", " + P.f("friction") + ", col);");
                 break;
             case ModuleType::DepthCollision:
@@ -524,8 +525,8 @@ Status SlangCodegen::generate(const VfxEmitter& e, const VfxSystem* system, i32 
         }
         const ParamRef P{pl, i};
         s.open("// KillBox#" + std::to_string(i));
-        s.line("float3 bmin = " + P.v3("boxMin") + ";");
-        s.line("float3 bmax = " + P.v3("boxMax") + ";");
+        s.line("float3 bmin = " + P.v3("boxMin") + " + gFrame.worldToSim.xyz;");
+        s.line("float3 bmax = " + P.v3("boxMax") + " + gFrame.worldToSim.xyz;");
         s.line("bool inside = p.position.x >= bmin.x && p.position.x <= bmax.x && p.position.y >= bmin.y && "
                "p.position.y <= bmax.y && p.position.z >= bmin.z && p.position.z <= bmax.z;");
         s.line("if (inside == (" + P.ui("killInside") + " != 0u)) dead = true;");

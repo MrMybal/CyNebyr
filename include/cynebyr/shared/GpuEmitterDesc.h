@@ -60,7 +60,7 @@ CYN_CONST(uint, CYN_FRAME_FLAG_TLAS_VALID, 4u);       // TLAS bound & valid
 CYN_CONST(uint, CYN_FRAME_FLAG_FLUID_VALID, 8u);      // fluid velocity grid bound
 CYN_CONST(uint, CYN_FRAME_FLAG_EVENTS_TO_CPU, 16u);   // copy events to the readback ring
 
-// Per-dispatch uniform block. 224 bytes, std140 == scalar layout (all members are 16-byte vectors).
+// Per-dispatch uniform block. 256 bytes, std140 == scalar layout (all members are 16-byte vectors).
 struct GpuFrameConstants {
     float4 time;          // x = dt, y = simulation time, z = LOD spawn scale, w = 1/dt
     uint4 frame;          // x = tick, y = CPU-timeline spawn count, z = spawn base particle id, w = capacity
@@ -73,8 +73,10 @@ struct GpuFrameConstants {
     uint4 eventSpawn;     // x = particles per parent event, y = event type filter, z = max event spawns, w = first event-spawn particle id
     float4 eventSpawnParams; // x = velocity inheritance, y = parent event buffer capacity (0: no new event), zw = reserved
     float4 parentToSim;   // xyz = added to the parent's event positions: parent simulation space -> this one
+    float4 worldToSim;    // xyz = added to the places the modules hold: 0 for a Local emitter, - floating origin for a World one
+    float4 systemToSim;   // xyz = place of the effect in simulation space (its fluids are around it): 0 for a Local emitter
 };
-CYN_SIZE_CHECK(GpuFrameConstants, 224);
+CYN_SIZE_CHECK(GpuFrameConstants, 256);
 
 // VkDrawIndirectCommand (16 B) followed by VkDispatchIndirectCommand + alive count (16 B).
 struct GpuIndirectArgs {
@@ -180,6 +182,8 @@ CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, viewProj, 96);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, depthParams, 160);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, eventSpawnParams, 192);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, parentToSim, 208);
+CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, worldToSim, 224);
+CYN_OFFSET_CHECK(cynebyr::gpu::GpuFrameConstants, systemToSim, 240);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuIndirectArgs, dispatchX, 16);
 CYN_OFFSET_CHECK(cynebyr::gpu::GpuTlasInstance, packed, 48);
 #endif

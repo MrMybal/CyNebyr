@@ -84,6 +84,14 @@ a bug-by-bug inventory.
   can share a cache. Cached shaders are named by a hash of their source and of the shader library
   (new `shaderLibraryDigest`), identical emitters with different names share them; old cache files
   are no longer read and can be deleted. (B11)
+- The places held by the modules of a World emitter (vortex, attractor, vector field, kill box,
+  collision plane) stay where they are when the floating origin moves, on the CPU and in the
+  generated shaders; they are positions in the world, as they already were until the first move of
+  the origin. A World emitter can also sample the fluids of its effect: the grid is around the
+  effect whatever the space of the emitter (the `fluid-local-space` warning is gone).
+  `GpuFrameConstants` grows to 256 bytes (`worldToSim`, `systemToSim`), new
+  `CpuStepContext::systemToSim`; `IVfxVelocityField::sampleVelocity` receives a position relative to
+  the effect (unchanged for Local emitters). Generated shaders have to be compiled again. (B12)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

@@ -533,4 +533,99 @@ TEST_CASE("B9: the simulation origin is the one the particles are relative to") 
     CHECK_MSG(farthestFrom(world, h, 0, {}) < 1000.0, std::to_string(farthestFrom(world, h, 0, {})));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B12: the places of the modules of a World emitter were read relative to the moving origin.
+namespace {
+
+// Largest distance (cm) between the particles two worlds have in common; -1 when they do not have the same.
+f64 worstGap(const VfxWorld& a, VfxInstanceHandle ha, const VfxWorld& b, VfxInstanceHandle hb, u32 ea = 0, u32 eb = 0) {
+    const CpuParticleSim& sa = *a.cpuSimulator(ha, ea);
+    const CpuParticleSim& sb = *b.cpuSimulator(hb, eb);
+    if (sa.aliveCount() != sb.aliveCount()) {
+        return -1.0;
+    }
+    f64 worst = 0.0;
+    for (u32 i = 0; i < sa.aliveCount(); ++i) {
+        if (sa.particleId(i) != sb.particleId(i)) {
+            return -1.0;
+        }
+        worst = std::max(worst, cyskalyr::distance(cyskalyr::toWorld(sa.position(i), a.simulationOrigin(ha, ea)),
+                                                   cyskalyr::toWorld(sb.position(i), b.simulationOrigin(hb, eb))));
+    }
+    return worst;
+}
+
+// Blows upwards in a ball around the middle of the effect.
+struct Fountain final : IVfxVelocityField {
+    Vec3 sampleVelocity(const Vec3& p) const noexcept override {
+        return {0.0f, 0.0f, cyskalyr::max(0.0f, 600.0f - 2.0f * cyskalyr::length(p - Vec3{0.0f, 0.0f, 400.0f}))};
+    }
+};
+
+} // namespace
+
+TEST_CASE("B12: planes, vortices, attractors, fields and boxes stay in place when the origin moves") {
+    for (u32 which = 0; which < cyntest::kPlacedModules; ++which) {
+        VfxSystem sys("Placed");
+        sys.addEmitter(cyntest::makePlacedEmitter(which));
+        VfxWorld still;
+        VfxWorld moving;
+        const VfxInstanceHandle hs = still.spawn(sys, {});
+        const VfxInstanceHandle hm = moving.spawn(sys, {});
+        u32 fewest = 400;
+        f64 gap = 0.0;
+        for (int i = 0; i < 90; ++i) {
+            if (i == 20 || i == 40) { // up to 2 100 m, then further
+                moving.setCamera(VfxCamera{.position = {i * 1000.0, i * -2000.0, i * 10500.0}});
+            }
+            still.tick(kDt);
+            moving.tick(kDt);
+            fewest = std::min(fewest, still.cpuSimulator(hs, 0)->aliveCount());
+            const f64 now = worstGap(still, hs, moving, hm);
+            gap = now < 0.0 || gap < 0.0 ? -1.0 : std::max(gap, now);
+        }
+        CHECK(moving.stats().rebases == 2u && still.stats().rebases == 0u);
+        CHECK_MSG((fewest < 400u) == (which >= 4u), std::to_string(which) + ": " + std::to_string(fewest)); // the boxes were reached
+        // (a contact one step earlier or later moves a particle by what it travels in a step)
+        CHECK_MSG(gap >= 0.0 && gap < (which == 0 ? 30.0 : 1.0), std::to_string(which) + ": " + std::to_string(gap) + " cm, " +
+                                               std::to_string(moving.cpuSimulator(hm, 0)->aliveCount()) + " alive for " +
+                                               std::to_string(still.cpuSimulator(hs, 0)->aliveCount()));
+    }
+}
+
+TEST_CASE("B12: a World emitter reads the velocity field around its effect, as a Local one") {
+    const Fountain fountain;
+    VfxEmitter e = cyntest::makePlacedEmitter(0);
+    e.graph.modules().pop_back(); // no plane
+    e.add(SampleFluidVelocity{"Bound", 6.0f});
+    FluidGridDesc grid;
+    grid.name = "Bound";
+    grid.dimX = grid.dimY = grid.dimZ = 4;
+    VfxSystem world("World");
+    world.addFluid(grid);
+    world.addEmitter(e);
+    CHECK_MSG(validateSystem(world).ok() && validateSystem(world).count(DiagnosticSeverity::Warning) == 0u,
+              validateSystem(world).format());
+    VfxSystem local("Local");
+    local.addFluid(grid);
+    e.space = SimSpace::Local;
+    local.addEmitter(e);
+    const WorldPos at{30000.0, -7000.0, 500.0};
+    VfxWorld a;
+    VfxWorld b;
+    const VfxInstanceHandle ha = a.spawn(world, at);
+    const VfxInstanceHandle hb = b.spawn(local, at);
+    a.bindVelocityField(ha, 0, &fountain);
+    b.bindVelocityField(hb, 0, &fountain);
+    for (int i = 0; i < 60; ++i) {
+        if (i == 30) {
+            a.setCamera(VfxCamera{.position = {3.0e5, 0.0, 0.0}});
+        }
+        a.tick(kDt);
+        b.tick(kDt);
+    }
+    const f64 gap = worstGap(a, ha, b, hb);
+    CHECK_MSG(gap >= 0.0 && gap < 1.0, std::to_string(gap) + " cm");
+}
+
 CYN_TEST_MAIN("cynebyr_world")
