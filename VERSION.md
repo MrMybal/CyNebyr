@@ -55,6 +55,11 @@ a bug-by-bug inventory.
   `SampleFluidVelocity` are looked up at every step: a child declared before its parent, or one
   whose parent or fluid was paused when the effect appeared, no longer stays without events or wind.
   (B7)
+- The Cyveyl extension releases the GPU memory of an effect once it is destroyed (after the frames
+  in flight); it used to keep everything until `onUnregister()`. An effect that cannot be created
+  frees what it had allocated, is skipped until it is destroyed, and no longer stops the effects
+  after it nor the frame: `recordPasses()` succeeds, see `stats().failedEffects`, `lastError()` and
+  `retryFailedEffects()`. An effect destroyed between the tick and the frame is ignored. (B8)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

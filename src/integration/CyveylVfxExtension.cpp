@@ -87,6 +87,7 @@ struct Owned {
 struct CyveylVfxExtension::EmitterState {
     VfxInstanceHandle instance{};
     u32 emitterIndex = 0;
+    bool failed = false; // could not be created: nothing else is set, skipped until the instance goes
     std::string name;
     GeneratedEmitterShader shader{};
     u32 capacity = 0;
@@ -121,6 +122,7 @@ struct CyveylVfxExtension::Program {
 struct CyveylVfxExtension::FluidState {
     VfxInstanceHandle instance{};
     u32 fluidIndex = 0;
+    bool failed = false; // as EmitterState::failed
     FluidGridDesc desc{};
     std::vector<gpu::GpuFluidSource> sourceValues; // last sent to the sources buffer
     std::vector<Owned> buffers;
@@ -172,6 +174,8 @@ CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool 
         return r.status();
     }
     o.handle = r.value();
+    outIndex = static_cast<u32>(list.size());
+    list.push_back(o); // from now on the caller releases it, whatever happens next
     auto info = device.bufferInfo(o.handle);
     if (!info) {
         return info.status();
@@ -184,16 +188,25 @@ CyStatus allocate(rhi::Device& device, std::vector<Owned>& list, u64 size, bool 
             o.mapped = m.value();
         }
     }
-    outIndex = static_cast<u32>(list.size());
-    list.push_back(o);
+    list.back() = o;
     if (!hostVisible) {
         std::vector<u8> zeros(o.desc.size, 0);
         return device.uploadBuffer(o.handle, zeros.data(), zeros.size());
+    }
+    if (o.mapped == nullptr) {
+        return cyError("a host-visible buffer could not be mapped");
     }
     std::memset(o.mapped, 0, o.desc.size);
     return CyStatus::ok();
 }
 
+// Destroyed once the frames in flight are done with them.
+void retireBuffers(rhi::Device& device, std::vector<Owned>& list) {
+    for (const Owned& o : list) {
+        device.retireBuffer(o.handle);
+    }
+    list.clear();
+}
 
 } // namespace
 
@@ -214,6 +227,7 @@ CyStatus CyveylVfxExtension::stageUpload(u32 slot, const void* data, u64 size, r
         u32 index = 0;
         const u64 wanted = std::max<u64>({size, arena.buffer.desc.size * 2u, 64u * 1024u});
         if (CyStatus s = allocate(*device_, grown, wanted, true, false, "CyNebyr.Uploads", index); !s) {
+            retireBuffers(*device_, grown);
             return s;
         }
         if (arena.buffer.handle.valid()) {
@@ -319,6 +333,7 @@ void CyveylVfxExtension::onUnregister() {
     emitters_.clear();
     fluids_.clear();
     programs_.clear();
+    refusedPrograms_.clear();
     device_ = nullptr;
     shaders_ = nullptr;
 }
@@ -417,6 +432,10 @@ CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& stem
     if (const auto it = programs_.find(stem); it != programs_.end()) {
         return it->second.get();
     }
+    if (const auto it = refusedPrograms_.find(stem); it != refusedPrograms_.end()) {
+        status = it->second; // every new effect of this source would compile it again, for nothing
+        return nullptr;
+    }
     std::vector<ShaderJob> jobs;
     for (const std::string& e : entries) {
         jobs.push_back({e, rhi::ShaderStage::Compute, {}, {}});
@@ -427,6 +446,7 @@ CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& stem
     }
     status = compileAndRegister(*shaders_, config_, stem, source, jobs, capabilities, stats_.compiledShaders);
     if (!status) {
+        refusedPrograms_.emplace(stem, status);
         return nullptr;
     }
     auto p = std::make_unique<Program>();
@@ -439,6 +459,7 @@ CyveylVfxExtension::Program* CyveylVfxExtension::program(const std::string& stem
             for (const auto& [entry, created] : p->kernels) {
                 device_->destroyPipeline(created);
             }
+            refusedPrograms_.emplace(stem, status);
             return nullptr;
         }
         p->kernels.emplace(e, pipeline.value());
@@ -468,19 +489,63 @@ rhi::PipelineHandle CyveylVfxExtension::spritePipeline(Program& p, rhi::Format f
     return p.sprites.back().second;
 }
 
-CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmitterFrame& frame, CyStatus& status) {
-    if (EmitterState* known = findEmitter(frame.instance, frame.emitterIndex)) {
-        return known;
+void CyveylVfxExtension::reportFailure(std::string_view name, const CyStatus& why) {
+    lastError_ = std::string(name) + ": " + why.message;
+    CYN_TRACE_LOG(Error, "CyNebyr.Cyveyl", "An effect cannot run on the GPU, see CyveylVfxExtension::lastError()");
+}
+
+void CyveylVfxExtension::retryFailedEffects() {
+    refusedPrograms_.clear();
+    std::erase_if(emitters_, [](const auto& entry) { return entry.second->failed; });
+    std::erase_if(fluids_, [](const auto& entry) { return entry.second->failed; });
+}
+
+// The states of the instances destroyed since the previous frame.
+void CyveylVfxExtension::releaseFinished() {
+    auto finished = [this](const auto& entry) {
+        if (std::as_const(world_).system(entry.second->instance) != nullptr) {
+            return false;
+        }
+        retireBuffers(*device_, entry.second->buffers);
+        return true;
+    };
+    std::erase_if(emitters_, finished);
+    std::erase_if(fluids_, finished);
+    stats_.emitters = 0;
+    stats_.fluids = 0;
+    stats_.failedEffects = 0;
+    for (const auto& [key, e] : emitters_) {
+        ++(e->failed ? stats_.failedEffects : stats_.emitters);
     }
-    VfxSystem* system = world_.system(frame.instance);
-    if (system == nullptr || frame.emitterIndex >= system->emitters().size()) {
-        status = cyError("unknown emitter");
-        return nullptr;
+    for (const auto& [key, f] : fluids_) {
+        ++(f->failed ? stats_.failedEffects : stats_.fluids);
     }
-    const VfxEmitter& emitter = system->emitters()[frame.emitterIndex];
-    auto st = std::make_unique<EmitterState>();
-    st->instance = frame.instance;
-    st->emitterIndex = frame.emitterIndex;
+}
+
+CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmitterFrame& frame) {
+    std::unique_ptr<EmitterState>& state = emitters_[{frame.instance.value, frame.emitterIndex}];
+    if (state == nullptr) {
+        state = std::make_unique<EmitterState>();
+        state->instance = frame.instance;
+        state->emitterIndex = frame.emitterIndex;
+        const CyStatus s = createEmitter(*state);
+        if (!s) {
+            retireBuffers(*device_, state->buffers);
+            state->failed = true;
+            reportFailure(state->name, s);
+        }
+        ++(state->failed ? stats_.failedEffects : stats_.emitters);
+    }
+    return state->failed ? nullptr : state.get();
+}
+
+CyStatus CyveylVfxExtension::createEmitter(EmitterState& state) {
+    EmitterState* st = &state;
+    const VfxSystem* system = std::as_const(world_).system(st->instance);
+    if (system == nullptr || st->emitterIndex >= system->emitters().size()) {
+        return cyError("unknown emitter");
+    }
+    const VfxEmitter& emitter = system->emitters()[st->emitterIndex];
     st->name = emitter.name;
     st->capacity = emitter.capacity;
 
@@ -489,15 +554,9 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     options.bindingModel = ShaderBindingModel::CyveylBindless;
     options.emitRenderEntryPoints = config_.renderSprites;
     options.spriteMotionVectors = false;
-    const Status gs = SlangCodegen(options).generate(emitter, system, static_cast<i32>(frame.emitterIndex), st->shader);
+    const Status gs = SlangCodegen(options).generate(emitter, system, static_cast<i32>(st->emitterIndex), st->shader);
     if (!gs) {
-        status = cyError(gs.message());
-        return nullptr;
-    }
-    for (const ShaderBinding& b : st->shader.bindings) {
-        if (b.kind == ShaderBindingKind::SampledImage && b.binding != gpu::CYN_BINDING_DEPTH) {
-            // Normals / Hi-Z come from FrameBlackboard as sampled textures: supported through the table.
-        }
+        return cyError(gs.message());
     }
 
     // ---- buffers ----
@@ -538,8 +597,7 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     if (s) s = allocate(d, st->buffers, 64, false, false, base + "meshVertices", st->meshVertices);
     if (s) s = allocate(d, st->buffers, 256, false, false, base + "dummy", st->dummy);
     if (!s) {
-        status = s;
-        return nullptr;
+        return s;
     }
     std::vector<u32> deadList(st->capacity);
     for (u32 i = 0; i < st->capacity; ++i) {
@@ -550,8 +608,7 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     counters[gpu::CYN_COUNTER_DEAD] = st->capacity;
     std::memcpy(st->buffers[st->counters].mapped, counters.data(), sizeof(counters));
     if (!s) {
-        status = s;
-        return nullptr;
+        return s;
     }
 
     // ---- shaders / pipelines ----
@@ -566,29 +623,34 @@ CyveylVfxExtension::EmitterState* CyveylVfxExtension::emitterState(const GpuEmit
     }
     // Named by the source: two emitters of the same structure may still differ by a constant.
     st->program = program(emitter.name + "_" + hex64(cysokl::fnv1a64(st->shader.source)) + "_cyveyl", st->shader.source,
-                          entries, spriteEntries == 2, st->shader.capabilities, status);
-    if (st->program == nullptr) {
-        return nullptr;
-    }
-    EmitterState* created = st.get();
-    emitters_.emplace(std::pair{frame.instance.value, frame.emitterIndex}, std::move(st));
-    stats_.emitters = static_cast<u32>(emitters_.size());
-    return created;
+                          entries, spriteEntries == 2, st->shader.capabilities, s);
+    return s;
 }
 
-CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFrame& frame, CyStatus& status) {
-    if (FluidState* known = findFluid(frame.instance, frame.fluidIndex)) {
-        return known;
+CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFrame& frame) {
+    std::unique_ptr<FluidState>& state = fluids_[{frame.instance.value, frame.fluidIndex}];
+    if (state == nullptr) {
+        state = std::make_unique<FluidState>();
+        state->instance = frame.instance;
+        state->fluidIndex = frame.fluidIndex;
+        const CyStatus s = createFluid(*state);
+        if (!s) {
+            retireBuffers(*device_, state->buffers);
+            state->failed = true;
+            reportFailure(state->desc.name, s);
+        }
+        ++(state->failed ? stats_.failedEffects : stats_.fluids);
     }
-    VfxSystem* system = world_.system(frame.instance);
-    if (system == nullptr || frame.fluidIndex >= system->fluids().size()) {
-        status = cyError("unknown fluid");
-        return nullptr;
+    return state->failed ? nullptr : state.get();
+}
+
+CyStatus CyveylVfxExtension::createFluid(FluidState& state) {
+    FluidState* st = &state;
+    const VfxSystem* system = std::as_const(world_).system(st->instance);
+    if (system == nullptr || st->fluidIndex >= system->fluids().size()) {
+        return cyError("unknown fluid");
     }
-    auto st = std::make_unique<FluidState>();
-    st->instance = frame.instance;
-    st->fluidIndex = frame.fluidIndex;
-    st->desc = system->fluids()[frame.fluidIndex];
+    st->desc = system->fluids()[st->fluidIndex];
     for (const VfxEmitter& e : system->emitters()) {
         if (const BindVolume* bv = e.graph.find<BindVolume>(); bv != nullptr && bv->fluidName == st->desc.name) {
             st->volumeParams = *bv;
@@ -614,33 +676,29 @@ CyveylVfxExtension::FluidState* CyveylVfxExtension::fluidState(const GpuFluidFra
     std::vector<Vec4> init(cells, Vec4{0.0f, st->desc.ambientTemperature, 0.0f, 0.0f});
     if (s) s = d.uploadBuffer(st->buffers[st->scal].handle, init.data(), init.size() * sizeof(Vec4));
     if (!s) {
-        status = s;
-        return nullptr;
+        return s;
     }
     static const std::vector<std::string> kEntries = {"csFluidInject",     "csFluidAdvectVelocity", "csFluidAdvectScalars",
                                        "csFluidCombustion", "csFluidCurl",           "csFluidVorticity",
                                        "csFluidDivergence", "csFluidJacobiEven",     "csFluidJacobiOdd",
                                        "csFluidProject"};
     const Program* solver = program("FluidGrid2D3D_cyveyl", "#define CYN_BINDLESS 1\n#include \"cynebyr/FluidGrid2D3D.slang\"\n",
-                                    kEntries, false, {}, status);
+                                    kEntries, false, {}, s);
     if (solver == nullptr) {
-        return nullptr;
+        return s;
     }
     for (std::size_t i = 0; i < st->kernels.size(); ++i) {
         st->kernels[i] = solver->kernel(kEntries[i]);
     }
     if (config_.renderVolumes && st->hasVolume) {
         const Program* volume = program("VolumeRaymarch_cyveyl", "#define CYN_BINDLESS 1\n#include \"cynebyr/VolumeRaymarch.slang\"\n",
-                                        {"csVolumeRaymarch"}, false, {}, status);
+                                        {"csVolumeRaymarch"}, false, {}, s);
         if (volume == nullptr) {
-            return nullptr;
+            return s;
         }
         st->volume = volume->kernel("csVolumeRaymarch");
     }
-    FluidState* created = st.get();
-    fluids_.emplace(std::pair{frame.instance.value, frame.fluidIndex}, std::move(st));
-    stats_.fluids = static_cast<u32>(fluids_.size());
-    return created;
+    return s;
 }
 
 rg::RgBufferHandle CyveylVfxExtension::importOnce(rg::RenderGraph& graph, const void* ownedPtr) {
@@ -658,12 +716,12 @@ rg::RgBufferHandle CyveylVfxExtension::importOnce(rg::RenderGraph& graph, const 
 
 CyveylVfxExtension::EmitterState* CyveylVfxExtension::findEmitter(VfxInstanceHandle h, u32 index) const {
     const auto it = emitters_.find({h.value, index});
-    return it != emitters_.end() ? it->second.get() : nullptr;
+    return it != emitters_.end() && !it->second->failed ? it->second.get() : nullptr;
 }
 
 CyveylVfxExtension::FluidState* CyveylVfxExtension::findFluid(VfxInstanceHandle h, u32 index) const {
     const auto it = fluids_.find({h.value, index});
-    return it != fluids_.end() ? it->second.get() : nullptr;
+    return it != fluids_.end() && !it->second->failed ? it->second.get() : nullptr;
 }
 
 // ---- PreCullCompute: fluids then particles ------------------------------------------------------
@@ -675,12 +733,16 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
     stats_.simulatedFluids = 0;
     stats_.valueUploads = 0;
     beginUploads(slot);
+    releaseFinished();
 
+    // An effect that fails is reported and skipped: the others, and the frame, go on without it.
     for (const GpuFluidFrame& ff : world_.gpuFluidFrames()) {
-        CyStatus s = CyStatus::ok();
-        FluidState* fs = fluidState(ff, s);
+        if (std::as_const(world_).system(ff.instance) == nullptr) {
+            continue; // destroyed since the tick
+        }
+        FluidState* fs = fluidState(ff);
         if (fs == nullptr) {
-            return s;
+            continue;
         }
         // Values may change in game, not the size of the grid (as CpuFluidSim::setDesc).
         const VfxSystem& system = *std::as_const(world_).system(ff.instance);
@@ -692,10 +754,11 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
             std::vector<gpu::GpuFluidSource> sources;
             packFluidSources(live, sources);
             if (!sameBytes(sources, fs->sourceValues)) {
-                s = stageUpload(slot, sources.data(), sources.size() * sizeof(gpu::GpuFluidSource),
-                                fs->buffers[fs->sources].handle, uploads);
+                const CyStatus s = stageUpload(slot, sources.data(), sources.size() * sizeof(gpu::GpuFluidSource),
+                                               fs->buffers[fs->sources].handle, uploads);
                 if (!s) {
-                    return s;
+                    reportFailure(fs->desc.name, s); // tried again at the next frame
+                    continue;
                 }
                 fs->sourceValues = std::move(sources);
             }
@@ -757,10 +820,12 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
     }
 
     for (const GpuEmitterFrame& frame : world_.gpuFrames()) {
-        CyStatus s = CyStatus::ok();
-        EmitterState* es = emitterState(frame, s);
+        if (std::as_const(world_).system(frame.instance) == nullptr) {
+            continue; // destroyed since the tick
+        }
+        EmitterState* es = emitterState(frame);
         if (es == nullptr) {
-            return s;
+            continue;
         }
         // Looked up at every step: the parent may be declared after its child, and a parent or a fluid
         // paused by the distance only gets its buffers once it runs.
@@ -796,16 +861,24 @@ CyStatus CyveylVfxExtension::recordSimulation(rg::RenderGraph& graph, const rr::
             std::vector<gpu::float4> params;
             std::vector<gpu::float4> aux;
             packParams(emitter, es->shader.params, &system, params, aux);
-            if (!sameBytes(params, es->paramValues)) {
+            const bool sendParams = !sameBytes(params, es->paramValues);
+            const bool sendAux = !sameBytes(aux, es->auxValues);
+            CyStatus s = CyStatus::ok();
+            if (sendParams) {
                 s = stageUpload(slot, params.data(), params.size() * sizeof(gpu::float4), es->buffers[es->params].handle, uploads);
-                es->paramValues = std::move(params);
             }
-            if (s && !sameBytes(aux, es->auxValues)) {
+            if (s && sendAux) {
                 s = stageUpload(slot, aux.data(), aux.size() * sizeof(gpu::float4), es->buffers[es->aux].handle, uploads);
-                es->auxValues = std::move(aux);
             }
             if (!s) {
-                return s;
+                reportFailure(es->name, s); // tried again at the next frame
+                continue;
+            }
+            if (sendParams) {
+                es->paramValues = std::move(params);
+            }
+            if (sendAux) {
+                es->auxValues = std::move(aux);
             }
         }
 
@@ -933,7 +1006,7 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
     if (config_.renderSprites) {
         for (auto& [key, state] : emitters_) {
             EmitterState* es = state.get();
-            if (!es->simulatedThisFrame || !es->program->hasSprite) {
+            if (es->failed || !es->simulatedThisFrame || !es->program->hasSprite) {
                 continue;
             }
             gpu::GpuRenderConstants rc{};
@@ -1011,7 +1084,7 @@ CyStatus CyveylVfxExtension::recordTransparent(rg::RenderGraph& graph, const rr:
     if (config_.renderVolumes) {
         for (auto& [key, state] : fluids_) {
             FluidState* fs = state.get();
-            if (!fs->simulatedThisFrame || !fs->volume.valid()) {
+            if (fs->failed || !fs->simulatedThisFrame || !fs->volume.valid()) {
                 continue;
             }
             gpu::GpuVolumeRenderDesc vd{};

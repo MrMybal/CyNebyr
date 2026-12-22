@@ -441,6 +441,110 @@ TEST_CASE("B7: a fluid paused when the effect appeared moves its particles later
     CHECK_MSG(aliveOnGpu(ext, h) < 50u, std::to_string(aliveOnGpu(ext, h)));
 }
 
+// ---------------------------------------------------------------------------------------------
+// B8: the buffers of an effect were kept until the extension was unregistered; an effect that could not
+// be created left its buffers behind at every frame and stopped all those after it.
+TEST_CASE("B8: the GPU memory of finished effects is released") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    VfxSystem sys = cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 8);
+    auto playOnce = [&] {
+        const VfxInstanceHandle h = world.spawn(sys, {});
+        for (int i = 0; i < 4; ++i) {
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        CHECK(ext.stats().simulatedEmitters == 2u && ext.stats().simulatedFluids == 1u);
+        CHECK(world.destroy(h));
+        world.tick(kDt);
+        CHECK(host.frame(ext, kEye).isOk());
+        host.device().collectGarbage();
+        return host.device().bindlessHeap().stats().allocatedStorageBuffers;
+    };
+    const u32 before = host.device().bindlessHeap().stats().allocatedStorageBuffers;
+    playOnce();
+    playOnce();
+    const u32 once = playOnce(); // every frame in flight has its upload memory
+    u32 last = 0;
+    for (int i = 0; i < 5; ++i) {
+        last = playOnce();
+    }
+    CHECK_MSG(last == once, std::to_string(once) + " then " + std::to_string(last));
+    CHECK_MSG(once <= before + 3u, std::to_string(before) + " then " + std::to_string(once)); // the upload memory
+    CHECK(ext.stats().emitters == 0u && ext.stats().fluids == 0u);
+}
+
+TEST_CASE("B8: an effect destroyed between the tick and the frame does not disturb the others") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtension ext(world, Host::config());
+    host.attach(ext);
+    const VfxInstanceHandle early = world.spawn(makeStillSystem(20), {});
+    for (int i = 0; i < 2; ++i) { // unknown to the extension, then known
+        const VfxInstanceHandle gone = world.spawn(cyntest::makeSmokeAndFireSystem(SimTarget::Gpu, 8), {});
+        const VfxInstanceHandle late = world.spawn(makeStillSystem(30), {});
+        for (int k = 0; k < i; ++k) {
+            world.tick(kDt);
+            CHECK(host.frame(ext, kEye).isOk());
+        }
+        world.tick(kDt);
+        CHECK(world.destroy(gone));
+        const cv::Status s = host.frame(ext, kEye);
+        CHECK_MSG(s.isOk(), s.message);
+        CHECK(ext.stats().simulatedEmitters >= 2u);
+        CHECK(aliveOnGpu(ext, early) == 20u && aliveOnGpu(ext, late) == 30u);
+    }
+}
+
+TEST_CASE("B8: an effect that cannot be created leaves nothing behind and lets the others play") {
+    Host& host = Host::get();
+    if (!host.ready()) {
+        return;
+    }
+    VfxWorld world;
+    CyveylVfxExtensionConfig cfg = Host::config();
+    cfg.slangc = cacheDir() / "no_such_slangc";
+    CyveylVfxExtension ext(world, cfg);
+    host.attach(ext);
+    VfxSystem broken = makeStillSystem(20);
+    broken.emitters()[0].add(Drag{0.1f, {}});
+    broken.emitters()[0].add(Gravity{}); // only here: never compiled before
+    const VfxInstanceHandle refused = world.spawn(broken, {});
+    CHECK(refused.valid());
+    const VfxInstanceHandle sound = world.spawn(makeStillSystem(20), {});
+    u32 used = 0;
+    for (int i = 0; i < 6; ++i) {
+        world.tick(kDt);
+        const cv::Status s = host.frame(ext, kEye);
+        CHECK_MSG(s.isOk(), s.message);
+        const u32 now = host.device().bindlessHeap().stats().allocatedStorageBuffers;
+        CHECK_MSG(i < 3 || now == used, std::to_string(used) + " then " + std::to_string(now));
+        used = now;
+    }
+    CHECK_MSG(aliveOnGpu(ext, sound) == 20u, std::to_string(aliveOnGpu(ext, sound)));
+    CHECK(host.light() > 1.0f);
+    CHECK(ext.stats().failedEffects == 1u && ext.stats().emitters == 1u);
+    CHECK_MSG(ext.lastError().starts_with("Still: "), ext.lastError());
+    std::array<u32, gpu::CYN_COUNTER_COUNT> counters{};
+    CHECK(!ext.readCounters(refused, 0, counters).isOk());
+    // Forgotten with its instance, or on demand.
+    ext.retryFailedEffects();
+    world.tick(kDt);
+    CHECK(host.frame(ext, kEye).isOk());
+    CHECK(ext.stats().failedEffects == 1u);
+    CHECK(world.destroy(refused));
+    CHECK(host.frame(ext, kEye).isOk());
+    CHECK(ext.stats().failedEffects == 0u);
+}
+
 TEST_CASE("zero Vulkan validation errors over the whole suite") { Host::get().shutdown(); }
 
 CYN_TEST_MAIN("cynebyr_cyveyl_effects")

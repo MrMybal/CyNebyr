@@ -63,6 +63,11 @@ ces notes ne constituent pas un inventaire de chaque bug.
   de `SampleFluidVelocity` sont recherchés à chaque pas : un enfant déclaré avant son parent, ou
   dont le parent ou le fluide était en pause à l'apparition de l'effet, ne reste plus sans
   évènements ni vent. (B7)
+- L'extension Cyveyl libère la mémoire GPU d'un effet dès qu'il est détruit (après les images en
+  cours) ; elle gardait tout jusqu'à `onUnregister()`. Un effet qui ne peut pas être créé libère ce
+  qu'il avait alloué, est ignoré jusqu'à sa destruction, et n'arrête plus ni les effets suivants ni
+  l'image : `recordPasses()` réussit, voir `stats().failedEffects`, `lastError()` et
+  `retryFailedEffects()`. Un effet détruit entre le tick et l'image est ignoré. (B8)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 

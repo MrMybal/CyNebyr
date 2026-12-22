@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -41,8 +42,9 @@ struct CyveylVfxExtensionConfig {
 };
 
 struct CyveylVfxExtensionStats {
-    cysokl::u32 emitters = 0;
+    cysokl::u32 emitters = 0;          // with buffers on the GPU
     cysokl::u32 fluids = 0;
+    cysokl::u32 failedEffects = 0;     // emitters and fluids that could not be created: see lastError()
     cysokl::u32 simulatedEmitters = 0; // last frame
     cysokl::u32 simulatedFluids = 0;   // last frame
     cysokl::u32 spriteDraws = 0;       // last frame
@@ -66,6 +68,11 @@ public:
                                                 const ::cyveyl::renderer::FrameBlackboard& blackboard) override;
 
     [[nodiscard]] const CyveylVfxExtensionStats& stats() const noexcept { return stats_; }
+    // What went wrong last with an effect ("name: reason"). An effect that cannot be created is skipped until
+    // it is destroyed; recordPasses() goes on with the others and succeeds.
+    [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }
+    // Forgets the failures (after a shader or a tool was repaired): these effects start again next frame.
+    void retryFailedEffects();
     // Host-readable counters of a GPU emitter (after the frame's GPU work completed).
     [[nodiscard]] Status readCounters(VfxInstanceHandle instance, cysokl::u32 emitterIndex,
                                       std::array<cysokl::u32, gpu::CYN_COUNTER_COUNT>& out);
@@ -88,8 +95,13 @@ private:
     Program* program(const std::string& stem, const std::string& source, const std::vector<std::string>& entries, bool sprite,
                      const std::vector<std::string>& capabilities, ::cyveyl::Status& status);
     ::cyveyl::rhi::PipelineHandle spritePipeline(Program& p, ::cyveyl::rhi::Format format);
-    EmitterState* emitterState(const GpuEmitterFrame& frame, ::cyveyl::Status& status);
-    FluidState* fluidState(const GpuFluidFrame& frame, ::cyveyl::Status& status);
+    // The state of an effect, created at its first step; nullptr when that failed.
+    EmitterState* emitterState(const GpuEmitterFrame& frame);
+    FluidState* fluidState(const GpuFluidFrame& frame);
+    ::cyveyl::Status createEmitter(EmitterState& state);
+    ::cyveyl::Status createFluid(FluidState& state);
+    void reportFailure(std::string_view name, const ::cyveyl::Status& why);
+    void releaseFinished();
     [[nodiscard]] EmitterState* findEmitter(VfxInstanceHandle h, cysokl::u32 index) const;
     [[nodiscard]] FluidState* findFluid(VfxInstanceHandle h, cysokl::u32 index) const;
     ::cyveyl::Status recordSimulation(::cyveyl::graph::RenderGraph& rg, const ::cyveyl::renderer::FrameBlackboard& bb);
@@ -107,6 +119,8 @@ private:
     std::map<StateKey, std::unique_ptr<EmitterState>> emitters_;
     std::map<StateKey, std::unique_ptr<FluidState>> fluids_;
     std::map<std::string, std::unique_ptr<Program>> programs_; // by shader file name, which names the source
+    std::map<std::string, ::cyveyl::Status> refusedPrograms_;
+    std::string lastError_;
     std::array<std::unique_ptr<UploadArena>, 3> uploads_; // one per frame in flight
     std::map<cysokl::u64, ::cyveyl::graph::RgBufferHandle> imported_;
     const void* importedGraph_ = nullptr;
