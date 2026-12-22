@@ -42,6 +42,7 @@ public:
     Status initialize(const FluidGridDesc& desc, IJobSystem* jobs = nullptr);
     // Values of `desc` may change between steps (hot reload); dimensions may not.
     void setDesc(const FluidGridDesc& desc) noexcept;
+    void setJobSystem(IJobSystem* jobs) noexcept { jobs_ = jobs; }
     void step(cysokl::f32 dt);
     void computeStats() noexcept;
     void reset() noexcept;

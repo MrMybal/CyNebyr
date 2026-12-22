@@ -116,7 +116,8 @@ public:
     // Moves floatingOrigin(), as setCamera() does when the camera is far from it. No particle depends on it, unless
     // VfxWorldConfig::originPerInstance is false: the WorldSpace ones are then shifted at the next tick.
     void rebaseOrigin(const cyskalyr::DVec3& newOrigin);
-    // Steps every effect, then delivers their events to VfxWorldConfig::events, on this thread, in the order
+    // Steps every effect, shared between the threads of VfxWorldConfig::jobs (each on one thread, the largest ones
+    // on all of them; the result does not depend on it), then delivers their events to VfxWorldConfig::events, on this thread, in the order
     // of the instances and of their emitters. The sink may spawn, destroy, move... any effect: a new one
     // starts at the next tick, a destroyed one delivers nothing more. tick() itself is ignored there.
     void tick(cysokl::f32 dt);
@@ -156,7 +157,9 @@ private:
     void followInstance(Instance& inst) noexcept;
     void deliverEvents();
     void dropGpuFrames(cysokl::u64 upToTick);
-    void tickEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
+    void planEmitter(Instance& inst, cysokl::u32 index, cysokl::f32 dt, cysokl::f32 cpuBudgetScale, cysokl::f32 gpuBudgetScale);
+    void runPlans(cysokl::f32 dt);
+    static void runPlan(Instance& inst, cysokl::f32 dt, IJobSystem* jobs);
 
     VfxWorldConfig config_;
     cyskalyr::DVec3 origin_{};
@@ -165,6 +168,7 @@ private:
     std::vector<GpuEmitterFrame> gpuFrames_;
     std::vector<GpuFluidFrame> gpuFluidFrames_;
     std::vector<VfxEvent> eventStaging_;
+    std::vector<Instance*> smallInstances_; // of the tick: stepped each on one thread
     bool ticking_ = false;
     bool queueGpu_ = false;
     cysokl::u64 tick_ = 0;

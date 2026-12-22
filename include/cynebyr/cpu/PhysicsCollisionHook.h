@@ -32,6 +32,7 @@ public:
     virtual ~IVfxPhysicsCollision() = default;
     // `simOrigin` = absolute LWC position of the simulation-space origin, so a physics world in
     // double precision can resolve the queries without precision loss.
+    // With a job system, called from several threads at the same time (parts of an emitter, different effects).
     virtual void sweepParticles(std::span<const VfxCollisionQuery> queries, std::span<VfxCollisionHit> hits,
                                 const cyskalyr::DVec3& simOrigin) = 0;
 };

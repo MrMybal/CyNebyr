@@ -103,6 +103,11 @@ a bug-by-bug inventory.
   hours, and an emitter stopped after six days. From 1024 s on they run in f64
   (`EmitterSpawnState::preciseTime`, `advanceClock`); before that, results are unchanged to the last
   bit. (B14)
+- `VfxWorld::tick()` shares the effects between the threads of `VfxWorldConfig::jobs`: 400 effects
+  of 500 particles, 3.6 ms per tick whatever the threads before, now 2.6 ms with 2, 0.8 ms with 8,
+  0.5 ms with 24. Same results to the last bit, and events still delivered in order on the calling
+  thread. `IVfxPhysicsCollision::sweepParticles` may be called by several effects at the same time
+  (it already was by the parts of a large emitter). New `CpuFluidSim::setJobSystem`. (O1)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 and CyInsightLib 0.1.1
 

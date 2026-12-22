@@ -28,6 +28,12 @@ struct VfxWorld::EmitterRuntime {
     EmitterRuntimeInfo info{};
     i32 parentIndex = -1; // SpawnFromEvents source emitter
     u32 eventReserve = 0; // ids reserved per frame for event spawns
+
+    // What planEmitter() decided for the simulator, done by runPlan().
+    enum class Plan : u8 { Nothing, Step, Clear };
+    Plan plan = Plan::Nothing;
+    bool readsParent = false; // its events, as they are when the turn of this emitter comes
+    CpuStepContext step{};
 };
 
 struct VfxWorld::Instance {
@@ -39,11 +45,14 @@ struct VfxWorld::Instance {
     WorldPos origin{}; // of its WorldSpace particles (VfxWorldConfig::originPerInstance)
     std::vector<EmitterRuntime> emitters;
     std::vector<std::unique_ptr<CpuFluidSim>> fluids; // nullptr for GPU fluids
-    struct FluidClock {
+    struct FluidRuntime {
         f32 time = 0.0f;
         f64 preciseTime = 0.0;
+        bool plannedStep = false; // CPU, for runPlan()
     };
-    std::vector<FluidClock> fluidTime;
+    std::vector<FluidRuntime> fluidTime;
+    u64 work = 0;      // of the planned steps, about: in particles
+    u64 splitWork = 0; // the part of it several threads can share
 };
 
 namespace {
@@ -128,6 +137,7 @@ VfxInstanceHandle VfxWorld::spawn(const VfxSystem& system, const WorldPos& posit
         }
         instances_.push_back(std::make_unique<Instance>());
     }
+    smallInstances_.reserve(instances_.capacity());
     Instance& inst = *instances_[slot];
     inst.generation = (inst.generation + 1u) & 0xFFFu;
     inst.alive = true;
@@ -437,11 +447,14 @@ void VfxWorld::tick(f32 dt) {
                              ? static_cast<f32>(static_cast<f64>(config_.maxGpuParticles) / static_cast<f64>(gpuCapacity))
                              : 1.0f;
 
+    // In order, on this thread: what each effect has to do. Then the simulations, on every thread.
     for (auto& inst : instances_) {
         if (!inst->alive) {
             continue;
         }
         ++stats_.instances;
+        inst->work = 0;
+        inst->splitWork = 0;
         // Fluids first (particles sample the updated velocity field). 3D grids pause beyond the
         // smallest disableFluid3DDistance of the emitters of the system.
         const f64 d = cyskalyr::distance(camera_.position, inst->position);
@@ -451,14 +464,15 @@ void VfxWorld::tick(f32 dt) {
         }
         for (u32 f = 0; f < inst->fluids.size(); ++f) {
             const FluidGridDesc& fd = inst->system.fluids()[f];
+            inst->fluidTime[f].plannedStep = false;
             if (fd.is3D() && d > fluidLimit) {
                 continue;
             }
             if (inst->fluids[f] != nullptr) {
-                if (inst->fluids[f]->desc() != fd) { // values changed in game
-                    inst->fluids[f]->setDesc(fd);
-                }
-                inst->fluids[f]->step(dt);
+                inst->fluidTime[f].plannedStep = true;
+                const u64 work = static_cast<u64>(inst->fluids[f]->cellCount()) * 4u; // a cell costs a few particles
+                inst->work += work;
+                inst->splitWork += work > config_.grain ? work : 0u;
             } else if (gpuFluidFrames_.size() < gpuFluidFrames_.capacity()) {
                 GpuFluidFrame frame;
                 frame.instance = inst->handle;
@@ -472,9 +486,11 @@ void VfxWorld::tick(f32 dt) {
         }
         for (u32 i = 0; i < inst->emitters.size(); ++i) {
             inst->emitters[i].stepped = false;
-            tickEmitter(*inst, i, dt, cpuScale, gpuScale);
+            inst->emitters[i].plan = EmitterRuntime::Plan::Nothing;
+            planEmitter(*inst, i, dt, cpuScale, gpuScale);
         }
     }
+    runPlans(dt);
     if (config_.events != nullptr) {
         deliverEvents();
     }
@@ -486,8 +502,72 @@ void VfxWorld::tick(f32 dt) {
     CYN_TRACE_COUNTER_SET(traceWorldGpu, gpuFrames_.size());
 }
 
-void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale, f32 gpuBudgetScale) {
-    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.tickEmitter");
+// The CPU simulations of an effect, in the order of its emitters: a sub-emitter reads the events of its parent.
+void VfxWorld::runPlan(Instance& inst, f32 dt, IJobSystem* jobs) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.runPlan");
+    for (u32 f = 0; f < inst.fluids.size(); ++f) {
+        if (!inst.fluidTime[f].plannedStep) {
+            continue;
+        }
+        CpuFluidSim& fluid = *inst.fluids[f];
+        if (const FluidGridDesc& fd = inst.system.fluids()[f]; fluid.desc() != fd) { // values changed in game
+            fluid.setDesc(fd);
+        }
+        fluid.setJobSystem(jobs);
+        fluid.step(dt);
+    }
+    for (EmitterRuntime& rt : inst.emitters) {
+        if (rt.plan == EmitterRuntime::Plan::Clear) {
+            rt.sim.clear();
+        } else if (rt.plan == EmitterRuntime::Plan::Step) {
+            if (rt.readsParent) {
+                rt.step.parentEvents = inst.emitters[static_cast<u32>(rt.parentIndex)].sim.frameEvents();
+            }
+            rt.sim.setJobSystem(jobs);
+            rt.sim.step(rt.step);
+        }
+    }
+}
+
+// Sharing out the effects is what pays when there are many; sharing an emitter or a fluid, when it holds more
+// than its share of the work. Never both at once: a job system may not allow parallelFor() inside a job.
+void VfxWorld::runPlans(f32 dt) {
+    CYN_TRACE_SCOPE("CyNebyr.VfxWorld.runPlans");
+    const u32 workers = config_.jobs != nullptr ? cyskalyr::max(config_.jobs->workerCount(), 1u) : 1u;
+    u64 total = 0;
+    for (const auto& inst : instances_) {
+        total += inst->alive ? inst->work : 0u;
+    }
+    const bool share = workers > 1 && total > config_.grain; // waking the threads has a cost
+    const u64 large = cyskalyr::max(total / workers, static_cast<u64>(config_.grain));
+    smallInstances_.clear();
+    for (const auto& inst : instances_) {
+        if (!inst->alive) {
+            continue;
+        }
+        if (share && inst->splitWork <= large) {
+            smallInstances_.push_back(inst.get()); // capacity reserved at spawn
+        } else {
+            runPlan(*inst, dt, config_.jobs);
+        }
+    }
+    if (!smallInstances_.empty()) {
+        const u32 count = static_cast<u32>(smallInstances_.size());
+        config_.jobs->parallelFor(count, cyskalyr::max(count / (workers * 8u), 1u), [&](u32 b, u32 e, u32) {
+            for (u32 i = b; i < e; ++i) {
+                runPlan(*smallInstances_[i], dt, nullptr);
+            }
+        });
+    }
+    for (const auto& inst : instances_) {
+        for (const EmitterRuntime& rt : inst->emitters) {
+            stats_.cpuAlive += rt.plan == EmitterRuntime::Plan::Step ? rt.sim.aliveCount() : 0u;
+        }
+    }
+}
+
+// LOD, culling, spawn timeline: decides the step of an emitter, and records it if it is for the GPU.
+void VfxWorld::planEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale, f32 gpuBudgetScale) {
     const VfxEmitter& e = inst.system.emitters()[index];
     EmitterRuntime& rt = inst.emitters[index];
     EmitterRuntimeInfo& info = rt.info;
@@ -516,7 +596,7 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         case CullBehavior::Pause: return;
         case CullBehavior::Kill:
             if (rt.cpu) {
-                rt.sim.clear();
+                rt.plan = EmitterRuntime::Plan::Clear;
             }
             return;
         case CullBehavior::TickLowRate:
@@ -561,7 +641,8 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
 
     if (rt.cpu) {
         ++stats_.cpuEmitters;
-        CpuStepContext ctx;
+        CpuStepContext& ctx = rt.step;
+        ctx = {};
         ctx.dt = stepDt;
         ctx.time = rt.spawn.time;
         ctx.tick = tick;
@@ -574,13 +655,13 @@ void VfxWorld::tickEmitter(Instance& inst, u32 index, f32 dt, f32 cpuBudgetScale
         ctx.systemToSim = systemToSim;
         ctx.collisionsEnabled = info.collisions;
         ctx.fluidEnabled = info.fluids;
-        if (parent != nullptr && parent->cpu) {
-            ctx.parentEvents = parent->sim.frameEvents();
-            ctx.parentToSim = parentToSim;
-        }
-        rt.sim.step(ctx);
+        rt.readsParent = parent != nullptr && parent->cpu;
+        ctx.parentToSim = parentToSim;
+        rt.plan = EmitterRuntime::Plan::Step;
         rt.stepped = true;
-        stats_.cpuAlive += rt.sim.aliveCount();
+        const u64 work = static_cast<u64>(rt.sim.aliveCount()) + spawnCount + 16u;
+        inst.work += work;
+        inst.splitWork += work > config_.grain ? work : 0u;
     } else {
         ++stats_.gpuEmitters;
         if (gpuFrames_.size() == gpuFrames_.capacity()) {

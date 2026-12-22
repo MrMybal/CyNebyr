@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 using namespace cynebyr;
 using Clock = std::chrono::steady_clock;
@@ -114,6 +115,35 @@ void cpuFluid() {
     }
 }
 
+// The usual case of a game: many effects, none of them large.
+void cpuManyEffects() {
+    std::printf("\n### CPU — a world of 400 effects of 500 particles\n\n");
+    std::printf("| threads | alive | ms / tick |\n|---|---|---|\n");
+    VfxSystem sys("Small");
+    VfxEmitter e = steadyEmitter(512, 0.0f, SimTarget::Cpu);
+    std::get<SpawnBurst>(e.graph[1]) = SpawnBurst{0.0f, 500u, 0.0f, 1u};
+    *e.graph.find<InitLifetime>() = InitLifetime{1000.0f, 1000.0f};
+    sys.addEmitter(e);
+    for (const u32 threads : {1u, 2u, 4u, 8u, 0u}) {
+        ThreadPoolJobSystem pool(threads);
+        VfxWorldConfig cfg;
+        cfg.jobs = &pool;
+        VfxWorld world(cfg);
+        for (u32 i = 0; i < 400; ++i) {
+            (void)world.spawn(sys, {static_cast<f64>(i), 0.0, 0.0});
+        }
+        for (int i = 0; i < 20; ++i) {
+            world.tick(1.0f / 60.0f);
+        }
+        const auto t0 = Clock::now();
+        constexpr int kTicks = 100;
+        for (int i = 0; i < kTicks; ++i) {
+            world.tick(1.0f / 60.0f);
+        }
+        std::printf("| %u | %u | %.3f |\n", pool.workerCount(), world.stats().cpuAlive, msSince(t0) / kTicks);
+    }
+}
+
 #if defined(CYNEBYR_HAS_VULKAN_RUNNER)
 void gpuMeasurements() {
     vkr::VulkanRunner runner;
@@ -192,13 +222,18 @@ void gpuMeasurements() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     cynebyr::app::TraceSession traceSession;
     CYN_TRACE_SCOPE("CyNebyr.Application");
     std::printf("# CyNebyr measurements (best SIMD level: %.*s, %u logical cores)\n",
                 static_cast<int>(toString(bestSimdLevel()).size()), toString(bestSimdLevel()).data(),
                 cpuFeatures().logicalCores);
+    if (argc > 1 && std::string_view(argv[1]) == "effects") { // only what many effects cost
+        cpuManyEffects();
+        return 0;
+    }
     cpuParticles();
+    cpuManyEffects();
     cpuFluid();
 #if defined(CYNEBYR_HAS_VULKAN_RUNNER)
     gpuMeasurements();

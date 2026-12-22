@@ -6,6 +6,7 @@
 #include "TestScenes.h"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -813,6 +814,114 @@ TEST_CASE("B14: the time given to the simulations stays right for hours, fluids 
     CHECK_MSG(std::abs(world.gpuFluidFrames()[0].desc.cellDt.w - 36000.0f) < 0.5f,
               std::to_string(world.gpuFluidFrames()[0].desc.cellDt.w));
     CHECK_MSG(std::abs(fluid.time() - 36000.0f) < 0.5f, std::to_string(fluid.time()));
+}
+
+// ---------------------------------------------------------------------------------------------
+// O1: the effects were stepped one after the other; only an emitter of more than 2 048 particles was shared.
+namespace {
+
+// A thread pool that watches how it is used: parallelFor() called from a job would never return.
+class WatchedJobs final : public IJobSystem {
+public:
+    explicit WatchedJobs(u32 threads) : pool_(threads) {}
+    u32 workerCount() const noexcept override { return pool_.workerCount(); }
+    void parallelFor(u32 count, u32 grain, RangeFn fn) override {
+        nested_ += inJob_ ? 1u : 0u;
+        auto watched = [&](u32 b, u32 e, u32 w) {
+            inJob_ = true;
+            ++chunks_;
+            fn(b, e, w);
+            inJob_ = false;
+        };
+        const u32 before = chunks_.load();
+        pool_.parallelFor(count, grain, watched);
+        shared_ += chunks_.load() - before > 1u ? 1u : 0u;
+    }
+    u32 shared() const { return shared_; } // calls that gave work to several threads
+    u32 nested() const { return nested_; }
+    void reset() { shared_ = 0; }
+
+private:
+    static thread_local bool inJob_;
+    ThreadPoolJobSystem pool_;
+    std::atomic<u32> chunks_{0};
+    std::atomic<u32> nested_{0};
+    u32 shared_ = 0;
+};
+thread_local bool WatchedJobs::inJob_ = false;
+
+// Effects of every kind: sub-emitters, collisions with the physics, fluids, small and large ones.
+void spawnCrowd(VfxWorld& world, std::vector<VfxInstanceHandle>& handles, u32 small, bool large) {
+    const VfxSystem firework = cyntest::makeFireworkSystem(SimTarget::Cpu);
+    VfxSystem sparks("Sparks");
+    sparks.addEmitter(makeSparksEmitter(600));
+    VfxEmitter bouncing = makeBurstEmitter("Bouncing", 200, 0.7f);
+    bouncing.add(InitSphere{{0.0f, 0.0f, 50.0f}, 20.0f, 0u, 50.0f, 300.0f});
+    bouncing.add(Gravity{});
+    bouncing.add(PhysicsCollision{});
+    bouncing.add(EmitEventOnCollision{});
+    sparks.addEmitter(bouncing);
+    for (u32 i = 0; i < small; ++i) {
+        handles.push_back(world.spawn(i % 3 == 0 ? firework : sparks, {i * 100.0, i * -30.0, 0.0}));
+    }
+    if (large) {
+        handles.push_back(world.spawn(cyntest::makeSmokeAndFireSystem(SimTarget::Cpu, 12), {0.0, 500.0, 0.0}));
+        VfxSystem big("Big");
+        VfxEmitter e = makeSparksEmitter(30000);
+        e.graph.find<SpawnBurst>()->count = 20000;
+        big.addEmitter(e);
+        handles.push_back(world.spawn(big, {0.0, -500.0, 0.0}));
+    }
+}
+
+} // namespace
+
+TEST_CASE("O1: many small effects are shared between the threads, with the same result to the last bit") {
+    for (const bool large : {false, true}) {
+        SimpleShapeCollision ground;
+        ground.addHalfSpace({0.0f, 0.0f, 1.0f}, 0.0);
+        WatchedJobs jobs(6);
+        VfxEventRecorder events[2] = {VfxEventRecorder(1 << 18), VfxEventRecorder(1 << 18)};
+        std::vector<VfxInstanceHandle> handles[2];
+        VfxWorldConfig cfg;
+        cfg.physics = &ground;
+        cfg.events = &events[0];
+        VfxWorld serial(cfg);
+        cfg.events = &events[1];
+        cfg.jobs = &jobs;
+        VfxWorld parallel(cfg);
+        spawnCrowd(serial, handles[0], 60, large);
+        spawnCrowd(parallel, handles[1], 60, large);
+        for (int i = 0; i < 70; ++i) {
+            if (i == 30) {
+                CHECK(serial.destroy(handles[0][7]) && parallel.destroy(handles[1][7]));
+            }
+            serial.tick(kDt);
+            jobs.reset();
+            const u64 allocations = cyntest::gAllocs.load();
+            parallel.tick(kDt);
+            CHECK(cyntest::gAllocs.load() == allocations);
+            if (i > 5 && i < 20) {
+                CHECK_MSG(jobs.shared() >= 1u, std::to_string(i));
+            }
+            CHECK(serial.stats().cpuAlive == parallel.stats().cpuAlive);
+        }
+        CHECK(jobs.nested() == 0u);
+        CHECK(events[0].events().size() > 1000u && sameEvents(events[0].events(), events[1].events()));
+        bool same = true;
+        for (std::size_t n = 0; n < handles[0].size(); ++n) {
+            const u32 emitters = n == 7 ? 0u : static_cast<u32>(serial.system(handles[0][n])->emitters().size());
+            for (u32 e = 0; e < emitters; ++e) {
+                const CpuParticleSim& a = *serial.cpuSimulator(handles[0][n], e);
+                const CpuParticleSim& b = *parallel.cpuSimulator(handles[1][n], e);
+                same = same && a.aliveCount() == b.aliveCount();
+                for (u32 i = 0; same && i < a.aliveCount(); ++i) {
+                    same = a.particleId(i) == b.particleId(i) && a.position(i) == b.position(i) && a.velocity(i) == b.velocity(i);
+                }
+            }
+        }
+        CHECK(same);
+    }
 }
 
 CYN_TEST_MAIN("cynebyr_world")

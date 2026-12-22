@@ -115,6 +115,12 @@ ces notes ne constituent pas un inventaire de chaque bug.
   trois heures, et un émetteur s'arrêtait après six jours. À partir de 1024 s elles tournent en f64
   (`EmitterSpawnState::preciseTime`, `advanceClock`) ; avant, les résultats sont inchangés au bit
   près. (B14)
+- `VfxWorld::tick()` répartit les effets entre les fils de `VfxWorldConfig::jobs` : 400 effets de
+  500 particules, 3,6 ms par pas avant quel que soit le nombre de fils, maintenant 2,6 ms avec 2,
+  0,8 ms avec 8, 0,5 ms avec 24. Mêmes résultats au bit près, et événements toujours livrés dans
+  l'ordre sur le fil appelant. `IVfxPhysicsCollision::sweepParticles` peut être appelée par
+  plusieurs effets en même temps (elle l'était déjà par les morceaux d'un gros émetteur). Nouveau
+  `CpuFluidSim::setJobSystem`. (O1)
 
 ## 2.0.2 — CySokl 0.3.1, CySkalyr 0.12, Cyveyl 2.3 et CyInsightLib 0.1.1
 
