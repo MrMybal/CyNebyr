@@ -225,7 +225,7 @@ a bug-by-bug inventory.
   to the nearest, no longer in the order they were made. Nothing is drawn in stereo frames, whose
   two-layer images the extension has never handled. The existing `BindRibbon` and `BindMesh` appear; `renderRibbons` and
   `renderMeshes` turn them off.
-- The Cyveyl extension requires Cyveyl 2.7 (CySkalyr 0.12.1, CySokl 0.4), whose layouts changed (A3):
+- The Cyveyl extension requires Cyveyl 2.7 (Cyprisme 0.9, CySkalyr 0.12.1, CySokl 0.4), whose layouts changed (A3):
   an extension built against an earlier one must be rebuilt.
 - File format (A3): unchanged version. The new fields are saved by name: the former files give the
   look they had, and an earlier CyNebyr reads the new files without these fields. The generated

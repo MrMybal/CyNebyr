@@ -28,7 +28,7 @@ d'audio et d'ECS.
 
 > **2.0.2 · Distribution source**
 >
-> L'extension de rendu nécessite Cyveyl 2.7. Consulter les
+> L'extension de rendu nécessite Cyveyl 2.7 et Cyprisme 0.9. Consulter les
 > [notes de version et limites d'intégration](VERSION.fr.md) et le
 > [suivi des problèmes](https://github.com/MrMybal/CyNebyr/issues).
 

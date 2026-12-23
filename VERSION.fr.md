@@ -248,7 +248,7 @@ ces notes ne constituent pas un inventaire de chaque bug.
   n'est dessiné dans les images stéréo, dont l'extension n'a jamais géré les deux couches. Les
   `BindRibbon` et
   `BindMesh` existants apparaissent ; `renderRibbons` et `renderMeshes` les coupent.
-- L'extension Cyveyl demande Cyveyl 2.7 (CySkalyr 0.12.1, CySokl 0.4), dont les structures ont changé
+- L'extension Cyveyl demande Cyveyl 2.7 (Cyprisme 0.9, CySkalyr 0.12.1, CySokl 0.4), dont les structures ont changé
   (A3) : une extension compilée contre un Cyveyl antérieur doit être recompilée.
 - Format de fichier (A3) : version inchangée. Les nouveaux champs sont enregistrés par leur nom : les
   anciens fichiers donnent le même aspect qu'avant, et un CyNebyr antérieur lit les nouveaux sans ces

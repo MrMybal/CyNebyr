@@ -16,7 +16,7 @@ Verified: `cmake --install <build> --prefix build/install` + a fresh `find_packa
 (`scripts/validate.py`). `find_dependency(CySokl 0.3.1)` and `find_dependency(CySkalyr 0.12)` need their
 prefixes on `CMAKE_PREFIX_PATH`, the same flavour (static or shared). The Cyveyl-enabled install
 (`build/install-cyveyl`) exports `CyNebyr::CyveylExtension` and calls `find_dependency(Cyveyl 2.7)`
-(Cyveyl's package finds Cyprisme 0.8 itself).
+(Cyveyl's package finds Cyprisme 0.9 itself).
 
 Package variables: `CyNebyr_SHADERS_DIR` (`share/CyNebyr/shaders`, add as slangc / libslang `-I`),
 `CyNebyr_INCLUDE_DIR`, `CyNebyr_SLANG_INCLUDE_DIRS` (both), `CyNebyr_HAS_CYVEYL_EXTENSION`,

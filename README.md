@@ -27,7 +27,7 @@ rendering and optional physics, audio and ECS services.
 
 > **2.0.2 · Source distribution**
 >
-> The renderer extension requires Cyveyl 2.7. Read the
+> The renderer extension requires Cyveyl 2.7 and Cyprisme 0.9. Read the
 > [version notes and integration limits](VERSION.md) and the
 > [issue tracker](https://github.com/MrMybal/CyNebyr/issues).
 
