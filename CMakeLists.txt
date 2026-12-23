@@ -291,7 +291,7 @@ if(CYNEBYR_ENABLE_CYVEYL)
         endif()
     endif()
     # 2.7.0: Renderer, GpuScene and Device changed layout; an extension built against an earlier Cyveyl
-    # does not match a 2.7 library (SameMinorVersion). Cyveyl finds Cyprisme 0.8, CySkalyr 0.12.1 and CySokl 0.4 itself.
+    # does not match a 2.7 library (SameMinorVersion). Cyveyl finds Cyprisme 0.9, CySkalyr 0.12.1 and CySokl 0.4 itself.
     find_package(Cyveyl 2.7 CONFIG REQUIRED)
     message(STATUS "CyNebyr: building CyNebyr::CyveylExtension against Cyveyl ${Cyveyl_VERSION} (${Cyveyl_DIR})")
     add_library(CyNebyrCyveylExtension STATIC src/integration/CyveylVfxExtension.cpp)
@@ -350,7 +350,7 @@ if(CYNEBYR_BUILD_TESTS)
         set_tests_properties(cynebyr_gpu_parity PROPERTIES ENVIRONMENT "${_cyn_gpu_env}" TIMEOUT 1800)
     endif()
     if(CYNEBYR_ENABLE_CYVEYL)
-        find_package(Cyprisme 0.8 CONFIG REQUIRED)
+        find_package(Cyprisme 0.9 CONFIG REQUIRED)
         cynebyr_add_test(cynebyr_cyveyl_integration tests/CyveylIntegration.cpp CyNebyr::CyveylExtension Cyprisme::Cook)
         target_compile_definitions(cynebyr_cyveyl_integration PRIVATE
             CYVEYL_SHADERS_DIR="${Cyveyl_SHADERS_DIR}"
@@ -397,7 +397,7 @@ if(CYNEBYR_BUILD_EXAMPLES)
     endforeach()
     if(CYNEBYR_ENABLE_CYVEYL)
         add_executable(cynebyr_cyveyl_extension_bootstrap examples/CyveylExtensionBootstrap.cpp)
-        find_package(Cyprisme 0.8 CONFIG REQUIRED)
+        find_package(Cyprisme 0.9 CONFIG REQUIRED)
         target_link_libraries(cynebyr_cyveyl_extension_bootstrap PRIVATE CyNebyr::CyveylExtension)
         target_compile_definitions(cynebyr_cyveyl_extension_bootstrap PRIVATE
             CYVEYL_SHADERS_DIR="${Cyveyl_SHADERS_DIR}"
